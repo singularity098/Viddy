@@ -10,7 +10,10 @@ pub use shares::Vault;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
-use viddy_core::enhance::{self, Caps, Deinterlace, Interpolation, INTERPOLATION_HEIGHTS, SLIDERS};
+use viddy_core::enhance::{
+    self, Aspect, Caps, Deinterlace, Interpolation, ToneCurve, Upscaler, INTERPOLATION_HEIGHTS,
+    SLIDERS,
+};
 use viddy_core::export::{Container, VideoCodec, HEIGHTS, QUALITIES};
 use viddy_core::formats::{self, Kind};
 use viddy_core::online::{Cookies, SAVE_AS};
@@ -123,8 +126,8 @@ pub struct Slider {
     pub value: f32,
     pub rest: f32,
     pub text: String,
-    /// One of the crop's, which are shown together.
-    pub crop: bool,
+    /// Which tab of the effects it is on.
+    pub tab: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -140,14 +143,30 @@ pub struct EnhanceState {
     pub sliders: Vec<Slider>,
     pub upscalers: Vec<OptionRow>,
     pub upscaler: u32,
-    /// The sides cut, in words.
-    pub crop_text: String,
+    /// Some effect, the motion, the upscaling: on.
+    pub effects_on: bool,
+    pub motion_on: bool,
+    pub upscale_on: bool,
+    pub tone_curves: Vec<OptionRow>,
+    pub tone_curve: u32,
+    pub peak_detect: bool,
+    pub hdr_note: String,
+    /// Quarter turns, clockwise.
+    pub rotation: u32,
+    pub flip_h: bool,
+    pub flip_v: bool,
+    pub aspects: Vec<String>,
+    pub aspect: u32,
+    pub auto_crop: bool,
+    pub crop_note: String,
+    pub ivtc: bool,
     pub interpolations: Vec<OptionRow>,
     pub interpolation: u32,
     pub factor: u32,
     pub heights: Vec<String>,
     pub height: u32,
-    pub status: String,
+    pub motion_status: String,
+    pub upscale_status: String,
 }
 
 /// Where one looks: zoomed into the picture, or around in a 3D video.
@@ -901,6 +920,31 @@ impl Engine {
     pub fn pick_interpolation(&self, i: u32) {
         self.with(|s| s.enhance(|e| e.interpolation = Interpolation::ALL[i as usize]));
     }
+    pub fn set_tone_curve(&self, i: u32) {
+        if let Some(c) = ToneCurve::ALL.get(i as usize) {
+            self.with(|s| s.enhance(|e| e.tone_curve = *c));
+        }
+    }
+    pub fn set_peak_detect(&self, on: bool) {
+        self.with(|s| s.enhance(|e| e.peak_detect = on));
+    }
+    pub fn set_rotation(&self, quarters: u32) {
+        self.with(|s| s.enhance(|e| e.rotate = quarters % 4 * 90));
+    }
+    pub fn set_flip(&self, h: bool, v: bool) {
+        self.with(|s| s.enhance(|e| (e.flip_h, e.flip_v) = (h, v)));
+    }
+    pub fn set_aspect(&self, i: u32) {
+        if let Some(a) = Aspect::ALL.get(i as usize) {
+            self.with(|s| s.enhance(|e| e.aspect = *a));
+        }
+    }
+    pub fn set_auto_crop(&self, on: bool) {
+        self.with(|s| s.enhance(|e| e.auto_crop = on));
+    }
+    pub fn set_ivtc(&self, on: bool) {
+        self.with(|s| s.enhance(|e| e.ivtc = on));
+    }
     pub fn set_factor(&self, n: u32) {
         self.with(|s| s.enhance(|e| e.factor = n));
     }
@@ -1380,7 +1424,7 @@ impl Inner {
             aspect: if s.view().three_d.on {
                 s.view().aspect(&s.player.shape())
             } else {
-                p.shown_aspect()
+                s.player.shown_aspect()
             },
             a: p.ab.0,
             b: p.ab.1,
@@ -1431,12 +1475,32 @@ impl Inner {
                     value: slider_at(i, e.get(s.0)),
                     rest: slider_at(i, rest.get(s.0)),
                     text: enhance::value_label(s.0, e.get(s.0)),
-                    crop: s.0.starts_with("crop"),
+                    tab: s.4 as u32,
                 })
                 .collect(),
             upscalers: options(s.upscalers()),
             upscaler: e.upscaler as u32,
-            crop_text: e.crop_summary(),
+            effects_on: e.enabled && e.effects_on(),
+            motion_on: e.enabled && e.interpolation != Interpolation::Off,
+            upscale_on: e.enabled && e.upscaler != Upscaler::Off,
+            tone_curves: ToneCurve::ALL
+                .map(|c| OptionRow {
+                    label: c.label().into(),
+                    detail: c.detail().into(),
+                    enabled: true,
+                })
+                .to_vec(),
+            tone_curve: e.tone_curve as u32,
+            peak_detect: e.peak_detect,
+            hdr_note: s.hdr_note(),
+            rotation: e.rotate / 90,
+            flip_h: e.flip_h,
+            flip_v: e.flip_v,
+            aspects: Aspect::ALL.map(|a| a.label().into()).to_vec(),
+            aspect: e.aspect as u32,
+            auto_crop: e.auto_crop,
+            crop_note: s.bars_note(),
+            ivtc: e.ivtc,
             interpolations: options(s.interpolations()),
             interpolation: e.interpolation as u32,
             factor: e.factor,
@@ -1448,7 +1512,8 @@ impl Inner {
                 })
                 .collect(),
             height: s.interpolation_height_index() as u32,
-            status: s.enhance_status(),
+            motion_status: s.motion_status(),
+            upscale_status: s.upscale_status(),
         }
     }
 

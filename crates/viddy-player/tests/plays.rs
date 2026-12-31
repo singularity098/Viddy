@@ -165,6 +165,6 @@ fn knows_which_way_up() {
         p.open(&Source::file(file), "", 0.0, true);
         until(&mut p, "its shape", |p, _| p.state().aspect > 0.0);
         // Right from the first.
-        assert!((p.state().shown_aspect() - aspect).abs() < 0.01);
+        assert!((p.shown_aspect() - aspect).abs() < 0.01);
     }
 }

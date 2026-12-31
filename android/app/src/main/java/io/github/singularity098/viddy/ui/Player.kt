@@ -1,5 +1,7 @@
 package io.github.singularity098.viddy.ui
 
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.border
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.compose.animation.AnimatedVisibility
@@ -103,7 +105,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** Which sheet is up. */
-private enum class Sheet { Subtitles, Enhance, ThreeD, Speed, More }
+private enum class Sheet { Subtitles, Enhance, Motion, Upscale, ThreeD, Speed, More }
 
 /** The buttons beside play, and play itself where there is little height. */
 private val SMALL = 42.dp
@@ -248,7 +250,7 @@ fun PlayerScreen(
                     IconButton(onClick = onBrowser) { Icon(ViddyIcons.Folder, "File browser") }
                     Column(Modifier.weight(1f)) { if (low && open) TitleLines(now, dim) }
                     if (open) IconButton(onClick = { store.send { stop() } }) { Icon(ViddyIcons.Close, "Close the video") }
-                    if (open) IconButton(onClick = { sheet = Sheet.More }) { Icon(ViddyIcons.More, "More: information, deinterlacing, chapters") }
+                    if (open) IconButton(onClick = { sheet = Sheet.More }) { Icon(ViddyIcons.More, "More: information, chapters") }
                     IconButton(onClick = onSettings) { Icon(ViddyIcons.Gear, "Settings") }
                 }
             }
@@ -306,7 +308,9 @@ fun PlayerScreen(
 
     if (!small) when (sheet) {
         Sheet.Subtitles -> SubtitlesSheet(store, now, onFile = onSubtitleFile, onClose = { sheet = null })
-        Sheet.Enhance -> EnhanceSheet(store, onClose = { sheet = null })
+        Sheet.Enhance -> EnhanceSheet(store, now, onClose = { sheet = null })
+        Sheet.Motion -> MotionSheet(store, onClose = { sheet = null })
+        Sheet.Upscale -> UpscaleSheet(store, onClose = { sheet = null })
         Sheet.ThreeD -> ThreeDSheet(store, onClose = { sheet = null })
         Sheet.Speed -> SpeedSheet(store, now, onClose = { sheet = null })
         Sheet.More -> MoreSheet(
@@ -474,35 +478,42 @@ private fun Controls(
         }
         // What is chosen for the video, and what is done with it: under the
         // transport, or to its left and right.
+        val enhance by store.enhance.collectAsStateWithLifecycle()
         val choices = @Composable { size: Dp ->
             Tool(ViddyIcons.Subs, "Subtitles and sound", (now?.subtitle ?: -1) >= 0, dim, size) { onSheet(Sheet.Subtitles) }
-            Tool(ViddyIcons.Enhance, "Enhancements", now?.enhanced == true, dim, size) { onSheet(Sheet.Enhance) }
-            Tool(ViddyIcons.Glasses, "3D and VR", threeD, dim, size) { onSheet(Sheet.ThreeD) }
+            Tool(ViddyIcons.Enhance, "Effects", enhance?.effectsOn == true, dim, size) { onSheet(Sheet.Enhance) }
+            val motion = enhance?.motionOn == true
+            Tool(ViddyIcons.Motion, "Motion interpolation", motion, dim, size, dot = true) { onSheet(Sheet.Motion) }
+            val upscale = enhance?.upscaleOn == true
+            Tool(ViddyIcons.Upscale, "Upscaling", upscale, dim, size, dot = true) { onSheet(Sheet.Upscale) }
         }
         val actions = @Composable { size: Dp ->
+            Tool(ViddyIcons.Glasses, "3D and VR", threeD, dim, size) { onSheet(Sheet.ThreeD) }
             Tool(ViddyIcons.Speed, "Speed and pitch", now?.speed != 1.0 || now.pitch != 0, dim, size) { onSheet(Sheet.Speed) }
-            Tool(ViddyIcons.Export, "Export", false, dim, size, onExport)
+            Tool(ViddyIcons.Export, "Export", false, dim, size, onClick = onExport)
             if (canTurn) {
-                Tool(if (full) ViddyIcons.FullscreenExit else ViddyIcons.Fullscreen, if (full) "Leave fullscreen" else "Fullscreen", false, dim, size, onFullscreen)
+                Tool(if (full) ViddyIcons.FullscreenExit else ViddyIcons.Fullscreen, if (full) "Leave fullscreen" else "Fullscreen", false, dim, size, onClick = onFullscreen)
             }
         }
         BoxWithConstraints(Modifier.fillMaxWidth()) {
-            // (Three tools at most to a side; on a small phone they move
+            // (Four tools at most to a side; on a small phone they move
             // closer together, and below the transport if that won't do.)
-            val beside = (maxWidth - SMALL * 6 - PLAY_LOW) / 6
-            if (oneRow && beside >= 40.dp) {
+            val beside = (maxWidth - SMALL * 6 - PLAY_LOW) / 8
+            if (oneRow && beside >= 36.dp) {
                 val size = beside.coerceAtMost(48.dp)
                 // Each side as wide as the other: play is in the middle.
                 Row(Modifier.align(Alignment.CenterStart)) { choices(size) }
-                transport(Modifier.align(Alignment.Center).width((maxWidth - size * 6).coerceAtMost(400.dp)))
+                transport(Modifier.align(Alignment.Center).width((maxWidth - size * 8).coerceAtMost(400.dp)))
                 Row(Modifier.align(Alignment.CenterEnd)) { actions(size) }
             } else {
+                // (Eight tools in a row: smaller where the phone is narrow.)
+                val each = (maxWidth / 8).coerceAtMost(48.dp)
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                     val row = Modifier.widthIn(max = 400.dp).fillMaxWidth()
                     transport(row)
                     Row(row.padding(top = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                        choices(48.dp)
-                        actions(48.dp)
+                        choices(each)
+                        actions(each)
                     }
                 }
             }
@@ -516,8 +527,31 @@ private fun Small(icon: ImageVector, label: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun Tool(icon: ImageVector, label: String, on: Boolean, dim: Color, size: Dp, onClick: () -> Unit) {
-    IconButton(onClick = onClick, Modifier.size(size)) { Icon(icon, label, tint = if (on) LocalLook.current.accent else dim) }
+private fun Tool(
+    icon: ImageVector,
+    label: String,
+    on: Boolean,
+    dim: Color,
+    size: Dp,
+    /** A dot at its corner: lit while on, a ring while off. */
+    dot: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val look = LocalLook.current
+    val state = if (on) "On" else "Off"
+    IconButton(onClick = onClick, Modifier.size(size).semantics { if (dot) stateDescription = state }) {
+        Box(Modifier.size(30.dp), contentAlignment = Alignment.Center) {
+            Icon(icon, label, tint = if (on) look.accent else dim)
+            if (dot) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .size(8.dp)
+                        .then(if (on) Modifier.background(look.paintB, CircleShape) else Modifier.border(1.5.dp, dim, CircleShape)),
+                )
+            }
+        }
+    }
 }
 
 /**

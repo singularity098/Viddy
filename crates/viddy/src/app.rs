@@ -12,7 +12,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use viddy_core::disc::{self, Part};
 use viddy_core::enhance::{
-    self, Deinterlace, Interpolation, INTERPOLATION_HEIGHTS, SLIDERS, UPSCALE_HEIGHTS,
+    self, Aspect, Deinterlace, Interpolation, ToneCurve, Upscaler, INTERPOLATION_HEIGHTS, SLIDERS,
+    UPSCALE_HEIGHTS,
 };
 use viddy_core::export::{Container, VideoCodec, HEIGHTS, QUALITIES};
 use viddy_core::online::{Cookies, SAVE_AS};
@@ -408,6 +409,20 @@ impl App {
         on!(app, e, on_set_height, |a, i: i32| a.enhance(|e| {
             e.interpolation_height = INTERPOLATION_HEIGHTS[i.max(0) as usize]
         }));
+        on!(app, e, on_set_ivtc, |a, v: bool| a.enhance(|e| e.ivtc = v));
+        on!(app, e, on_set_rotation, |a, i: i32| a
+            .enhance(|e| e.rotate = i.clamp(0, 3) as u32 * 90));
+        on!(app, e, on_set_flip, |a, h: bool, v: bool| a
+            .enhance(|e| (e.flip_h, e.flip_v) = (h, v)));
+        on!(app, e, on_set_aspect, |a, i: i32| a
+            .enhance(|e| e.aspect = Aspect::ALL[i.max(0) as usize]));
+        on!(app, e, on_set_auto_crop, |a, v: bool| a
+            .enhance(|e| e.auto_crop = v));
+        on!(app, e, on_set_tone_curve, |a, i: i32| a.enhance(|e| e
+            .tone_curve =
+            ToneCurve::ALL[i.max(0) as usize]));
+        on!(app, e, on_set_peak_detect, |a, v: bool| a
+            .enhance(|e| e.peak_detect = v));
 
         let l = ui.global::<Look>();
         on!(app, l, on_drag, |a, x: f32, y: f32, w: f32, h: f32| {
@@ -766,6 +781,17 @@ impl App {
                     format!("{h}p")
                 }
             })));
+        let e = ui.global::<Enhance>();
+        e.set_aspects(list(Aspect::ALL.map(|a| a.label())));
+        e.set_tone_curves(ModelRc::new(VecModel::from(
+            ToneCurve::ALL
+                .map(|c| Choice {
+                    label: ss(c.label()),
+                    detail: ss(c.detail()),
+                    enabled: true,
+                })
+                .to_vec(),
+        )));
         ui.global::<Address>().set_containers(list(SAVE_AS));
         let l = ui.global::<Look>();
         l.set_can(self.session.player.can_view());
@@ -1612,7 +1638,9 @@ impl App {
         let g = ui.global::<Enhance>();
         let e = self.session.settings.enhancements;
         g.set_enabled(e.enabled);
-        g.set_active(e.active());
+        g.set_effects_on(e.enabled && e.effects_on());
+        g.set_motion_on(e.enabled && e.interpolation != Interpolation::Off);
+        g.set_upscale_on(e.enabled && e.upscaler != Upscaler::Off);
         let rest = enhance::Enhancements::default();
         let effects: Vec<Effect> = SLIDERS
             .iter()
@@ -1627,7 +1655,7 @@ impl App {
                     text: ss(enhance::value_label(s.0, v)),
                     step: slider_step(i),
                     on: v != rest.get(s.0),
-                    crop: s.0.starts_with("crop"),
+                    tab: s.4 as i32,
                 }
             })
             .collect();
@@ -1676,8 +1704,18 @@ impl App {
         g.set_factor(e.factor as i32);
         g.set_full(e.rife_full);
         g.set_height(self.session.interpolation_height_index() as i32);
-        g.set_status(ss(self.session.enhance_status()));
-        g.set_crop_text(ss(e.crop_summary()));
+        g.set_motion_status(ss(self.session.motion_status()));
+        g.set_upscale_status(ss(self.session.upscale_status()));
+        g.set_ivtc(e.ivtc);
+        g.set_rotation((e.rotate / 90) as i32);
+        g.set_flip_h(e.flip_h);
+        g.set_flip_v(e.flip_v);
+        g.set_aspect(e.aspect as i32);
+        g.set_auto_crop(e.auto_crop);
+        g.set_crop_note(ss(self.session.bars_note()));
+        g.set_tone_curve(e.tone_curve as i32);
+        g.set_peak_detect(e.peak_detect);
+        g.set_hdr_note(ss(self.session.hdr_note()));
     }
 
     fn sync_jobs(&mut self) {

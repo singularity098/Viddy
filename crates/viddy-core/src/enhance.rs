@@ -158,6 +158,108 @@ impl Deinterlace {
     }
 }
 
+/// How HDR's brightness is fitted to an ordinary screen: the curves mpv's
+/// renderer has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ToneCurve {
+    #[default]
+    Auto,
+    Hable,
+    Mobius,
+    Reinhard,
+    Clip,
+    Linear,
+}
+
+impl ToneCurve {
+    pub const ALL: [ToneCurve; 6] = [
+        ToneCurve::Auto,
+        ToneCurve::Hable,
+        ToneCurve::Mobius,
+        ToneCurve::Reinhard,
+        ToneCurve::Clip,
+        ToneCurve::Linear,
+    ];
+    pub fn label(self) -> &'static str {
+        match self {
+            ToneCurve::Auto => "Automatic",
+            ToneCurve::Hable => "Hable",
+            ToneCurve::Mobius => "Mobius",
+            ToneCurve::Reinhard => "Reinhard",
+            ToneCurve::Clip => "Clip",
+            ToneCurve::Linear => "Linear",
+        }
+    }
+    pub fn detail(self) -> &'static str {
+        match self {
+            ToneCurve::Auto => "BT.2390, the broadcasters' standard curve.",
+            ToneCurve::Hable => "Filmic: keeps detail in lights and shadows, a little flat.",
+            ToneCurve::Mobius => "Keeps colours as they are, and only bends the brightest.",
+            ToneCurve::Reinhard => "Gentle all the way: soft, with less contrast.",
+            ToneCurve::Clip => "Bright and punchy; the brightest detail is lost.",
+            ToneCurve::Linear => "Everything scaled alike: all detail, but dark.",
+        }
+    }
+    fn mpv(self) -> &'static str {
+        match self {
+            ToneCurve::Auto => "auto",
+            ToneCurve::Hable => "hable",
+            ToneCurve::Mobius => "mobius",
+            ToneCurve::Reinhard => "reinhard",
+            ToneCurve::Clip => "clip",
+            ToneCurve::Linear => "linear",
+        }
+    }
+}
+
+/// The shape the picture is shown in, whatever the file says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Aspect {
+    #[default]
+    Own,
+    Wide,
+    Old,
+    Cinema,
+    Flat,
+    Scope,
+    Square,
+}
+
+impl Aspect {
+    pub const ALL: [Aspect; 7] = [
+        Aspect::Own,
+        Aspect::Wide,
+        Aspect::Old,
+        Aspect::Cinema,
+        Aspect::Flat,
+        Aspect::Scope,
+        Aspect::Square,
+    ];
+    pub fn label(self) -> &'static str {
+        match self {
+            Aspect::Own => "The video's own",
+            Aspect::Wide => "16:9",
+            Aspect::Old => "4:3",
+            Aspect::Cinema => "21:9",
+            Aspect::Flat => "1.85:1",
+            Aspect::Scope => "2.39:1",
+            Aspect::Square => "1:1",
+        }
+    }
+    /// Width over height, as shown.
+    pub fn ratio(self) -> Option<f64> {
+        match self {
+            Aspect::Own => None,
+            Aspect::Wide => Some(16.0 / 9.0),
+            Aspect::Old => Some(4.0 / 3.0),
+            Aspect::Cinema => Some(64.0 / 27.0),
+            Aspect::Flat => Some(1.85),
+            Aspect::Scope => Some(2.39),
+            Aspect::Square => Some(1.0),
+        }
+    }
+}
+
 /// What this device can do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Caps {
@@ -192,6 +294,19 @@ pub struct Enhancements {
     pub sharpen: f32,
     pub deband: f32,
     pub denoise: f32,
+    pub deblock: f32,
+    pub stabilize: f32,
+    /// -100 (cooler) .. 100 (warmer).
+    pub warmth: f32,
+    pub vibrance: f32,
+    /// -100..100, of HDR videos alone.
+    pub hdr_brightness: f32,
+    /// Of the sound, 0..100: noise removal, night mode, dialogue boost.
+    pub hiss: f32,
+    pub night: f32,
+    pub dialogue: f32,
+    /// The equalizer's bands (`EQ_BANDS`), -12..12 dB.
+    pub eq: [f32; 10],
     /// -100..100.
     pub brightness: f32,
     pub contrast: f32,
@@ -202,6 +317,27 @@ pub struct Enhancements {
     pub crop_right: f32,
     pub crop_top: f32,
     pub crop_bottom: f32,
+
+    pub tone_curve: ToneCurve,
+    /// HDR's brightness is measured scene by scene (where the graphics can).
+    pub peak_detect: bool,
+    /// Turned by this many degrees more, clockwise: 0, 90, 180 or 270.
+    pub rotate: u32,
+    /// Mirrored, as seen: left to right, top to bottom.
+    pub flip_h: bool,
+    pub flip_v: bool,
+    pub aspect: Aspect,
+    /// Black bars are looked for in each video, and cut off (the session puts
+    /// what it finds in place of the crop).
+    pub auto_crop: bool,
+    /// Film shown on 30 pictures a second gets its own 24 back.
+    pub ivtc: bool,
+    /// What the player knows of the video, not chosen: how the file has it
+    /// turned, and that it is HDR.
+    #[serde(skip)]
+    pub turned: u32,
+    #[serde(skip)]
+    pub hdr: bool,
 
     pub upscaler: Upscaler,
     /// Real-ESRGAN gets the video this tall at most, and makes it twice that
@@ -225,6 +361,15 @@ impl Default for Enhancements {
             sharpen: 0.0,
             deband: 0.0,
             denoise: 0.0,
+            deblock: 0.0,
+            stabilize: 0.0,
+            warmth: 0.0,
+            vibrance: 0.0,
+            hdr_brightness: 0.0,
+            hiss: 0.0,
+            night: 0.0,
+            dialogue: 0.0,
+            eq: [0.0; 10],
             brightness: 0.0,
             contrast: 0.0,
             saturation: 0.0,
@@ -233,6 +378,16 @@ impl Default for Enhancements {
             crop_right: 0.0,
             crop_top: 0.0,
             crop_bottom: 0.0,
+            tone_curve: ToneCurve::Auto,
+            peak_detect: true,
+            rotate: 0,
+            flip_h: false,
+            flip_v: false,
+            aspect: Aspect::Own,
+            auto_crop: false,
+            ivtc: false,
+            turned: 0,
+            hdr: false,
             upscaler: Upscaler::Off,
             upscale_height: 0,
             interpolation: Interpolation::Off,
@@ -243,23 +398,56 @@ impl Default for Enhancements {
     }
 }
 
-/// The sliders: id, name, least, most, as they are listed. The crop's, which
-/// are shown together, come last. Noise
-/// removal works on the processor, on frames copied to memory.
-pub const SLIDERS: &[(&str, &str, f32, f32)] = &[
-    ("noise", "Noise", 0.0, 100.0),
-    ("sharpen", "Sharpening", 0.0, 100.0),
-    ("brightness", "Brightness", -100.0, 100.0),
-    ("contrast", "Contrast", -100.0, 100.0),
-    ("saturation", "Saturation", -100.0, 100.0),
-    ("gamma", "Gamma", -100.0, 100.0),
-    ("deband", "Banding removal", 0.0, 100.0),
-    ("denoise", "Noise removal", 0.0, 100.0),
-    ("crop-left", "Crop left", 0.0, 45.0),
-    ("crop-right", "Crop right", 0.0, 45.0),
-    ("crop-top", "Crop top", 0.0, 45.0),
-    ("crop-bottom", "Crop bottom", 0.0, 45.0),
+/// The tabs the sliders and choices are sorted into.
+pub const PICTURE: u8 = 0;
+pub const REPAIR: u8 = 1;
+pub const SHAPE: u8 = 2;
+pub const HDR: u8 = 3;
+pub const SOUND: u8 = 4;
+pub const TABS: [&str; 5] = ["Picture", "Repair", "Shape", "HDR", "Sound"];
+
+/// The equalizer's bands, in Hz.
+pub const EQ_BANDS: [u32; 10] = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
+
+/// The sliders: id, name, least, most, tab, as they are listed.
+pub const SLIDERS: &[(&str, &str, f32, f32, u8)] = &[
+    ("brightness", "Brightness", -100.0, 100.0, PICTURE),
+    ("contrast", "Contrast", -100.0, 100.0, PICTURE),
+    ("saturation", "Saturation", -100.0, 100.0, PICTURE),
+    ("vibrance", "Vibrance", -100.0, 100.0, PICTURE),
+    ("warmth", "Color temperature", -100.0, 100.0, PICTURE),
+    ("gamma", "Gamma", -100.0, 100.0, PICTURE),
+    ("sharpen", "Sharpening", 0.0, 100.0, PICTURE),
+    ("noise", "Noise", 0.0, 100.0, PICTURE),
+    ("denoise", "Noise removal", 0.0, 100.0, REPAIR),
+    ("deblock", "Deblocking", 0.0, 100.0, REPAIR),
+    ("deband", "Banding removal", 0.0, 100.0, REPAIR),
+    ("stabilize", "Stabilization", 0.0, 100.0, REPAIR),
+    ("crop-left", "Crop left", 0.0, 45.0, SHAPE),
+    ("crop-right", "Crop right", 0.0, 45.0, SHAPE),
+    ("crop-top", "Crop top", 0.0, 45.0, SHAPE),
+    ("crop-bottom", "Crop bottom", 0.0, 45.0, SHAPE),
+    ("hdr-brightness", "HDR brightness", -100.0, 100.0, HDR),
+    ("night", "Night mode", 0.0, 100.0, SOUND),
+    ("dialogue", "Dialogue boost", 0.0, 100.0, SOUND),
+    ("hiss", "Noise removal", 0.0, 100.0, SOUND),
+    ("eq-0", "31 Hz", -12.0, 12.0, SOUND),
+    ("eq-1", "62 Hz", -12.0, 12.0, SOUND),
+    ("eq-2", "125 Hz", -12.0, 12.0, SOUND),
+    ("eq-3", "250 Hz", -12.0, 12.0, SOUND),
+    ("eq-4", "500 Hz", -12.0, 12.0, SOUND),
+    ("eq-5", "1 kHz", -12.0, 12.0, SOUND),
+    ("eq-6", "2 kHz", -12.0, 12.0, SOUND),
+    ("eq-7", "4 kHz", -12.0, 12.0, SOUND),
+    ("eq-8", "8 kHz", -12.0, 12.0, SOUND),
+    ("eq-9", "16 kHz", -12.0, 12.0, SOUND),
 ];
+
+/// Which band of the equalizer a slider is.
+fn band(id: &str) -> Option<usize> {
+    let i = id.strip_prefix("eq-")?.parse().ok()?;
+    (i < EQ_BANDS.len()).then_some(i)
+}
 
 /// The playing video, as far as the enhancements depend on it.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -288,13 +476,27 @@ pub struct Playback {
     pub vf: String,
 }
 
+/// The sound's filters, as mpv's `af` has them.
+pub const SOUND_LABEL: &str = "@viddy-sound:lavfi=[";
+
 impl Enhancements {
     pub fn get(&self, id: &str) -> f32 {
+        if let Some(i) = band(id) {
+            return self.eq[i];
+        }
         match id {
             "noise" => self.noise,
             "sharpen" => self.sharpen,
             "deband" => self.deband,
             "denoise" => self.denoise,
+            "deblock" => self.deblock,
+            "stabilize" => self.stabilize,
+            "warmth" => self.warmth,
+            "vibrance" => self.vibrance,
+            "hdr-brightness" => self.hdr_brightness,
+            "hiss" => self.hiss,
+            "night" => self.night,
+            "dialogue" => self.dialogue,
             "brightness" => self.brightness,
             "contrast" => self.contrast,
             "saturation" => self.saturation,
@@ -308,15 +510,27 @@ impl Enhancements {
     }
 
     pub fn set(&mut self, id: &str, v: f32) {
-        let Some(&(_, _, lo, hi)) = SLIDERS.iter().find(|s| s.0 == id) else {
+        let Some(&(_, _, lo, hi, _)) = SLIDERS.iter().find(|s| s.0 == id) else {
             return;
         };
         let v = if v.is_finite() { v.clamp(lo, hi) } else { lo }.round();
+        if let Some(i) = band(id) {
+            self.eq[i] = v;
+            return;
+        }
         *match id {
             "noise" => &mut self.noise,
             "sharpen" => &mut self.sharpen,
             "deband" => &mut self.deband,
             "denoise" => &mut self.denoise,
+            "deblock" => &mut self.deblock,
+            "stabilize" => &mut self.stabilize,
+            "warmth" => &mut self.warmth,
+            "vibrance" => &mut self.vibrance,
+            "hdr-brightness" => &mut self.hdr_brightness,
+            "hiss" => &mut self.hiss,
+            "night" => &mut self.night,
+            "dialogue" => &mut self.dialogue,
             "brightness" => &mut self.brightness,
             "contrast" => &mut self.contrast,
             "saturation" => &mut self.saturation,
@@ -333,15 +547,88 @@ impl Enhancements {
         self.set(id, Enhancements::default().get(id));
     }
 
+    /// All sliders and choices back; the upscaling and the motion stay.
     pub fn reset_effects(&mut self) {
-        for s in SLIDERS {
-            self.reset(s.0);
+        *self = Enhancements {
+            enabled: self.enabled,
+            deinterlace: self.deinterlace,
+            upscaler: self.upscaler,
+            upscale_height: self.upscale_height,
+            interpolation: self.interpolation,
+            factor: self.factor,
+            rife_full: self.rife_full,
+            interpolation_height: self.interpolation_height,
+            turned: self.turned,
+            hdr: self.hdr,
+            ..Enhancements::default()
+        };
+    }
+
+    /// The choices that are not as they were, in words.
+    fn choices_on(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if self.rotate != 0 {
+            out.push(format!("Rotated {}°", self.rotate));
+        }
+        if self.flip_h {
+            out.push("Mirrored".into());
+        }
+        if self.flip_v {
+            out.push("Upside down".into());
+        }
+        if self.aspect != Aspect::Own {
+            out.push(format!("Shown as {}", self.aspect.label()));
+        }
+        if self.auto_crop {
+            out.push("Black bars cut".into());
+        }
+        if self.ivtc {
+            out.push("Inverse telecine".into());
+        }
+        if self.tone_curve != ToneCurve::Auto {
+            out.push(format!("{} tone mapping", self.tone_curve.label()));
+        }
+        if !self.peak_detect {
+            out.push("Scene-by-scene HDR off".into());
+        }
+        out
+    }
+
+    /// The effects that are on, each in words.
+    pub fn effects(&self) -> Vec<String> {
+        let mut out: Vec<String> = SLIDERS
+            .iter()
+            .filter(|s| self.get(s.0) != 0.0)
+            .map(|s| {
+                let of = if s.0.starts_with("eq-") {
+                    "Equalizer "
+                } else if s.0 == "hiss" {
+                    "Sound "
+                } else {
+                    ""
+                };
+                format!("{of}{} {}", s.1, value_label(s.0, self.get(s.0)))
+            })
+            .collect();
+        out.extend(self.choices_on());
+        out
+    }
+
+    /// Without what is only for watching: how HDR is fitted to this screen.
+    /// An export keeps the HDR as it is.
+    pub fn for_export(&self) -> Enhancements {
+        let d = Enhancements::default();
+        Enhancements {
+            hdr_brightness: d.hdr_brightness,
+            tone_curve: d.tone_curve,
+            peak_detect: d.peak_detect,
+            ..*self
         }
     }
 
     /// Any of the standard effects is on.
     pub fn effects_on(&self) -> bool {
-        SLIDERS.iter().any(|s| self.get(s.0) != 0.0)
+        SLIDERS.iter().any(|s| self.get(s.0) != 0.0) || !self.choices_on().is_empty()
     }
 
     pub fn ai_on(&self) -> bool {
@@ -377,11 +664,7 @@ impl Enhancements {
         if !self.enabled {
             return String::new();
         }
-        let mut out: Vec<String> = SLIDERS
-            .iter()
-            .filter(|s| self.get(s.0) != 0.0)
-            .map(|s| format!("{} {}", s.1, value_label(s.0, self.get(s.0))))
-            .collect();
+        let mut out = self.effects();
         if self.upscaler != Upscaler::Off {
             out.push(format!("{} upscaling", self.upscaler.label()));
         }
@@ -403,12 +686,61 @@ impl Enhancements {
     /// The video as all that follows gets it: of each picture's two moments
     /// there is a picture then. (Some files give the rate of those already.)
     pub fn deinterlaced(&self, v: &VideoShape) -> VideoShape {
+        if self.telecine(v) {
+            return VideoShape {
+                fps: v.fps * 0.8,
+                interlaced: false,
+                ..*v
+            };
+        }
         let twice = self.deinterlaces(v) && !(v.interlaced && v.fps > 40.0);
         VideoShape {
             fps: if twice { v.fps * 2.0 } else { v.fps },
             interlaced: v.interlaced && !self.deinterlaces(v),
             ..*v
         }
+    }
+
+    /// Whether film is taken out of this video's 30 pictures a second. (Of
+    /// any other rate one in five would be a loss.)
+    pub fn telecine(&self, v: &VideoShape) -> bool {
+        self.enabled && self.ivtc && (29.0..30.5).contains(&v.fps)
+    }
+
+    /// Deinterlacing, or in its place the inverse telecine: it puts the two
+    /// halves of each film picture together again, mends what is left, and
+    /// drops the one in five that says the same twice.
+    fn field_filters(&self, v: &VideoShape) -> Vec<String> {
+        if self.telecine(v) {
+            return vec![
+                "fieldmatch=order=auto:combmatch=full".into(),
+                "bwdif=mode=send_frame:parity=auto:deint=interlaced".into(),
+                "decimate".into(),
+            ];
+        }
+        self.deinterlace_filter(v).into_iter().collect()
+    }
+
+    /// What mends the picture before anything makes it larger or adds to it:
+    /// the blocks of hard compression smoothed, then noise, then the camera's
+    /// shake.
+    fn repair_filters(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if self.deblock > 0.0 {
+            let t = self.deblock / 100.0;
+            out.push(format!(
+                "deblock=filter=strong:block=8:alpha={:.3}:beta={b:.3}:gamma={b:.3}:delta={b:.3}",
+                0.25 * t,
+                b = 0.15 * t
+            ));
+        }
+        out.extend(self.denoise_filter());
+        if self.stabilize > 0.0 {
+            // (It searches in steps of 16 pixels, up to 64.)
+            let r = 16 * (self.stabilize / 25.0).ceil().min(4.0) as u32;
+            out.push(format!("deshake=rx={r}:ry={r}:edge=mirror"));
+        }
+        out
     }
 
     /// The filter that does it. Pictures that are whole already stay so,
@@ -436,6 +768,49 @@ impl Enhancements {
                 s * 1.125
             )
         })
+    }
+
+    /// How far the picture is turned as it is shown.
+    pub fn turn(&self) -> u32 {
+        (self.turned + if self.enabled { self.rotate } else { 0 }) % 360
+    }
+
+    /// Mirrored left to right and top to bottom, of the frame before it is
+    /// turned: on its side, the one is the other.
+    fn frame_flips(&self) -> (bool, bool) {
+        if !self.enabled {
+            (false, false)
+        } else if self.turn() % 180 == 90 {
+            (self.flip_v, self.flip_h)
+        } else {
+            (self.flip_h, self.flip_v)
+        }
+    }
+
+    /// Red, green and blue as the color temperature has them.
+    fn gains(&self) -> [f32; 3] {
+        let t = self.warmth / 100.0;
+        let to = if t > 0.0 {
+            [1.0, 0.85, 0.65]
+        } else {
+            [0.7, 0.85, 1.0]
+        };
+        to.map(|g| 1.0 + (g - 1.0) * t.abs())
+    }
+
+    /// The crop's sides as the frame holds them. Those chosen by hand are the
+    /// ones seen, so of a mirrored picture they are on the other side; the
+    /// black bars found are the frame's already.
+    fn in_the_frame(&self) -> Enhancements {
+        let mut e = *self;
+        let (flip_x, flip_y) = self.frame_flips();
+        if flip_x && !self.auto_crop {
+            std::mem::swap(&mut e.crop_left, &mut e.crop_right);
+        }
+        if flip_y && !self.auto_crop {
+            std::mem::swap(&mut e.crop_top, &mut e.crop_bottom);
+        }
+        e
     }
 
     fn cropped(&self) -> bool {
@@ -472,6 +847,22 @@ impl Enhancements {
             out.push(Shader {
                 name: format!("sharpen-{:.0}.glsl", self.sharpen),
                 code: fill(include_str!("../shaders/sharpen.glsl"), self.sharpen * 0.03),
+            });
+        }
+        if self.warmth != 0.0 || self.vibrance != 0.0 {
+            let [r, g, b] = self.gains();
+            let mut code = include_str!("../shaders/color.glsl").to_string();
+            for (name, v) in [
+                ("GAIN_R", r),
+                ("GAIN_G", g),
+                ("GAIN_B", b),
+                ("VIBRANCE", self.vibrance / 100.0),
+            ] {
+                code = code.replace(&format!("float({name})"), &format!("{v:.5}"));
+            }
+            out.push(Shader {
+                name: format!("color-{:.0}-{:.0}.glsl", self.warmth, self.vibrance),
+                code,
             });
         }
         if self.noise > 0.0 {
@@ -626,11 +1017,7 @@ impl Enhancements {
     }
 
     pub fn playback(&self, video: &VideoShape, caps: Caps) -> Playback {
-        let off = Enhancements {
-            deinterlace: self.deinterlace,
-            ..Enhancements::default()
-        };
-        let mut e = if self.enabled { *self } else { off };
+        let mut e = self.applied();
         if e.upscaler.computes() && !caps.compute {
             // (It would leave a broken picture, or none.)
             e.upscaler = Upscaler::Off;
@@ -640,9 +1027,9 @@ impl Enhancements {
         let mut shape = *video;
         let mut vf = Vec::new();
         if caps.filters {
-            vf.extend(e.deinterlace_filter(video));
+            vf.extend(e.field_filters(video));
             shape = e.deinterlaced(video);
-            vf.extend(e.denoise_filter());
+            vf.extend(e.repair_filters());
             vf.extend(e.upscale_filters(&shape, caps));
             if let Some((w, h)) = e.redrawn(&shape, caps) {
                 (shape.width, shape.height) = (w, h);
@@ -668,6 +1055,14 @@ impl Enhancements {
                 if vf.is_empty() { "auto" } else { "auto-copy" }.into(),
             ),
             ("video-sync", "audio".into()),
+            ("video-rotate", e.rotate.to_string()),
+            ("video-aspect-override", e.aspect_override()),
+            ("tone-mapping", e.tone_curve.mpv().into()),
+            (
+                "hdr-compute-peak",
+                if e.peak_detect { "auto" } else { "no" }.into(),
+            ),
+            ("target-peak", e.target_peak()),
         ];
         // The crop is in the pixels of the filtered picture.
         if moved && e.interpolation_height > 0 && shape.height > e.interpolation_height {
@@ -680,21 +1075,125 @@ impl Enhancements {
         props.push((
             "video-crop",
             if e.cropped() && shape.width > 0 && shape.height > 0 {
-                let (w, h, x, y) = e.crop_rect(shape.width, shape.height);
+                let (w, h, x, y) = e.in_the_frame().crop_rect(shape.width, shape.height);
                 format!("{w}x{h}+{x}+{y}")
             } else {
                 String::new()
             },
         ));
+        let mut shaders = e.shaders();
+        let (flip_x, flip_y) = e.frame_flips();
+        if flip_x || flip_y {
+            let axis = |on: bool, a: &str| {
+                if on {
+                    format!("1.0 - HOOKED_pos.{a}")
+                } else {
+                    format!("HOOKED_pos.{a}")
+                }
+            };
+            let code = include_str!("../shaders/flip.glsl")
+                .replace("FLIP_X", &axis(flip_x, "x"))
+                .replace("FLIP_Y", &axis(flip_y, "y"));
+            // (First: what follows works on what is seen.)
+            shaders.insert(
+                0,
+                Shader {
+                    name: format!("flip-{}{}.glsl", flip_x as u8, flip_y as u8),
+                    code,
+                },
+            );
+        }
         Playback {
             props,
-            shaders: e.shaders(),
+            shaders,
             vf: if vf.is_empty() {
                 vf
             } else {
                 format!("@viddy:lavfi=[{vf}]")
             },
         }
+    }
+
+    /// What is applied: everything, or switched off only what mends.
+    fn applied(&self) -> Enhancements {
+        if self.enabled {
+            *self
+        } else {
+            Enhancements {
+                deinterlace: self.deinterlace,
+                turned: self.turned,
+                hdr: self.hdr,
+                ..Enhancements::default()
+            }
+        }
+    }
+
+    /// For mpv, which takes it for the frame before it is turned.
+    fn aspect_override(&self) -> String {
+        match self.aspect.ratio() {
+            Some(r) if self.turn() % 180 == 90 => format!("{:.6}", 1.0 / r),
+            Some(r) => format!("{r:.6}"),
+            None => "-1".into(),
+        }
+    }
+
+    /// The screen's brightness HDR is fitted to, in nits (203 is usual): the
+    /// less of it mpv is told of, the brighter the picture.
+    fn target_peak(&self) -> String {
+        if !self.hdr || self.hdr_brightness == 0.0 {
+            return "auto".into();
+        }
+        format!("{:.0}", 203.0 * 2f32.powf(-self.hdr_brightness / 100.0))
+    }
+
+    /// The sound's filters, for one with `channels` of them; "" for none.
+    pub fn sound_filters(&self, channels: u32) -> String {
+        let e = self.applied();
+        let mut out = Vec::new();
+        if e.hiss > 0.0 {
+            out.push(format!("afftdn=nr={:.1}:nf=-40:tn=1", 1.0 + e.hiss * 0.29));
+        }
+        for (i, &gain) in e.eq.iter().enumerate() {
+            if gain != 0.0 {
+                out.push(format!("equalizer=f={}:t=o:w=1:g={gain:.0}", EQ_BANDS[i]));
+            }
+        }
+        if e.dialogue > 0.0 {
+            let d = e.dialogue / 100.0;
+            if channels >= 6 {
+                // The voices are in the middle speaker: it up, the rest a
+                // little down.
+                let side = 1.0 - 0.3 * d;
+                out.push("aformat=channel_layouts=5.1".into());
+                out.push(format!(
+                    "pan=5.1|c0={side:.2}*c0|c1={side:.2}*c1|c2={:.2}*c2|c3={side:.2}*c3|c4={side:.2}*c4|c5={side:.2}*c5",
+                    1.0 + d
+                ));
+            } else {
+                // They are what both ears get alike.
+                out.push("aformat=channel_layouts=stereo".into());
+                out.push(format!(
+                    "stereotools=mlev={:.2}:slev={:.2}",
+                    1.0 + 0.6 * d,
+                    1.0 - 0.5 * d
+                ));
+            }
+            out.push(format!("equalizer=f=2500:t=o:w=2:g={:.1}", 5.0 * d));
+        }
+        if e.night > 0.0 {
+            let n = e.night / 100.0;
+            out.push(format!(
+                "acompressor=threshold={:.4}:ratio={:.1}:attack=20:release=300:makeup={:.2}",
+                10f32.powf((-14.0 - 20.0 * n) / 20.0),
+                2.0 + 6.0 * n,
+                1.0 + 2.5 * n
+            ));
+        }
+        if e.dialogue > 0.0 || e.night > 0.0 || e.eq.iter().any(|&g| g > 0.0) {
+            // (What was raised must not clip.)
+            out.push("alimiter=limit=0.95:level=0".into());
+        }
+        out.join(",")
     }
 
     fn deband_iterations(&self) -> u32 {
@@ -717,27 +1216,37 @@ impl Enhancements {
         gpu: Option<&Path>,
         ten_bit: bool,
     ) -> Vec<String> {
-        let mut e = if self.enabled {
-            *self
-        } else {
-            Enhancements {
-                deinterlace: self.deinterlace,
-                ..Enhancements::default()
-            }
-        };
+        let mut e = self.applied();
+        // (An export's frames come turned already, as the file says.)
+        e.turned = 0;
         if e.upscale_height == 0 {
             // (There is time.)
             e.upscale_height = UPSCALE_EXPORT;
         }
-        let mut out = Vec::from_iter(e.deinterlace_filter(video));
+        let mut out = e.field_filters(video);
         let video = &e.deinterlaced(video);
         let mut shape = *video;
         if e.cropped() {
-            let (w, h, x, y) = e.crop_rect(video.width, video.height);
+            let (w, h, x, y) = e.in_the_frame().crop_rect(video.width, video.height);
             out.push(format!("crop={w}:{h}:{x}:{y}"));
             (shape.width, shape.height) = (w, h);
         }
-        out.extend(e.denoise_filter());
+        match e.rotate {
+            90 => out.push("transpose=clock".into()),
+            180 => out.push("hflip,vflip".into()),
+            270 => out.push("transpose=cclock".into()),
+            _ => {}
+        }
+        if e.rotate % 180 == 90 {
+            (shape.width, shape.height) = (shape.height, shape.width);
+        }
+        if e.flip_h {
+            out.push("hflip".into());
+        }
+        if e.flip_v {
+            out.push("vflip".into());
+        }
+        out.extend(e.repair_filters());
         out.extend(e.upscale_filters(&shape, caps));
         if let Some((w, h)) = e.redrawn(&shape, caps) {
             (shape.width, shape.height) = (w, h);
@@ -792,6 +1301,13 @@ impl Enhancements {
                 gamma.clamp(0.1, 10.0)
             ));
         }
+        if e.warmth != 0.0 {
+            let [r, g, b] = e.gains();
+            out.push(format!("colorchannelmixer=rr={r:.4}:gg={g:.4}:bb={b:.4}"));
+        }
+        if e.vibrance != 0.0 {
+            out.push(format!("vibrance=intensity={:.3}", e.vibrance / 100.0));
+        }
         if e.noise > 0.0 {
             // (On the brightness alone, 16..235, and as strong as its
             // deviation times the root of 3.)
@@ -820,6 +1336,9 @@ impl Enhancements {
 pub fn value_label(id: &str, v: f32) -> String {
     match id {
         id if id.starts_with("crop") => format!("{v:.0} %"),
+        id if id.starts_with("eq-") && v > 0.0 => format!("+{v:.0} dB"),
+        id if id.starts_with("eq-") && v < 0.0 => format!("−{:.0} dB", -v),
+        id if id.starts_with("eq-") => "0 dB".into(),
         id if SLIDERS.iter().any(|s| s.0 == id && s.2 < 0.0) && v > 0.0 => format!("+{v:.0}"),
         _ if v < 0.0 => format!("−{:.0}", -v),
         _ => format!("{v:.0}"),
@@ -937,7 +1456,7 @@ mod tests {
     #[test]
     fn sliders_stay_in_range() {
         let mut e = Enhancements::default();
-        for (id, _, lo, hi) in SLIDERS {
+        for (id, _, lo, hi, _) in SLIDERS {
             e.set(id, 1e9);
             assert_eq!(e.get(id), *hi, "{id}");
             e.set(id, f32::NAN);
@@ -1146,6 +1665,140 @@ mod tests {
         assert!(vf.find("bwdif") < vf.find("hqdn3d"));
         e.enabled = false;
         assert!(!e.playback(&HD, FULL).vf.contains("hqdn3d"));
+    }
+
+    #[test]
+    fn repairs_in_their_order() {
+        let e = Enhancements {
+            deblock: 100.0,
+            denoise: 25.0,
+            stabilize: 30.0,
+            ..Default::default()
+        };
+        let vf = e.playback(&HD, FULL).vf;
+        assert!(vf.starts_with("@viddy:lavfi=[deblock="), "{vf}");
+        assert!(vf.ends_with("hqdn3d=4.00:3.00:6.00:4.50,deshake=rx=32:ry=32:edge=mirror]"));
+    }
+
+    #[test]
+    fn film_gets_its_own_rate_back() {
+        let tv = VideoShape {
+            width: 720,
+            height: 480,
+            fps: 29.97,
+            interlaced: true,
+        };
+        let e = Enhancements {
+            ivtc: true,
+            ..Default::default()
+        };
+        let vf = e.playback(&tv, FULL).vf;
+        assert!(
+            vf.contains("fieldmatch") && vf.ends_with("decimate]"),
+            "{vf}"
+        );
+        assert!((e.deinterlaced(&tv).fps - 23.976).abs() < 0.001);
+        // Not of other rates.
+        assert!(e.playback(&HD, FULL).vf.is_empty());
+    }
+
+    #[test]
+    fn turned_and_mirrored() {
+        let mut e = Enhancements {
+            flip_h: true,
+            crop_left: 10.0,
+            aspect: Aspect::Old,
+            ..Default::default()
+        };
+        let p = e.playback(&HD, FULL);
+        assert!(p.shaders[0]
+            .code
+            .contains("1.0 - HOOKED_pos.x, HOOKED_pos.y"));
+        assert_eq!(prop(&p, "video-crop"), "1728x1080+0+0");
+        assert_eq!(prop(&p, "video-aspect-override"), "1.333333");
+        // On its side, what is mirrored of the frame is the other axis.
+        e.turned = 90;
+        let p = e.playback(&HD, FULL);
+        assert!(p.shaders[0]
+            .code
+            .contains("HOOKED_pos.x, 1.0 - HOOKED_pos.y"));
+        assert_eq!(prop(&p, "video-aspect-override"), "0.750000");
+        e.rotate = 90;
+        assert_eq!(e.turn(), 180);
+        assert_eq!(prop(&e.playback(&HD, FULL), "video-rotate"), "90");
+        let out = e.export_filters(&HD, (1080, 1728), FULL, None, false);
+        assert_eq!(
+            out[..3],
+            // (Turned here, "left" is what mirrors top with bottom.)
+            ["crop=1728:1080:192:0", "transpose=clock", "hflip"]
+        );
+        // An export cuts the side that playing cuts.
+        let mut m = Enhancements {
+            flip_h: true,
+            crop_left: 10.0,
+            ..Default::default()
+        };
+        let cut =
+            |m: &Enhancements| m.export_filters(&HD, (1728, 1080), FULL, None, false)[0].clone();
+        assert_eq!(prop(&m.playback(&HD, FULL), "video-crop"), "1728x1080+0+0");
+        assert_eq!(cut(&m), "crop=1728:1080:0:0");
+        // Bars that were found are cut where they are.
+        m.auto_crop = true;
+        assert_eq!(
+            prop(&m.playback(&HD, FULL), "video-crop"),
+            "1728x1080+192+0"
+        );
+        assert_eq!(cut(&m), "crop=1728:1080:192:0");
+        e.enabled = false;
+        assert_eq!(prop(&e.playback(&HD, FULL), "video-rotate"), "0");
+    }
+
+    #[test]
+    fn colors_and_hdr() {
+        let mut e = Enhancements {
+            warmth: 100.0,
+            vibrance: 50.0,
+            hdr_brightness: 100.0,
+            tone_curve: ToneCurve::Hable,
+            ..Default::default()
+        };
+        let p = e.playback(&HD, FULL);
+        assert!(!p.shaders[0].code.contains("GAIN"));
+        assert!(!p.shaders[0].code.contains("float(VIBRANCE)"));
+        assert_eq!(prop(&p, "tone-mapping"), "hable");
+        // Only an HDR video has its brightness moved.
+        assert_eq!(prop(&p, "target-peak"), "auto");
+        e.hdr = true;
+        assert_eq!(prop(&e.playback(&HD, FULL), "target-peak"), "102");
+        let out = e.export_filters(&HD, (1920, 1080), FULL, None, false);
+        assert!(out
+            .iter()
+            .any(|f| f.starts_with("colorchannelmixer=rr=1.0000:gg=0.8500")));
+        assert!(out.iter().any(|f| f == "vibrance=intensity=0.500"));
+        assert_eq!(e.for_export().tone_curve, ToneCurve::Auto);
+    }
+
+    #[test]
+    fn sound_filters_as_chosen() {
+        let mut e = Enhancements::default();
+        assert_eq!(e.sound_filters(2), "");
+        e.set("eq-9", -3.0);
+        assert_eq!(e.sound_filters(2), "equalizer=f=16000:t=o:w=1:g=-3");
+        e.dialogue = 50.0;
+        e.night = 50.0;
+        e.hiss = 50.0;
+        let two = e.sound_filters(2);
+        assert!(
+            two.starts_with("afftdn=") && two.contains("stereotools="),
+            "{two}"
+        );
+        assert!(two.ends_with("alimiter=limit=0.95:level=0"));
+        assert!(e.sound_filters(6).contains("pan=5.1|"));
+        e.enabled = false;
+        assert_eq!(e.sound_filters(2), "");
+        e.enabled = true;
+        e.reset_effects();
+        assert_eq!(e, Enhancements::default());
     }
 
     #[test]

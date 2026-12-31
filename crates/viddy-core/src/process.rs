@@ -31,6 +31,11 @@ pub struct Finished {
 /// Whether `cmd` runs well within `limit`; else why not. For trying out what
 /// a driver may answer late, or never.
 pub fn try_out(cmd: Command, limit: Duration) -> Result<(), String> {
+    said(cmd, limit).map(drop)
+}
+
+/// The same, with what it said on stderr (its end, if that is long).
+pub fn said(cmd: Command, limit: Duration) -> Result<String, String> {
     let cancel = Cancel::default();
     let (over, wait) = std::sync::mpsc::channel::<()>();
     let timer = {
@@ -46,7 +51,7 @@ pub fn try_out(cmd: Command, limit: Duration) -> Result<(), String> {
     drop(over);
     let _ = timer.join();
     match r {
-        Ok(f) if f.ok => Ok(()),
+        Ok(f) if f.ok => Ok(f.errors),
         Ok(_) if cancel.is_cancelled() => Err(format!("no answer in {} s", limit.as_secs())),
         Ok(f) => Err(f.errors.trim().to_string()),
         Err(e) => Err(e.to_string()),

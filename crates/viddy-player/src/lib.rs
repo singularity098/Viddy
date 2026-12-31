@@ -23,6 +23,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use viddy_core::camera::Join;
+use viddy_core::enhance::SOUND_LABEL;
 use viddy_core::enhance::{Caps, Enhancements, Interpolation, Playback, VideoShape};
 use viddy_core::export::{Source, DOLBY_VISION};
 use viddy_core::settings::ReplayGain;
@@ -108,6 +109,8 @@ pub struct State {
     pub full_range: bool,
     /// It tells how bright each scene is (HDR10+).
     pub bright_scenes: bool,
+    /// Of the sound that plays.
+    pub channels: u32,
     /// How it is decoded ("vaapi", "no").
     pub hwdec: String,
     /// The shape of the picture, before it is turned.
@@ -117,7 +120,7 @@ pub struct State {
     pub ab: (Option<f64>, Option<f64>),
     /// How the file says it holds two eyes' pictures ("sbs2l", "mono").
     pub stereo: String,
-    /// Shown turned by this many degrees, clockwise.
+    /// The file has it shown turned by this many degrees, clockwise.
     pub turned: u32,
     /// How wide a pixel is for its height.
     pub pixel: f64,
@@ -142,15 +145,6 @@ impl State {
         self.tracks
             .iter()
             .any(|t| t.kind == "video" && t.selected && !t.art)
-    }
-    /// The shape of the picture as shown (a phone held upright films lying
-    /// pictures, to be turned), 0 when not known.
-    pub fn shown_aspect(&self) -> f64 {
-        if self.turned % 180 == 90 && self.aspect > 0.0 {
-            1.0 / self.aspect
-        } else {
-            self.aspect
-        }
     }
     /// The video shown, not a cover.
     pub fn video(&self) -> Option<&Track> {
@@ -290,6 +284,8 @@ const MISSES: u32 = 3;
 
 /// Marks the reply to setting the filters.
 const VF: u64 = 7;
+/// And to setting the sound's.
+const AF: u64 = 9;
 /// The same for the end of what is set while mpv waits with a file.
 const GO_ON: u64 = 8;
 
@@ -311,11 +307,13 @@ const OBSERVED: &[&str] = &[
     "width",
     "height",
     // (Told in this order: which way up, before how wide.)
-    "video-params/rotate",
+    // (The decoder's: what is played also counts the turn chosen here.)
+    "video-dec-params/rotate",
     "video-params/aspect",
     "estimated-vf-fps",
     "video-codec",
     "audio-codec-name",
+    "audio-params/channel-count",
     "hwdec-current",
     "demuxer-start-time",
     "file-format",
@@ -578,7 +576,11 @@ impl Player {
         let mut p = v.as_ptr();
         // (mpv copies the value before returning.)
         // (Told apart when it fails: the filters may not be there.)
-        let id = if name == "vf" { VF } else { 0 };
+        let id = match name {
+            "vf" => VF,
+            "af" => AF,
+            _ => 0,
+        };
         let r = unsafe {
             (self.core.api.set_property_async)(
                 self.core.handle,
@@ -1097,6 +1099,8 @@ impl Player {
             compute: self.caps.compute && self.computes(),
             ..self.caps
         };
+        self.enhancements.turned = self.state.turned;
+        self.enhancements.hdr = matches!(self.state.gamma.as_str(), "pq" | "hlg");
         let Playback { props, shaders, vf } = self.enhancements.playback(&self.state.shape, caps);
         let in_view = self.can_view && self.view.changed();
         // (What depends on the size waits until that is known.)
@@ -1161,6 +1165,19 @@ impl Player {
                 self.draw_from(at.map(|t| t - 0.5));
             }
             self.apply_one("vf", vf);
+        }
+        // (Not before the sound's channels are known: what is done to it
+        // depends on them.)
+        let sound = self.enhancements.sound_filters(self.state.channels.max(2));
+        if caps.filters {
+            let af = if sound.is_empty() {
+                sound
+            } else {
+                format!("{SOUND_LABEL}{sound}]")
+            };
+            if !af.is_empty() || self.applied.contains_key("af") {
+                self.apply_one("af", af);
+            }
         }
         #[cfg(target_os = "android")]
         self.apply_output();
@@ -1258,6 +1275,23 @@ impl Player {
         self.state.margins.map(|m| m.max(0))
     }
 
+    /// How far the picture is turned as it is shown: as the file has it, and
+    /// as chosen.
+    pub fn turn(&self) -> u32 {
+        let e = &self.enhancements;
+        (self.state.turned + if e.enabled { e.rotate } else { 0 }) % 360
+    }
+
+    /// Width over height of what of the picture is shown, 0 when not known.
+    pub fn shown_aspect(&self) -> f64 {
+        let shape = self.shape();
+        let [l, r, t, b] = shape.crop;
+        if self.state.aspect <= 0.0 {
+            return 0.0;
+        }
+        shape.aspect * (1.0 - l - r) / (1.0 - t - b)
+    }
+
     /// The picture's shape as it is shown.
     pub fn shape(&self) -> view::Shape {
         let s = &self.state;
@@ -1272,14 +1306,18 @@ impl Player {
             }
         });
         // (The edges are those of the frame before it is turned.)
-        let crop = match s.turned {
+        let turn = self.turn();
+        let crop = match turn {
             90 => [b, t, l, r],
             180 => [r, l, b, t],
             270 => [t, b, r, l],
             _ => [l, r, t, b],
         };
-        if s.turned % 180 == 90 && aspect > 0.0 {
+        if turn % 180 == 90 && aspect > 0.0 {
             aspect = 1.0 / aspect;
+        }
+        if let Some(r) = e.aspect.ratio().filter(|_| e.enabled) {
+            aspect = r;
         }
         view::Shape { aspect, crop }
     }
@@ -1340,6 +1378,11 @@ impl Player {
                     // (Then the rest of the filters without it.)
                     self.no_dolby_vision = true;
                     self.apply();
+                }
+                mpv::EVENT_SET_PROPERTY_REPLY if e.error < 0 && e.userdata == AF => {
+                    out.push(Event::Trouble(
+                        "The sound effects could not be turned on".into(),
+                    ));
                 }
                 mpv::EVENT_SET_PROPERTY_REPLY if e.error < 0 && e.userdata == VF => {
                     out.push(Event::Trouble(if self.enhancements.upscaler.filters() {
@@ -1468,6 +1511,15 @@ impl Player {
                 s.video_codec = value.map(short_codec).unwrap_or_default()
             }
             "audio-codec-name" => s.audio_codec = value.unwrap_or("").to_string(),
+            "audio-params/channel-count" => {
+                // (The filters count them as they come out, too: those of the
+                // file are what is asked.)
+                let n = number.unwrap_or(0.0) as u32;
+                if n > 0 && self.applied.get("af").is_none_or(|f| f.is_empty()) && n != s.channels {
+                    s.channels = n;
+                    self.apply();
+                }
+            }
             "hwdec-current" => s.hwdec = value.unwrap_or("").to_string(),
             "video-params/aspect" => s.aspect = number.unwrap_or(0.0),
             "video-params/stereo-in" => {
@@ -1475,7 +1527,7 @@ impl Player {
                     s.stereo = v.to_string();
                 }
             }
-            "video-params/rotate" | "video-params/par" => {
+            "video-dec-params/rotate" | "video-params/par" => {
                 // (Gone for a moment while the decoder changes.)
                 let Some(v) = number else { return };
                 let old = (s.turned, s.pixel);
@@ -1484,7 +1536,9 @@ impl Player {
                 } else {
                     s.turned = v as u32 % 360;
                 }
-                if old != (s.turned, s.pixel) {
+                if old.0 != s.turned {
+                    self.apply();
+                } else if old != (s.turned, s.pixel) {
                     self.apply_view();
                 }
             }

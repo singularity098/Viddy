@@ -1,5 +1,7 @@
 package io.github.singularity098.viddy.ui
 
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -149,37 +151,90 @@ fun Note(text: String, side: Dp = 20.dp) {
 
 /** How the picture is made better: the models at the top, then the sliders. */
 @Composable
-fun EnhanceSheet(store: Store, onClose: () -> Unit) {
+fun EnhanceSheet(store: Store, now: NowState?, onClose: () -> Unit) {
     val state by store.enhance.collectAsStateWithLifecycle()
     val e = state ?: return
-    var cropOpen by rememberSaveable { mutableStateOf(false) }
+    var tab by rememberSaveable { mutableStateOf(0) }
     LowSheet(onClose) {
-        Title("Enhancements") {
+        Title("Effects") {
             Switch(
                 e.enabled, { v -> store.send { setEnhanced(v) } },
                 Modifier.semantics { contentDescription = "All enhancements" },
             )
         }
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            EffectTabs.forEachIndexed { i, name -> FilterChip(tab == i, { tab = i }, { Text(name) }) }
+        }
+        // (Each tab starts at its own top.)
+        val scroll = remember(tab) { ScrollState(0) }
         Column(
             Modifier
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scroll)
                 .graphicsLayer(alpha = if (e.enabled) 1f else 0.5f)
                 .padding(vertical = 8.dp),
         ) {
-            Scaling(store, e)
-            e.sliders.forEachIndexed { i, s -> if (!s.crop) SliderLine(store, i, s) }
-            CropLine(e, cropOpen) { cropOpen = !cropOpen }
-            if (cropOpen) {
-                Column(Modifier.padding(start = 16.dp)) {
-                    e.sliders.forEachIndexed { i, s -> if (s.crop) SliderLine(store, i, s) }
+            val sliders = @Composable {
+                e.sliders.forEachIndexed { i, s ->
+                    // (With auto crop it is not the sliders that cut.)
+                    if (s.tab.toInt() == tab && !(tab == SHAPE && e.autoCrop)) {
+                        // (The equalizer's bands go from the low to the high.)
+                        if (s.label == "31 Hz") SectionTitle("Equalizer")
+                        SliderLine(store, i, s)
+                    }
                 }
+            }
+            when (tab) {
+                REPAIR -> {
+                    sliders()
+                    if (now?.hasVideo == true) {
+                        SectionTitle("Deinterlacing")
+                        Note("Takes the combs out of moving things in older TV and DVD video. Auto does so where the video says it needs it.")
+                        Chips(Deinterlacing, now.deinterlace.toInt()) { i -> store.send { setDeinterlace(i.toUInt()) } }
+                    }
+                    SwitchLine("Inverse telecine", "Gives film shown at 30 frames a second its 24 back", e.ivtc) { v -> store.send { setIvtc(v) } }
+                }
+                SHAPE -> {
+                    sliders()
+                    SectionTitle("Rotate")
+                    Chips(listOf("0°", "90°", "180°", "270°"), e.rotation.toInt()) { i -> store.send { setRotation(i.toUInt()) } }
+                    SectionTitle("Flip")
+                    Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(e.flipH, { store.send { setFlip(!e.flipH, e.flipV) } }, { Text("Left–right") })
+                        FilterChip(e.flipV, { store.send { setFlip(e.flipH, !e.flipV) } }, { Text("Top–bottom") })
+                    }
+                    DropdownLine("Aspect ratio", e.aspects, e.aspect.toInt()) { i -> store.send { setAspect(i.toUInt()) } }
+                    SwitchLine("Auto crop", if (e.autoCrop) e.cropNote else "Finds black bars and cuts them off", e.autoCrop) { v ->
+                        store.send { setAutoCrop(v) }
+                    }
+                }
+                HDR -> {
+                    Note(e.hdrNote)
+                    SectionTitle("Tone mapping")
+                    e.toneCurves.forEachIndexed { i, c ->
+                        Choice(c.label, c.detail, e.toneCurve.toInt() == i) { store.send { setToneCurve(i.toUInt()) } }
+                    }
+                    SwitchLine("Scene by scene", "Measures how bright each scene is, where the phone can", e.peakDetect) { v ->
+                        store.send { setPeakDetect(v) }
+                    }
+                    sliders()
+                }
+                else -> sliders()
             }
             OutlinedButton(
                 onClick = { store.send { resetEffects() } },
                 Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-                enabled = e.sliders.any { abs(it.value - it.rest) > 0.001f },
             ) { Text("Reset the effects") }
         }
+    }
+}
+
+@Composable
+private fun Chips(names: List<String>, selected: Int, onPick: (Int) -> Unit) {
+    Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        names.forEachIndexed { i, name -> FilterChip(selected == i, { onPick(i) }, { Text(name) }) }
     }
 }
 
@@ -212,53 +267,55 @@ private fun SliderLine(store: Store, i: Int, s: io.github.singularity098.viddy.c
     }
 }
 
-/** The line that holds the crop's sliders: it opens and closes them. */
+/** The motion interpolation: its ways, and what goes with the one that is on. */
 @Composable
-private fun CropLine(e: EnhanceState, open: Boolean, onClick: () -> Unit) {
-    val look = LocalLook.current
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clickable(onClickLabel = if (open) "Close" else "Open", onClick = onClick)
-            .heightIn(min = 48.dp)
-            .padding(horizontal = 20.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text("Crop", Modifier.width(92.dp), style = MaterialTheme.typography.bodyLarge)
-        Text(
-            e.cropText,
-            Modifier.weight(1f).padding(end = 12.dp),
-            color = if (e.cropText != "Off") look.accent else MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.End,
-        )
-        Icon(ViddyIcons.ChevronDown, null, Modifier.graphicsLayer(rotationZ = if (open) 180f else 0f, scaleX = 0.7f, scaleY = 0.7f))
+fun MotionSheet(store: Store, onClose: () -> Unit) {
+    val state by store.enhance.collectAsStateWithLifecycle()
+    val e = state ?: return
+    LowSheet(onClose) {
+        Title("Motion interpolation")
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+            e.interpolations.forEachIndexed { i, m ->
+                Choice(m.label, m.detail, e.interpolation.toInt() == i, m.enabled) { store.send { pickInterpolation(i.toUInt()) } }
+            }
+            if (e.interpolation.toInt() > 0) {
+                SectionTitle("Frames for each one")
+                Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(2u, 3u, 4u).forEach { n ->
+                        FilterChip(e.factor == n, { store.send { setFactor(n) } }, { Text("$n×") })
+                    }
+                }
+                DropdownLine("Worked out at", e.heights, e.height.toInt()) { i -> store.send { setHeight(i.toUInt()) } }
+            }
+            if (e.motionStatus.isNotEmpty()) Note(e.motionStatus)
+            if (e.motionOn) Note(HARD_WORK)
+        }
     }
 }
 
-/** The models, a line each; what goes with one shows while it is on. */
+/** The upscaling: its models. */
 @Composable
-private fun Scaling(store: Store, e: EnhanceState) {
-    @Composable
-    fun mode(label: String, all: List<OptionRow>, picked: Int, pick: (UInt) -> Unit) = DropdownLine(
-        label, all.map { it.label }, picked,
-        notes = all.map { it.detail },
-        usable = all.map { it.enabled },
-    ) { i -> pick(i.toUInt()) }
-    mode("Motion", e.interpolations, e.interpolation.toInt()) { i -> store.send { pickInterpolation(i) } }
-    if (e.interpolation.toInt() > 0) {
-        Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(2u, 3u, 4u).forEach { n ->
-                FilterChip(e.factor == n, { store.send { setFactor(n) } }, { Text("$n×") })
+fun UpscaleSheet(store: Store, onClose: () -> Unit) {
+    val state by store.enhance.collectAsStateWithLifecycle()
+    val e = state ?: return
+    LowSheet(onClose) {
+        Title("Upscaling")
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+            e.upscalers.forEachIndexed { i, m ->
+                Choice(m.label, m.detail, e.upscaler.toInt() == i, m.enabled) { store.send { pickUpscaler(i.toUInt()) } }
             }
+            if (e.upscaleStatus.isNotEmpty()) Note(e.upscaleStatus)
+            if (e.upscaleOn) Note(HARD_WORK)
         }
-        DropdownLine("Worked out at", e.heights, e.height.toInt()) { i -> store.send { setHeight(i.toUInt()) } }
-    }
-    mode("Upscaling", e.upscalers, e.upscaler.toInt()) { i -> store.send { pickUpscaler(i) } }
-    if (e.status.isNotEmpty()) Note(e.status)
-    if (e.interpolation.toInt() > 0 || e.upscaler.toInt() > 0) {
-        Note("These work the phone hard: it gets warm, and the battery empties faster.")
     }
 }
+
+private const val HARD_WORK = "This works the phone hard: it gets warm, and the battery empties faster."
+
+private val EffectTabs = listOf("Picture", "Repair", "Shape", "HDR", "Sound")
+private const val REPAIR = 1
+private const val SHAPE = 2
+private const val HDR = 3
 
 // --------------------------------------------------------------- 3D and VR
 
@@ -367,13 +424,6 @@ fun MoreSheet(store: Store, now: NowState?, onInfo: () -> Unit, onPicture: () ->
                 OutlinedButton(onClick = onPicture, enabled = video) { Text("Save a picture") }
             }
             if (video) {
-                SectionTitle("Deinterlacing")
-                Note("Takes the combs out of moving things in older TV and DVD video. Auto does so where the video says it needs it.")
-                Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Deinterlacing.forEachIndexed { i, name ->
-                        FilterChip(now.deinterlace.toInt() == i, { store.send { setDeinterlace(i.toUInt()) } }, { Text(name) })
-                    }
-                }
                 SectionTitle("Shown")
                 SwitchLine("Fill the screen", "No bars: the edges of the picture are cut off", now.filled) { v -> store.send { setFilled(v) } }
             }

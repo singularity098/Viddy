@@ -3,8 +3,8 @@
 //! makes of it.
 
 use crate::session::{fps_label, Session};
-use viddy_core::enhance::{Deinterlace, Interpolation, Upscaler, SLIDERS};
-use viddy_core::{enhance, lang, time};
+use viddy_core::enhance::{Deinterlace, Interpolation, Upscaler};
+use viddy_core::{lang, time};
 
 /// What belongs together, under a title.
 #[derive(Debug, Clone, PartialEq)]
@@ -130,7 +130,7 @@ impl Session {
                 "Resolution",
                 format!("{}×{}", s.shape.width, s.shape.height),
             ),
-            ("Aspect ratio", aspect_label(s.shown_aspect())),
+            ("Aspect ratio", aspect_label(self.player.shown_aspect())),
             (
                 "Frame rate",
                 if s.shape.fps > 0.0 {
@@ -279,11 +279,7 @@ impl Session {
                 fps_label(shape.fps * e.factor as f64)
             ),
         };
-        let effects: Vec<String> = SLIDERS
-            .iter()
-            .filter(|s| e.get(s.0) != 0.0)
-            .map(|s| format!("{} {}", s.1, enhance::value_label(s.0, e.get(s.0))))
-            .collect();
+        let effects = e.effects();
         vec![
             ("Deinterlacing", deinterlacing),
             ("Upscaling", upscaling),

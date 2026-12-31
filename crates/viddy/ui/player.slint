@@ -110,12 +110,15 @@ export global Subs {
 export global Enhance {
     in property <bool> enabled: true;
     callback set-enabled(bool);
-    // Something is on.
-    in property <bool> active;
+    // Some effect, the motion, the upscaling: on.
+    in property <bool> effects-on;
+    in property <bool> motion-on;
+    in property <bool> upscale-on;
     in property <[Effect]> effects;
     callback set-effect(int, float);
     callback reset-effect(int);
     callback reset-effects;
+
     in property <[Choice]> upscalers;
     in property <int> upscaler;
     callback pick-upscaler(int);
@@ -124,6 +127,8 @@ export global Enhance {
     in property <[string]> upscale-heights;
     in property <int> upscale-height;
     callback set-upscale-height(int);
+    in property <string> upscale-status;
+
     in property <[Choice]> interpolations;
     in property <int> interpolation;
     callback pick-interpolation(int);
@@ -135,9 +140,29 @@ export global Enhance {
     in property <int> height;
     callback set-height(int);
     // "24 → 48 frames a second, on …".
-    in property <string> status;
-    // The sides cut, in words.
-    in property <string> crop-text: "Off";
+    in property <string> motion-status;
+
+    in property <bool> ivtc;
+    callback set-ivtc(bool);
+    // Quarter turns, clockwise.
+    in property <int> rotation;
+    callback set-rotation(int);
+    in property <bool> flip-h;
+    in property <bool> flip-v;
+    callback set-flip(bool, bool);
+    in property <[string]> aspects;
+    in property <int> aspect;
+    callback set-aspect(int);
+    in property <bool> auto-crop;
+    callback set-auto-crop(bool);
+    in property <string> crop-note;
+
+    in property <[Choice]> tone-curves;
+    in property <int> tone-curve;
+    callback set-tone-curve(int);
+    in property <bool> peak-detect;
+    callback set-peak-detect(bool);
+    in property <string> hdr-note;
 }
 
 // Where one looks: zoomed into the picture, or around in a 3D video.
@@ -172,8 +197,8 @@ export global Look {
     callback set-squeezed(bool);
 }
 
-// Which panel is up: 0 none, 1 subtitles, 2 enhancements, 3 adjustments, 4 3D,
-// 5 the disc.
+// Which panel is up: 0 none, 1 subtitles, 2 effects, 3 adjustments, 4 3D,
+// 5 the disc, 6 motion interpolation, 7 upscaling.
 export global Panels {
     in-out property <int> shown;
     // One came up (from the window, for what it shows to be brought up to date).
@@ -327,19 +352,6 @@ export component AdjustPanel inherits Panel {
                     TouchArea { enabled: Now.pitch != 0; mouse-cursor: self.enabled ? pointer : default; clicked => { Now.set-pitch(0); } }
                 }
                 IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 14px; icon: Icons.plus; outlined: true; enabled: Now.pitch < 12; clicked => { Now.set-pitch(Now.pitch + 1); } }
-            }
-        }
-        Row {
-            text: "Deinterlacing";
-            detail: "D: for older TV video";
-            Dropdown {
-                y: (parent.height - self.height) / 2;
-                width: 190px;
-                list-width: 190px;
-                above: true;
-                items: ["Auto", "On", "Off"];
-                current: Now.deinterlace;
-                picked(i) => { Now.set-deinterlace(i); }
             }
         }
         Row { text: "Fill the screen"; detail: "Shift+W: no bars, the edges cut off"; Toggle { checked: Now.filled; toggled => { Now.toggle-fill(); } } }
@@ -503,84 +515,63 @@ component EffectRow inherits HorizontalLayout {
     }
 }
 
-// One line for a mode, chosen from a list.
-component ModeLine inherits HorizontalLayout {
-    in property <string> text;
-    in property <[Choice]> choices;
-    in property <int> current;
-    callback picked(int);
-    height: 40px;
-    spacing: 12px;
-    Text { text: root.text; color: Theme.text; font-size: Theme.font-small + 1px; vertical-alignment: center; horizontal-stretch: 1; }
-    Dropdown {
-        y: (parent.height - self.height) / 2;
-        width: 250px;
-        list-width: 470px;
-        choices: root.choices;
-        current: root.current;
-        picked(i) => { root.picked(i); }
-    }
-}
-
-// The line that holds the crop's sliders: it opens and closes them.
-component CropLine inherits Rectangle {
-    in property <bool> open;
+// One of several ways, with a word on what it is.
+component ChoiceItem inherits Rectangle {
+    in property <Choice> choice;
+    in property <bool> selected;
     callback clicked;
-    height: 34px;
-    border-radius: 6px;
-    background: touch.has-hover ? #ffffff0a : transparent;
-    HorizontalLayout {
-        spacing: 12px;
-        Text { width: 126px; text: "Crop"; color: Enhance.crop-text != "Off" ? Theme.text : Theme.text-dim; font-size: Theme.font-small + 1px; vertical-alignment: center; }
-        Text {
-            horizontal-stretch: 1;
-            text: Enhance.crop-text;
-            color: Enhance.crop-text != "Off" ? Theme.accent : Theme.text-faint;
-            font-size: Theme.font-small;
-            horizontal-alignment: right;
-            vertical-alignment: center;
-            overflow: elide;
-        }
-        Rectangle {
-            width: 44px;
-            Icon {
-                x: parent.width - self.width;
-                y: (parent.height - self.height) / 2;
-                width: 14px;
-                height: 14px;
-                line: root.open ? Icons.chevron-up : Icons.chevron-down;
-                weight: 2;
-                tint: Theme.text-dim;
-            }
-        }
+    height: max(46px, words.preferred-height + 12px);
+    border-radius: 8px;
+    opacity: root.choice.enabled ? 1 : 0.45;
+    background: root.selected ? #ffffff14 : touch.has-hover && root.choice.enabled ? #ffffff0a : transparent;
+    Rectangle {
+        x: 10px;
+        y: (parent.height - self.height) / 2;
+        width: 16px;
+        height: 16px;
+        border-radius: 8px;
+        border-width: root.selected ? 5px : 1.5px;
+        border-color: root.selected ? Theme.paint-b : Theme.text-dim;
     }
-    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    words := VerticalLayout {
+        x: 36px;
+        width: parent.width - 44px;
+        alignment: center;
+        spacing: 2px;
+        Text { text: root.choice.label; color: Theme.text; font-size: Theme.font-small + 1px; }
+        Text { text: root.choice.detail; color: Theme.text-dim; font-size: Theme.font-small - 1px; wrap: word-wrap; }
+    }
+    touch := TouchArea {
+        enabled: root.choice.enabled;
+        mouse-cursor: self.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+    accessible-role: button;
+    accessible-label: root.choice.label;
+    accessible-checked: root.selected;
 }
 
-export component EnhancePanel inherits Panel {
-    in-out property <bool> crop-open;
-    width: 500px;
-    heading: "Video Enhancements";
+component Status inherits Text {
+    color: Theme.text-dim;
+    font-size: Theme.font-small;
+    wrap: word-wrap;
+}
+
+export component MotionPanel inherits Panel {
+    heading: "Motion Interpolation";
     body-height: content.preferred-height;
-    switchable: true;
-    switched: Enhance.enabled;
-    switch(v) => { Enhance.set-enabled(v); }
     ScrollView {
         viewport-width: self.visible-width;
         viewport-height: content.preferred-height;
         content := VerticalLayout {
             width: parent.visible-width;
-            padding-right: 16px;
+            padding-right: 10px;
             alignment: start;
-            ModeLine {
-                text: "Motion interpolation";
-                choices: Enhance.interpolations;
-                current: Enhance.interpolation;
-                picked(i) => { Enhance.pick-interpolation(i); }
-            }
+            spacing: 4px;
+            for c[i] in Enhance.interpolations: ChoiceItem { choice: c; selected: i == Enhance.interpolation; clicked => { Enhance.pick-interpolation(i); } }
             // (What goes with a mode shows while it is on.)
             if Enhance.interpolation > 0: VerticalLayout {
-                padding-left: 14px;
+                padding-left: 10px;
                 Row {
                     height: 44px;
                     text: "Frames for each one";
@@ -590,7 +581,7 @@ export component EnhancePanel inherits Panel {
                     height: 48px;
                     text: "Largest picture";
                     detail: "Bigger videos are made this small first";
-                    Dropdown { y: (parent.height - self.height) / 2; width: 130px; list-width: 130px; items: Enhance.heights; current: Enhance.height; picked(i) => { Enhance.set-height(i); } }
+                    Dropdown { y: (parent.height - self.height) / 2; width: 130px; list-width: 130px; above: true; items: Enhance.heights; current: Enhance.height; picked(i) => { Enhance.set-height(i); } }
                 }
                 if Enhance.interpolation == 2: Row {
                     height: 48px;
@@ -599,40 +590,139 @@ export component EnhancePanel inherits Panel {
                     Toggle { y: (parent.height - self.height) / 2; checked: Enhance.full; toggled(v) => { Enhance.set-full(v); } }
                 }
             }
-            ModeLine {
-                text: "Resolution upscaling";
-                choices: Enhance.upscalers;
-                current: Enhance.upscaler;
-                picked(i) => { Enhance.pick-upscaler(i); }
-            }
+            if Enhance.motion-status != "": Status { text: Enhance.motion-status; }
+            Rectangle { height: 4px; }
+        }
+    }
+}
+
+export component UpscalePanel inherits Panel {
+    heading: "Upscaling";
+    body-height: content.preferred-height;
+    ScrollView {
+        viewport-width: self.visible-width;
+        viewport-height: content.preferred-height;
+        content := VerticalLayout {
+            width: parent.visible-width;
+            padding-right: 10px;
+            alignment: start;
+            spacing: 4px;
+            for c[i] in Enhance.upscalers: ChoiceItem { choice: c; selected: i == Enhance.upscaler; clicked => { Enhance.pick-upscaler(i); } }
             if Enhance.upscaler-sized: VerticalLayout {
-                padding-left: 14px;
+                padding-left: 10px;
                 Row {
                     height: 48px;
                     text: "Largest picture to redraw";
                     detail: "Drawn at twice this. Smaller is quicker";
-                    Dropdown { y: (parent.height - self.height) / 2; width: 130px; list-width: 130px; items: Enhance.upscale-heights; current: Enhance.upscale-height; picked(i) => { Enhance.set-upscale-height(i); } }
+                    Dropdown { y: (parent.height - self.height) / 2; width: 130px; list-width: 130px; above: true; items: Enhance.upscale-heights; current: Enhance.upscale-height; picked(i) => { Enhance.set-upscale-height(i); } }
                 }
             }
-            if Enhance.status != "": Text { height: 40px; text: Enhance.status; color: Theme.text-dim; font-size: Theme.font-small; wrap: word-wrap; vertical-alignment: center; }
-            Rectangle { height: 8px; }
-            for e[i] in Enhance.effects: VerticalLayout {
-                if !e.crop: EffectRow {
-                    effect: e;
-                    changed(v) => { Enhance.set-effect(i, v); }
-                    reset => { Enhance.reset-effect(i); }
+            if Enhance.upscale-status != "": Status { text: Enhance.upscale-status; }
+            Rectangle { height: 4px; }
+        }
+    }
+}
+
+// The sliders of one tab.
+component Sliders inherits VerticalLayout {
+    in property <int> tab;
+    for e[i] in Enhance.effects: VerticalLayout {
+        if e.tab == root.tab && e.id == "eq-0": VerticalLayout {
+            padding-top: 10px;
+            padding-bottom: 4px;
+            SectionTitle { text: "EQUALIZER"; }
+        }
+        // (With auto crop it is not the sliders that cut.)
+        if e.tab == root.tab && !(e.tab == 2 && Enhance.auto-crop): EffectRow {
+            effect: e;
+            changed(v) => { Enhance.set-effect(i, v); }
+            reset => { Enhance.reset-effect(i); }
+        }
+    }
+}
+
+export component EnhancePanel inherits Panel {
+    in-out property <int> tab;
+    width: 500px;
+    heading: "Effects";
+    body-height: content.preferred-height + 46px;
+    switchable: true;
+    switched: Enhance.enabled;
+    switch(v) => { Enhance.set-enabled(v); }
+    HorizontalLayout {
+        height: 40px;
+        spacing: 6px;
+        padding-right: 10px;
+        alignment: start;
+        for name[i] in ["Picture", "Repair", "Shape", "HDR", "Sound"]: Chip {
+            height: 34px;
+            text: name;
+            selected: root.tab == i;
+            clicked => { root.tab = i; }
+        }
+    }
+    ScrollView {
+        viewport-width: self.visible-width;
+        viewport-height: content.preferred-height;
+        content := VerticalLayout {
+            width: parent.visible-width;
+            padding-right: 16px;
+            alignment: start;
+            spacing: 2px;
+            if root.tab == 3: VerticalLayout {
+                spacing: 6px;
+                padding-bottom: 6px;
+                Status { text: Enhance.hdr-note; }
+                SectionTitle { text: "TONE MAPPING"; }
+                for c[i] in Enhance.tone-curves: ChoiceItem { choice: c; selected: i == Enhance.tone-curve; clicked => { Enhance.set-tone-curve(i); } }
+                Row {
+                    text: "Scene by scene";
+                    detail: "Measures how bright each scene is, where the graphics card can";
+                    Toggle { y: (parent.height - self.height) / 2; checked: Enhance.peak-detect; toggled(v) => { Enhance.set-peak-detect(v); } }
                 }
             }
-            CropLine { open: root.crop-open; clicked => { root.crop-open = !root.crop-open; } }
-            if root.crop-open: VerticalLayout {
-                padding-left: 14px;
-                for e[i] in Enhance.effects: VerticalLayout {
-                    if e.crop: EffectRow {
-                        label-width: 112px;
-                        effect: e;
-                        changed(v) => { Enhance.set-effect(i, v); }
-                        reset => { Enhance.reset-effect(i); }
+            Sliders { tab: root.tab; }
+            if root.tab == 1: VerticalLayout {
+                padding-top: 8px;
+                Row {
+                    text: "Deinterlacing";
+                    detail: "D: for older TV video";
+                    Dropdown {
+                        y: (parent.height - self.height) / 2;
+                        width: 160px;
+                        list-width: 160px;
+                        above: true;
+                        items: ["Auto", "On", "Off"];
+                        current: Now.deinterlace;
+                        picked(i) => { Now.set-deinterlace(i); }
                     }
+                }
+                Row {
+                    text: "Inverse telecine";
+                    detail: "Gives film shown at 30 frames a second its 24 back";
+                    Toggle { y: (parent.height - self.height) / 2; checked: Enhance.ivtc; toggled(v) => { Enhance.set-ivtc(v); } }
+                }
+            }
+            if root.tab == 2: VerticalLayout {
+                padding-top: 4px;
+                spacing: 4px;
+                Row {
+                    text: "Rotate";
+                    for name[i] in ["0°", "90°", "180°", "270°"]: Chip { y: (parent.height - self.height) / 2; text: name; selected: Enhance.rotation == i; clicked => { Enhance.set-rotation(i); } }
+                }
+                Row {
+                    text: "Flip";
+                    Chip { y: (parent.height - self.height) / 2; text: "Left–right"; selected: Enhance.flip-h; clicked => { Enhance.set-flip(!Enhance.flip-h, Enhance.flip-v); } }
+                    Chip { y: (parent.height - self.height) / 2; text: "Top–bottom"; selected: Enhance.flip-v; clicked => { Enhance.set-flip(Enhance.flip-h, !Enhance.flip-v); } }
+                }
+                Row {
+                    text: "Aspect ratio";
+                    Dropdown { y: (parent.height - self.height) / 2; width: 190px; list-width: 190px; above: true; items: Enhance.aspects; current: Enhance.aspect; picked(i) => { Enhance.set-aspect(i); } }
+                }
+                Row {
+                    text: "Auto crop";
+                    detail: Enhance.auto-crop ? Enhance.crop-note : "Finds black bars and cuts them off";
+                    Toggle { y: (parent.height - self.height) / 2; checked: Enhance.auto-crop; toggled(v) => { Enhance.set-auto-crop(v); } }
                 }
             }
             HorizontalLayout {
@@ -763,6 +853,31 @@ export component VideoArea inherits Rectangle {
     if Now.buffering: Spinner { width: 56px; height: 56px; tint: Theme.paint-b; }
 }
 
+// A button with a dot at its corner: lit while what it opens is on.
+component ModeButton inherits Rectangle {
+    in property <string> icon;
+    in property <bool> on;
+    in property <bool> active;
+    in property <color> quiet: Theme.text-dim;
+    in property <string> tip;
+    callback clicked;
+    width: 40px;
+    height: 40px;
+    IconButton { quiet: root.on ? Theme.text : root.quiet; icon: root.icon; icon-size: 22px; weight: 1.6; active: root.active; tip: root.tip; clicked => { root.clicked(); } }
+    Rectangle {
+        x: parent.width - self.width - 3px;
+        y: 3px;
+        width: 9px;
+        height: 9px;
+        border-radius: 4.5px;
+        background: root.on ? Theme.paint-b : transparent;
+        border-width: root.on ? 0px : 1.5px;
+        border-color: Theme.text-dim;
+        drop-shadow-blur: root.on ? 6px : 0px;
+        drop-shadow-color: root.on ? Theme.paint-b : transparent;
+    }
+}
+
 export component BottomBar inherits Rectangle {
     in property <bool> fullscreen;
     // The timeline is held.
@@ -781,9 +896,9 @@ export component BottomBar inherits Rectangle {
 
     // As the bar narrows the title goes first, then the volume's slider
     // shrinks: the buttons never leave the window.
-    property <bool> titled: root.width >= 1060px;
+    property <bool> titled: root.width >= 1100px;
     property <length> volume-width: max(70px, min(150px, 70px + (root.width - 960px) * 0.3));
-    property <length> right-width: (Discs.open ? 7 : 6) * 48px + root.volume-width;
+    property <length> right-width: (Discs.open ? 9 : 8) * 44px + root.volume-width;
     HorizontalLayout {
         padding-left: 16px;
         padding-right: 18px;
@@ -831,10 +946,12 @@ export component BottomBar inherits Rectangle {
 
         HorizontalLayout {
             width: root.right-width;
-            spacing: 8px;
+            spacing: 4px;
             if Discs.open: IconButton { quiet: root.quiet; y: (parent.height - self.height) / 2; icon: Icons.disc-line; icon-size: 22px; weight: 1.6; active: Panels.shown == 5; tip: "The disc: its videos and menu (D)"; clicked => { Panels.toggle(5); } }
             IconButton { quiet: root.quiet; y: (parent.height - self.height) / 2; icon: Icons.subs-line; icon-size: 22px; weight: 1.6; active: Panels.shown == 1 || Subs.current >= 0; tip: "Subtitles & sound (S)"; clicked => { Panels.toggle(1); } }
-            IconButton { quiet: root.quiet; y: (parent.height - self.height) / 2; icon: Icons.enhance-line; icon-size: 22px; weight: 1.6; active: Panels.shown == 2 || Enhance.active; tip: "Video enhancements (E)"; clicked => { Panels.toggle(2); } }
+            IconButton { quiet: root.quiet; y: (parent.height - self.height) / 2; icon: Icons.enhance-line; icon-size: 22px; weight: 1.6; active: Panels.shown == 2 || Enhance.effects-on; tip: "Picture and sound effects (E)"; clicked => { Panels.toggle(2); } }
+            ModeButton { quiet: root.quiet; y: (parent.height - self.height) / 2; icon: Icons.motion-line; active: Panels.shown == 6; on: Enhance.motion-on; tip: "Motion interpolation: " + (Enhance.motion-on ? "on" : "off"); clicked => { Panels.toggle(6); } }
+            ModeButton { quiet: root.quiet; y: (parent.height - self.height) / 2; icon: Icons.upscale-line; active: Panels.shown == 7; on: Enhance.upscale-on; tip: "Upscaling: " + (Enhance.upscale-on ? "on" : "off"); clicked => { Panels.toggle(7); } }
             IconButton { quiet: root.quiet; y: (parent.height - self.height) / 2; icon: Icons.glasses-line; icon-size: 23px; weight: 1.6; active: Panels.shown == 4 || Look.on; tip: "3D & VR (3)"; clicked => { Panels.toggle(4); } }
             IconButton { quiet: root.quiet; y: (parent.height - self.height) / 2; icon: Icons.speed-line; icon-size: 21px; weight: 1.6; active: Panels.shown == 3 || Now.speed != 1 || Now.pitch != 0; tip: "Adjustments" + (Now.speed != 1 ? " · " + Now.speed-text : "") + (Now.pitch != 0 ? " · pitch " + Now.pitch-text : ""); clicked => { Panels.toggle(3); } }
             IconButton { quiet: root.quiet; y: (parent.height - self.height) / 2; icon: Icons.export-line; icon-size: 20px; weight: 1.6; enabled: Now.open; tip: "Export or convert (Ctrl+E)"; clicked => { Now.export(); } }

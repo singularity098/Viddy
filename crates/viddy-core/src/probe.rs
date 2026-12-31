@@ -25,6 +25,11 @@ pub struct Stream {
     pub bit_rate: f64,
     /// Dolby Vision without a usual picture in it, but in its own colours.
     pub own_colours: bool,
+    /// The file has it turned by this many degrees, clockwise (`width` and
+    /// `height` are as it is shown, as FFmpeg hands the frames on).
+    pub turned: u32,
+    /// Of a sound.
+    pub channels: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -96,33 +101,7 @@ fn parse(v: &Value) -> Result<Probe> {
         .as_array()
         .context("ffprobe found nothing in it")?
         .iter()
-        .map(|s| Stream {
-            index: s["index"].as_u64().unwrap_or(0) as u32,
-            kind: s["codec_type"].as_str().unwrap_or("").into(),
-            codec: s["codec_name"].as_str().unwrap_or("").into(),
-            width: s["width"].as_u64().unwrap_or(0) as u32,
-            height: s["height"].as_u64().unwrap_or(0) as u32,
-            fps: Some(ratio(&s["avg_frame_rate"], '/'))
-                .filter(|f| *f > 0.0)
-                .unwrap_or_else(|| ratio(&s["r_frame_rate"], '/')),
-            sar: Some(ratio(&s["sample_aspect_ratio"], ':'))
-                .filter(|r| *r > 0.0)
-                .unwrap_or(1.0),
-            ten_bit: s["pix_fmt"]
-                .as_str()
-                .is_some_and(|p| p.contains("10") || p.contains("12")),
-            interlaced: matches!(s["field_order"].as_str(), Some("tt" | "bb" | "tb" | "bt")),
-            cover: s["disposition"]["attached_pic"].as_i64() == Some(1),
-            bit_rate: number(&s["bit_rate"]),
-            own_colours: s["side_data_list"].as_array().is_some_and(|l| {
-                l.iter().any(|d| {
-                    d["dv_profile"].is_u64()
-                        && d["dv_bl_signal_compatibility_id"].as_u64() == Some(0)
-                        // (Of these every one has a usual picture, whatever it says.)
-                        && !matches!(d["dv_profile"].as_u64(), Some(4 | 7))
-                })
-            }),
-        })
+        .map(|s| stream(s, &ratio, &number))
         .collect();
     Ok(Probe {
         duration: number(&v["format"]["duration"]),
@@ -131,6 +110,52 @@ fn parse(v: &Value) -> Result<Probe> {
         format: v["format"]["format_name"].as_str().unwrap_or("").into(),
         streams,
     })
+}
+
+fn stream(
+    s: &Value,
+    ratio: &dyn Fn(&Value, char) -> f64,
+    number: &dyn Fn(&Value) -> f64,
+) -> Stream {
+    let mut out = Stream {
+        index: s["index"].as_u64().unwrap_or(0) as u32,
+        kind: s["codec_type"].as_str().unwrap_or("").into(),
+        codec: s["codec_name"].as_str().unwrap_or("").into(),
+        width: s["width"].as_u64().unwrap_or(0) as u32,
+        height: s["height"].as_u64().unwrap_or(0) as u32,
+        fps: Some(ratio(&s["avg_frame_rate"], '/'))
+            .filter(|f| *f > 0.0)
+            .unwrap_or_else(|| ratio(&s["r_frame_rate"], '/')),
+        sar: Some(ratio(&s["sample_aspect_ratio"], ':'))
+            .filter(|r| *r > 0.0)
+            .unwrap_or(1.0),
+        ten_bit: s["pix_fmt"]
+            .as_str()
+            .is_some_and(|p| p.contains("10") || p.contains("12")),
+        interlaced: matches!(s["field_order"].as_str(), Some("tt" | "bb" | "tb" | "bt")),
+        cover: s["disposition"]["attached_pic"].as_i64() == Some(1),
+        bit_rate: number(&s["bit_rate"]),
+        own_colours: s["side_data_list"].as_array().is_some_and(|l| {
+            l.iter().any(|d| {
+                d["dv_profile"].is_u64()
+                        && d["dv_bl_signal_compatibility_id"].as_u64() == Some(0)
+                        // (Of these every one has a usual picture, whatever it says.)
+                        && !matches!(d["dv_profile"].as_u64(), Some(4 | 7))
+            })
+        }),
+        channels: s["channels"].as_u64().unwrap_or(0) as u32,
+        ..Stream::default()
+    };
+    // (FFmpeg tells it anticlockwise.)
+    let turned = s["side_data_list"]
+        .as_array()
+        .and_then(|l| l.iter().find_map(|d| d["rotation"].as_f64()));
+    out.turned = (-turned.unwrap_or(0.0)).round().rem_euclid(360.0) as u32;
+    if out.turned % 180 == 90 {
+        (out.width, out.height) = (out.height, out.width);
+        out.sar = 1.0 / out.sar;
+    }
+    out
 }
 
 #[cfg(test)]
@@ -145,13 +170,20 @@ mod tests {
                  "field_order": "tt"},
                 {"index": 1, "codec_type": "video", "codec_name": "mjpeg", "avg_frame_rate": "0/0",
                  "disposition": {"attached_pic": 1}},
-                {"index": 2, "codec_type": "audio", "codec_name": "aac"}
+                {"index": 2, "codec_type": "audio", "codec_name": "aac", "channels": 6},
+                {"index": 3, "codec_type": "video", "codec_name": "h264", "width": 1920, "height": 1080,
+                 "disposition": {"attached_pic": 1}, "side_data_list": [{"rotation": -90}]}
             ]
         }))
         .unwrap();
         let v = p.video().unwrap();
         assert!((v.fps - 23.976).abs() < 0.001 && v.ten_bit && v.interlaced && v.sar > 1.06);
-        assert_eq!(p.of("audio").count(), 1);
+        assert_eq!(p.of("audio").next().unwrap().channels, 6);
+        let turned = &p.streams[3];
+        assert_eq!(
+            (turned.turned, turned.width, turned.height),
+            (90, 1080, 1920)
+        );
         assert_eq!((p.duration, p.size), (12.5, 2000));
     }
 }

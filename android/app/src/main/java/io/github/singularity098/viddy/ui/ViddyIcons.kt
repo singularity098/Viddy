@@ -78,6 +78,12 @@ object ViddyIcons {
             line = "M 5 4.5 L 19 4.5 A 1.5 1.5 0 0 1 20.5 6 L 20.5 18 A 1.5 1.5 0 0 1 19 19.5 L 5 19.5 A 1.5 1.5 0 0 1 3.5 18 L 3.5 6 A 1.5 1.5 0 0 1 5 4.5 Z M 6.8 12.5 L 10.5 12.5 M 13.5 12.5 L 17.2 12.5 M 6.8 16 L 13 16 M 16 16 L 17.2 16",
         )
     }
+    val Motion: ImageVector by lazy {
+        icon("Motion", line = "M 2.5 8 L 6.5 8 M 2 12 L 6 12 M 2.5 16 L 6.5 16 M 10 6 L 16 12 L 10 18 M 15 6 L 21 12 L 15 18")
+    }
+    val Upscale: ImageVector by lazy {
+        icon("Upscale", line = "M 4 13 L 11 13 L 11 20 L 4 20 Z M 4 9 L 4 4 L 20 4 L 20 20 L 15 20 M 12.5 11.5 L 17 7 M 13 7 L 17 7 L 17 11")
+    }
     val Enhance: ImageVector by lazy {
         icon(
             "Enhance",

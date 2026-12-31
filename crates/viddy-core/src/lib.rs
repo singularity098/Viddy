@@ -2,6 +2,7 @@
 //! The desktop app, the Android app and (later) a VR one sit on top of this
 //! crate and `viddy-player`, and hold no logic of their own beyond showing it.
 
+pub mod bars;
 pub mod browse;
 pub mod camera;
 #[cfg(not(target_os = "android"))]

@@ -64,24 +64,36 @@ mpv, FFmpeg and yt-dlp are inside the other two.
 - **Subtitles**: a button lists all there are (in the file, beside it, online,
   or from a file you choose), with their size and delay; also the sound tracks.
   TTML (.ttml, .dfxp) is converted to SRT, without its colours and places.
-- **Enhancements**, changed while the video plays:
-  - All in one panel. At the top, a list each for smoother motion and for
-    upscaling, both off until you pick a mode; what goes with a mode shows
-    while it is on.
+- **Enhancements**, changed while the video plays. Three buttons: the effects,
+  motion interpolation and upscaling. The last two have a dot at their corner,
+  lit while they are on and a ring while off.
   - *Motion interpolation*: more frames a second, by RIFE, a neural network,
     or MVTools' motion estimation, which is much lighter and needs no graphics
     card.
   - *Resolution upscaling*: AMD's FSR 1, which is no neural network but very
     quick, or the networks ArtCNN and Real-ESRGAN.
-  - Each list starts with what asks the least of the computer.
-  - Then random noise and sharpening, brightness, contrast, saturation, gamma,
-    removal of colour bands, removal of noise (FFmpeg's hqdn3d, on the
-    processor), and the crop, which opens to its four sides.
+  - Each of those lists starts with what asks the least of the computer.
   - What makes the picture larger or smoother is told beside its size and
     frame rate: "1920×1080 ArtCNN · 30→60 fps RIFE · H.264"; and below
     that, whether the graphics card or the processor does it: "Upscaling on the
     GPU · motion on the CPU".
-  - All of them are off again each time Viddy starts.
+- **Effects**, in tabs:
+  - *Picture*: brightness, contrast, saturation, vibrance, color temperature,
+    gamma, sharpening and random noise.
+  - *Repair*: removal of noise (hqdn3d), of the blocks of heavy compression
+    and of color bands; stabilization of a shaky picture; deinterlacing; and
+    inverse telecine, which gives film shown at 30 frames a second its 24 back.
+  - *Shape*: crop, or auto crop, which finds black bars; rotate, flip and
+    aspect ratio.
+  - *HDR*: how HDR is fitted to your screen (tone mapping): the curve, whether
+    it follows each scene, and how bright it comes out. Exports stay HDR, so
+    these are for watching only.
+  - *Sound*: night mode (quiet parts louder, loud ones held back), dialogue
+    boost, removal of hiss, and a ten-band equalizer.
+  - All of these, and motion and upscaling, are off again each time Viddy
+    starts; one switch turns them off and on together.
+  - Stabilization works in 8 bits a color, so a 10-bit video loses the other two
+    while it is on.
 - **Deinterlacing**: older TV and DVD video has two moments in each picture, one
   in every other line, and things that move look combed. Viddy makes whole
   pictures of them (FFmpeg's bwdif), twice as many a second, before upscaling
@@ -157,7 +169,7 @@ shortcuts*. Most are mpv's.
 | --- | --- |
 | I | all about the video, in a see-through panel over it; again (or Esc) to close |
 | D | deinterlacing: Auto, On, Off |
-| E | enhancements |
+| E | effects |
 | W, Shift+W | fill the screen less, more (cuts the edges off instead of showing bars) |
 | Ctrl, Shift or Alt with the wheel, + − | zoom in, out (inside a VR video the wheel alone does) |
 | dragging the picture | moves the window; zoomed in, the picture; looks around in VR |
@@ -185,7 +197,7 @@ shortcuts*. Most are mpv's.
 | Ctrl+E | export |
 | F, F11, double-click | fullscreen |
 | Shift+T | keep the window on top (on native Wayland only the desktop's own window menu can) |
-| A | speed and pitch, deinterlacing, repeat |
+| A | speed and pitch, repeat |
 | Ctrl with + − 0 | larger, smaller, usual text and controls |
 | Ctrl+, | settings |
 | Q | quit |
@@ -208,8 +220,8 @@ Double-tap the left or right third for 10 seconds back or on, the middle for
 fullscreen; swipe from the sides for the browser and the settings.
 Leave Viddy while a video plays, and it goes on in a small window
 (picture-in-picture); close that, and it pauses.
-The button with three dots has the information about the video, deinterlacing,
-saving a picture, filling the screen, hiding the subtitles, and the chapters.
+The button with three dots has the information about the video, saving a
+picture, filling the screen, hiding the subtitles, and the chapters.
 With a mouse, its pointer goes from a playing video once it has rested a second.
 
 ## Online videos

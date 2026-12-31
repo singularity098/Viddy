@@ -349,12 +349,26 @@ pub fn free_name(dir: &Path, stem: &str, ext: &str) -> PathBuf {
 
 /// The size a re-encoded video comes out at.
 pub fn output_size(e: &Encode, v: &VideoShape, sar: f64) -> (u32, u32) {
-    let (w, h) = if e.enhancements.enabled {
-        let (w, h, _, _) = e.enhancements.crop_rect(v.width, v.height);
-        (w, h)
+    let x = &e.enhancements;
+    let ((mut w, mut h), mut sar) = if x.enabled {
+        let (w, h, _, _) = x.crop_rect(v.width, v.height);
+        // (The shape chosen is the whole picture's, as shown.)
+        let sar = x.aspect.ratio().map_or(sar, |r| {
+            let (w, h) = (v.width.max(1) as f64, v.height.max(1) as f64);
+            if x.rotate % 180 == 90 {
+                1.0 / (r * w / h)
+            } else {
+                r * h / w
+            }
+        });
+        ((w, h), sar)
     } else {
-        (v.width, v.height)
+        ((v.width, v.height), sar)
     };
+    if x.enabled && x.rotate % 180 == 90 {
+        (w, h) = (h, w);
+        sar = 1.0 / sar;
+    }
     let even = |x: f64| ((x / 2.0).round() as u32 * 2).max(2);
     let height = if e.height > 0 {
         e.height as f64
@@ -518,6 +532,10 @@ fn arguments(
                     e.enhancements
                         .export_filters(&shape, size, e.caps, gpu, ten),
                 );
+                if e.enhancements.enabled && e.enhancements.aspect.ratio().is_some() {
+                    // (The pixels are square now.)
+                    f.push("setsar=1".into());
+                }
                 if e.speed != 1.0 {
                     f.push(format!("setpts=PTS/{:.4}", e.speed));
                 }
@@ -545,6 +563,8 @@ fn arguments(
 
     // Every sound track, but only one where the file holds just sound.
     let retimed = encode.is_some_and(|e| e.speed != 1.0 || e.pitch != 0);
+    let channels = p.of("audio").next().map_or(2, |a| a.channels);
+    let effects = encode.map_or_else(String::new, |e| e.enhancements.sound_filters(channels));
     if p.of("audio").next().is_some() || job.source.audio.is_some() {
         push(&[
             "-map",
@@ -556,7 +576,7 @@ fn arguments(
         let fits = job.source.audio.is_none()
             && p.of("audio")
                 .all(|s| job.container.holds("audio", &s.codec));
-        if encode.is_none() || (fits && !retimed) {
+        if encode.is_none() || (fits && !retimed && effects.is_empty()) {
             push(&["-c:a", "copy"]);
         } else {
             push(match job.container {
@@ -566,12 +586,13 @@ fn arguments(
                 Container::Wav => &["-c:a", "pcm_s16le"],
                 _ => &["-c:a", "aac", "-b:a", "224k"],
             });
+            let mut af = Vec::from_iter((!effects.is_empty()).then(|| effects.clone()));
             if let Some(e) = encode.filter(|_| retimed) {
                 let pitch = 2f64.powf(e.pitch as f64 / 12.0);
-                push(&[
-                    "-af",
-                    &format!("rubberband=tempo={:.4}:pitch={pitch:.5}", e.speed),
-                ]);
+                af.push(format!("rubberband=tempo={:.4}:pitch={pitch:.5}", e.speed));
+            }
+            if !af.is_empty() {
+                push(&["-af", &af.join(",")]);
             }
         }
     }

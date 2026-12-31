@@ -120,7 +120,21 @@ enum JobNews {
     /// The video opened as this one is interlaced.
     Interlaced(u32),
     Picture(Result<PathBuf, String>),
+    /// The black bars of the video opened as this one.
+    Bars(u32, Option<[f32; 4]>),
 }
+
+/// The black bars of the video that is open, as far as they are known.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+enum Bars {
+    #[default]
+    Unasked,
+    Looking,
+    /// Percent of each side: left, right, top, bottom; None: it can't be told.
+    Found(Option<[f32; 4]>),
+}
+
+const SWITCHED_OFF: &str = "All enhancements are switched off, in the Effects.";
 
 /// What the export dialog holds.
 #[derive(Debug, Clone, PartialEq)]
@@ -187,6 +201,7 @@ pub struct Session {
     told_colours: bool,
     /// The file is asked whether it is interlaced.
     asked_fields: bool,
+    bars: Bars,
     caps: Caps,
     /// For RIFE; or why there is none.
     gpu: std::result::Result<String, String>,
@@ -266,6 +281,7 @@ impl Session {
             other: false,
             told_colours: false,
             asked_fields: false,
+            bars: Bars::Unasked,
             caps,
             gpu: Err(String::new()),
             caps_known: true,
@@ -397,6 +413,10 @@ impl Session {
         (self.sub_delay, self.audio_delay) = (0.0, 0.0);
         self.show_subtitles(true);
         self.asked_fields = false;
+        self.bars = Bars::Unasked;
+        if self.settings.enhancements.auto_crop {
+            self.tell_enhancements();
+        }
         let was_3d = self.player.view().three_d.on;
         let name = c.path.as_deref().map(Path::to_string_lossy);
         // (A share's file is looked into where it is, not as it is played.)
@@ -1214,10 +1234,70 @@ impl Session {
         });
     }
 
+    /// Looks for the black bars, in the background, once they are wanted.
+    fn ask_bars(&mut self) {
+        let e = &self.settings.enhancements;
+        let s = self.player.state();
+        if !e.enabled || !e.auto_crop || self.bars != Bars::Unasked {
+            return;
+        }
+        if !s.loaded || !s.has_video() || s.shape.width == 0 {
+            return;
+        }
+        let Some(c) = &self.current else { return };
+        // (What another app lends can be read only once, a disc not at all.)
+        if ["fdclose://", "dvd://", "bd://"]
+            .iter()
+            .any(|p| c.source.url.starts_with(p))
+        {
+            self.bars = Bars::Found(None);
+            return;
+        }
+        self.bars = Bars::Looking;
+        let (source, n) = (c.source.clone(), self.opened);
+        let (duration, size) = (s.duration, (s.shape.width, s.shape.height));
+        let (tx, wake) = (self.news_tx.clone(), self.wake.clone());
+        std::thread::spawn(move || {
+            let found = viddy_core::bars::find(&source, duration, size);
+            let _ = tx.send(JobNews::Bars(n, found));
+            wake();
+        });
+    }
+
+    /// The enhancements with the black bars in place of the crop, if it is so
+    /// chosen.
+    fn with_bars(&self) -> Enhancements {
+        let mut e = self.settings.enhancements;
+        if e.auto_crop {
+            let found = match self.bars {
+                Bars::Found(Some(b)) => b,
+                _ => [0.0; 4],
+            };
+            [e.crop_left, e.crop_right, e.crop_top, e.crop_bottom] = found;
+        }
+        e
+    }
+
+    /// What became of the looking for black bars, in words; "" while it is off.
+    pub fn bars_note(&self) -> String {
+        let e = &self.settings.enhancements;
+        if !e.auto_crop {
+            return String::new();
+        }
+        match self.bars {
+            _ if !e.enabled => "The enhancements are switched off.".into(),
+            Bars::Unasked => "Looked for once a video plays.".into(),
+            Bars::Looking => "Looking for black bars…".into(),
+            Bars::Found(None) => "This video can't be looked into.".into(),
+            Bars::Found(Some(b)) if b == [0.0; 4] => "No black bars found.".into(),
+            Bars::Found(Some(_)) => format!("Cut: {}", self.with_bars().crop_summary()),
+        }
+    }
+
     /// To the player. How fast Real-ESRGAN is here is tried first, when it is
     /// first wanted, and it starts once that is known.
     fn tell_enhancements(&mut self) {
-        let mut e = self.settings.enhancements;
+        let mut e = self.with_bars();
         let untried = self.untried();
         #[cfg(not(target_os = "android"))]
         if untried && !self.trying {
@@ -1334,14 +1414,14 @@ impl Session {
             .collect()
     }
 
-    /// What the upscaling and the motion do now, in words.
-    pub fn enhance_status(&self) -> String {
+    /// What the motion interpolation does now, in words.
+    pub fn motion_status(&self) -> String {
         let e = &self.settings.enhancements;
         let s = self.player.state();
         let mut out = Vec::new();
         let works = self.interpolations()[e.interpolation as usize].enabled;
         match e.interpolation {
-            _ if !e.enabled => return "The enhancements are switched off above.".into(),
+            _ if !e.enabled => return SWITCHED_OFF.into(),
             Interpolation::Motion if !self.caps.filters => {
                 out.push("The motion is followed when exporting".into());
             }
@@ -1359,6 +1439,17 @@ impl Session {
                 out.push("If it stutters, choose a smaller picture".into());
             }
             _ => {}
+        }
+        out.join(". ")
+    }
+
+    /// The same of the upscaling.
+    pub fn upscale_status(&self) -> String {
+        let e = &self.settings.enhancements;
+        let s = self.player.state();
+        let mut out = Vec::new();
+        if !e.enabled {
+            return SWITCHED_OFF.into();
         }
         if e.upscaler.filters() && self.caps.esrgan && s.shape.height > 0 {
             match e.redrawn(&self.shape(), self.caps) {
@@ -1420,7 +1511,7 @@ impl Session {
         };
         let [l, r, t, b] = shape.crop;
         let (mut vw, mut vh) = (s.shape.width as f64, s.shape.height as f64);
-        if s.turned % 180 == 90 {
+        if self.player.turn() % 180 == 90 {
             (vw, vh) = (vh, vw);
         }
         // (Pixels that aren't square make it wider, never less high.)
@@ -1699,7 +1790,7 @@ impl Session {
         let mut parts = Vec::new();
         let e = Enhancements {
             enabled: enhance,
-            ..self.settings.enhancements
+            ..self.settings.enhancements.for_export()
         };
         let e = e.summary();
         if !e.is_empty() {
@@ -1802,8 +1893,23 @@ impl Session {
 
     fn export_job(&self, c: &ExportChoices, output: PathBuf) -> Result<Job> {
         let cur = self.current.as_ref().context("Nothing is open")?;
-        let mut enhancements = self.settings.enhancements;
+        let mut enhancements = self.with_bars().for_export();
         enhancements.enabled = c.enhance;
+        // (The crop is of the frame as the file holds it; an export gets it
+        // turned already.)
+        let e = enhancements;
+        let [l, r, t, b] = [e.crop_left, e.crop_right, e.crop_top, e.crop_bottom];
+        [
+            enhancements.crop_left,
+            enhancements.crop_right,
+            enhancements.crop_top,
+            enhancements.crop_bottom,
+        ] = match self.player.state().turned {
+            90 => [b, t, l, r],
+            180 => [r, l, b, t],
+            270 => [t, b, r, l],
+            _ => [l, r, t, b],
+        };
         // (Where RIFE can't run it is left out, as in playing.)
         if enhancements.interpolation == Interpolation::Rife && !self.caps.rife {
             enhancements.interpolation = Interpolation::Off;
@@ -1992,6 +2098,7 @@ impl Session {
         }
         self.settle_3d();
         self.ask_fields();
+        self.ask_bars();
         if !self.told_colours
             && self.caps_known
             && !cfg!(target_os = "android")
@@ -2016,6 +2123,11 @@ impl Session {
                 }
                 JobNews::Interlaced(n) if n == self.opened => self.player.saw_interlaced(),
                 JobNews::Interlaced(_) => {}
+                JobNews::Bars(n, found) if n == self.opened => {
+                    self.bars = Bars::Found(found);
+                    self.tell_enhancements();
+                }
+                JobNews::Bars(..) => {}
                 JobNews::Picture(r) => out.push(match r {
                     Ok(p) => Notice::Toast(saved_text(&p), false),
                     Err(e) => Notice::Toast(format!("The picture can't be saved: {e}"), true),
@@ -2104,6 +2216,14 @@ impl Session {
             if self.subtitle().is_none() {
                 self.add_subtitle_file(&f);
             }
+        }
+    }
+
+    /// What the HDR settings do to this video.
+    pub fn hdr_note(&self) -> String {
+        match self.hdr() {
+            Some(kind) => format!("This video is {kind}: fitted to your screen as chosen here."),
+            None => "These change HDR videos; this one isn't HDR.".into(),
         }
     }
 
@@ -2223,7 +2343,7 @@ impl Session {
         }
         let e = &self.settings.enhancements;
         let (mut vw, mut vh, _, _) = e.crop_rect(s.shape.width, s.shape.height);
-        if s.turned % 180 == 90 {
+        if self.player.turn() % 180 == 90 {
             (vw, vh) = (vh, vw);
         }
         let least = Upscaler::WORKS_FROM;
@@ -2263,19 +2383,19 @@ pub(crate) fn fps_label(v: f64) -> String {
 
 /// The sliders' places along their ways, 0..1.
 pub fn slider_at(index: usize, v: f32) -> f32 {
-    let (_, _, lo, hi) = enhance::SLIDERS[index];
+    let (_, _, lo, hi, _) = enhance::SLIDERS[index];
     (v - lo) / (hi - lo)
 }
 /// How far a notch of the mouse's wheel goes, along the way.
 pub fn slider_step(index: usize) -> f32 {
-    let (id, _, lo, hi) = enhance::SLIDERS[index];
+    let (id, _, lo, hi, _) = enhance::SLIDERS[index];
     let step = match id {
-        id if id.starts_with("crop") => 1.0,
+        id if id.starts_with("crop") || id.starts_with("eq-") => 1.0,
         _ => 2.0,
     };
     step / (hi - lo)
 }
 pub fn slider_value(index: usize, at: f32) -> f32 {
-    let (_, _, lo, hi) = enhance::SLIDERS[index];
+    let (_, _, lo, hi, _) = enhance::SLIDERS[index];
     lo + at.clamp(0.0, 1.0) * (hi - lo)
 }
