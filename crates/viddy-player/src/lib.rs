@@ -318,7 +318,7 @@ const OBSERVED: &[&str] = &[
 ];
 
 /// Does what has to be done before any other thread runs: says where the
-/// RIFE filter is.
+/// RIFE filter and the others are.
 #[cfg(not(target_os = "android"))]
 pub fn prepare() {
     if let Some(b) = viddy_core::tools::bundle_dir() {
@@ -331,6 +331,7 @@ pub fn prepare() {
 #[cfg(not(target_os = "android"))]
 pub fn find_caps() -> (Caps, std::result::Result<String, String>) {
     let placebo = std::thread::spawn(viddy_core::export::gpu_filters_work);
+    let motion = std::thread::spawn(find_motion);
     let gpu = find_rife();
     match &gpu {
         Ok(g) => log::info!("RIFE can run on {g}"),
@@ -338,6 +339,7 @@ pub fn find_caps() -> (Caps, std::result::Result<String, String>) {
     }
     let caps = Caps {
         filters: true,
+        motion: motion.join().unwrap_or(false),
         rife: gpu.is_ok(),
         // (What runs the one runs the other.)
         esrgan: gpu.is_ok()
@@ -371,6 +373,21 @@ pub(crate) fn is_cpu(gpu: &str) -> bool {
     ["llvmpipe", "lavapipe", "softpipe", "swiftshader", "swrast"]
         .iter()
         .any(|n| gpu.contains(n))
+}
+
+#[cfg(not(target_os = "android"))]
+fn find_motion() -> bool {
+    let there =
+        viddy_core::tools::bundle_dir().is_some_and(|b| b.join("lib/libviddy_motion.so").is_file());
+    if !there {
+        log::warn!("no motion filter: FFmpeg's own takes its place");
+        return false;
+    }
+    // (The package's own FFmpeg can.)
+    !viddy_core::tools::from_system()
+        || viddy_core::export::motion_works()
+            .inspect_err(|e| log::warn!("the motion filter in the system's FFmpeg: {e}"))
+            .is_ok()
 }
 
 #[cfg(not(target_os = "android"))]

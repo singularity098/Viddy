@@ -30,6 +30,33 @@ pub extern "system" fn Java_io_github_singularity098_viddy_Native_init(
     }
 }
 
+/// Tells the player's FFmpeg where the motion filter is: in the app's folder for
+/// libraries, wherever Android put that. False if it can't be loaded.
+pub(crate) fn find_motion_filter() -> bool {
+    // SAFETY: it is the app's own, and stays loaded; `info` is filled in where
+    // dladdr says so. No other thread of the engine runs yet.
+    unsafe {
+        let lib = libc::dlopen(c"libviddy_motion.so".as_ptr(), libc::RTLD_NOW);
+        let f = if lib.is_null() {
+            std::ptr::null_mut()
+        } else {
+            libc::dlsym(lib, c"f0r_construct".as_ptr())
+        };
+        let mut info: libc::Dl_info = std::mem::zeroed();
+        if f.is_null() || libc::dladdr(f, &mut info) == 0 || info.dli_fname.is_null() {
+            log::error!("the motion filter can't be loaded");
+            return false;
+        }
+        let file = std::ffi::CStr::from_ptr(info.dli_fname).to_string_lossy();
+        let Some(folder) = std::path::Path::new(&*file).parent().filter(|f| f.is_dir()) else {
+            log::error!("the motion filter is not in a folder: {file}");
+            return false;
+        };
+        std::env::set_var("FREI0R_PATH", folder);
+        true
+    }
+}
+
 /// A global reference to a Surface, which mpv draws on; to be let go with
 /// `release`.
 #[no_mangle]

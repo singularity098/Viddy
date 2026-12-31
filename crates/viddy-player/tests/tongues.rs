@@ -65,6 +65,7 @@ fn speaks_the_language_wanted() {
         mpv: vec![("vo".into(), "null".into()), ("ao".into(), "null".into())],
         caps: Caps {
             filters: true,
+            motion: false,
             rife: false,
             esrgan: false,
             esrgan_speed: [0; 2],

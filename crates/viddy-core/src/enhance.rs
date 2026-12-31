@@ -160,7 +160,8 @@ pub enum Interpolation {
     Off,
     /// Neighbouring frames blended, in step with the display.
     Blend,
-    /// FFmpeg's motion estimation, on the processor.
+    /// MVTools' motion estimation, on the processor (or FFmpeg's, far slower,
+    /// where its filter is not).
     Motion,
     /// RIFE, a neural network, on the GPU.
     Rife,
@@ -198,7 +199,7 @@ impl Interpolation {
                 "Blends neighbouring frames to the screen's rate. Light, a little soft."
             }
             Interpolation::Motion => {
-                "Follows the motion on the processor: slow, best kept to small videos."
+                "Follows the motion on the processor. Much lighter than RIFE, a little less fine."
             }
             Interpolation::Rife => "A neural network draws the frames in between, on the GPU.",
         }
@@ -208,8 +209,10 @@ impl Interpolation {
 /// What this device can do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Caps {
-    /// The player can run FFmpeg filters (Android's can't).
+    /// The player can run FFmpeg filters.
     pub filters: bool,
+    /// The motion filter (MVTools) is there; without it FFmpeg's own does that.
+    pub motion: bool,
     /// The RIFE filter is there, with a GPU for it.
     pub rife: bool,
     /// The Real-ESRGAN filter is there, with a GPU for it.
@@ -577,6 +580,18 @@ impl Enhancements {
                 if self.rife_full { "n" } else { "y" }
             ));
             out.push(format!("setpts=PTS-{}/({fps:.6}*TB)", n - 1));
+        } else if caps.motion {
+            // It gives each picture `d` later, to have several under way: so the
+            // last is repeated that often, and the first, which are nothing yet,
+            // are left out.
+            let d = MOTION_DELAY * n;
+            out.push(format!("fps={fps:.6}"));
+            out.push(format!("tpad=stop={d}:stop_mode=clone"));
+            out.push(format!(
+                "frei0r=filter_name=libviddy_motion:filter_params={n}|{d}"
+            ));
+            out.push(format!("setpts=PTS-{}/({fps:.6}*TB)", n - 1 + d));
+            out.push(format!("select='gte(n,{d})'"));
         } else {
             out.push(format!(
                 "minterpolate=fps={fps:.6}:mi_mode=mci:mc_mode=obmc:me_mode=bidir:me=epzs:mb_size=16"
@@ -806,6 +821,10 @@ const UPSCALE_EXPORT: u32 = 720;
 /// How many pictures its filter is behind (DELAY in `viddy_esrgan.cpp`).
 const UPSCALE_DELAY: usize = 3;
 
+/// How many of the video's pictures the motion filter is behind: enough to keep
+/// all of a processor's cores at work.
+const MOTION_DELAY: u32 = 5;
+
 /// A value inside a filter graph: quoted against both the option's and the
 /// graph's own special characters.
 fn escape(s: &str) -> String {
@@ -837,6 +856,7 @@ mod tests {
     };
     const FULL: Caps = Caps {
         filters: true,
+        motion: true,
         rife: true,
         esrgan: true,
         esrgan_speed: [0; 2],
@@ -884,6 +904,28 @@ mod tests {
         let (w, h, x, y) = e.crop_rect(1919, 1079);
         assert!(w > 0 && h > 0 && x + w <= 1919 && y + h <= 1079);
         assert!([w, h, x, y].iter().all(|v| v % 2 == 0));
+    }
+
+    #[test]
+    fn motion_by_the_filter_there_is() {
+        let e = Enhancements {
+            interpolation: Interpolation::Motion,
+            factor: 3,
+            ..Default::default()
+        };
+        assert_eq!(
+            e.playback(&HD, FULL).vf,
+            "@viddy:lavfi=[fps=71.928000,tpad=stop=15:stop_mode=clone,\
+             frei0r=filter_name=libviddy_motion:filter_params=3|15,\
+             setpts=PTS-17/(71.928000*TB),select='gte(n,15)']"
+        );
+        let without = Caps {
+            motion: false,
+            ..FULL
+        };
+        assert!(e.playback(&HD, without).vf.contains("minterpolate=fps=71."));
+        // (A phone's player without it has nothing at all.)
+        assert!(!e.moves(&HD, Caps::default()));
     }
 
     #[test]

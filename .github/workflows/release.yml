@@ -3,9 +3,9 @@ name: Build and release
 # Builds the Linux packages (x86_64 .tar.gz), full and light, on every push, kept as
 # workflow artifacts on the run's page. It also runs the tests and the Android
 # build, then publishes: main to the "dev" pre-release, a v* tag as a release.
-# The full package carries mpv, FFmpeg, RIFE and yt-dlp (packaging/build-native.sh),
-# so it does not depend on what the system has. The light one carries only RIFE and Real-ESRGAN and uses
-# the system's of the rest; it is tried on Arch Linux, with the packages of the day.
+# The full package carries mpv, FFmpeg, RIFE, MVTools and yt-dlp (packaging/build-native.sh),
+# so it does not depend on what the system has. The light one carries only RIFE, Real-ESRGAN and the motion filter
+# and uses the system's of the rest; it is tried on Arch Linux, with the packages of the day.
 
 on:
   push:

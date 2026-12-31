@@ -1119,8 +1119,7 @@ impl Session {
                         enabled = false;
                     }
                     Interpolation::Motion if !self.caps.filters => {
-                        detail =
-                            "Follows the motion, in exports only: too slow while playing.".into()
+                        detail = "Follows the motion, in exports only.".into()
                     }
                     _ => {}
                 }
@@ -1539,7 +1538,12 @@ impl Session {
                 enhancements,
                 speed: self.speed,
                 pitch: self.pitch,
-                caps: self.caps,
+                // (The motion filter is for Android's player: the FFmpeg that
+                // exports there can't load any.)
+                caps: Caps {
+                    motion: self.caps.motion && !cfg!(target_os = "android"),
+                    ..self.caps
+                },
             }),
             range: self.ab_range().filter(|_| c.range),
         })

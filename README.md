@@ -37,9 +37,9 @@ Files are named `Viddy-<version>-<platform>-<architecture>`:
 
       sudo pacman -S --needed mpv ffmpeg yt-dlp quickjs-ng
 
-  Then unpack it and run it or `./install.sh`, as above. RIFE and
-  Real-ESRGAN are inside, as no distribution has them. What else works is up to those packages: Viddy wants
-  mpv 0.42 or newer, and an FFmpeg with frei0r (for those two) and libplacebo (for
+  Then unpack it and run it or `./install.sh`, as above. RIFE,
+  Real-ESRGAN and the motion filter are inside, as no distribution has them. What else works is up to those packages: Viddy wants
+  mpv 0.42 or newer, and an FFmpeg with frei0r (for those three) and libplacebo (for
   exporting Dolby Vision profile 5).
 - **Android** 8 or newer (`…-android-arm64.apk`).
 
@@ -69,8 +69,8 @@ mpv, FFmpeg and yt-dlp are inside the other two.
     noise, sharpening, removal of colour bands.
   - *Upscaling & motion*: upscaling (AMD's FSR 1, which is no neural network
     but very quick, or the networks Anime4K, FSRCNNX, ArtCNN and Real-ESRGAN),
-    and more frames a second (RIFE, a neural network too, or FFmpeg's
-    motion estimation).
+    and more frames a second (RIFE, a neural network too, or MVTools'
+    motion estimation, which is much lighter and needs no graphics card).
   - Each list starts with what asks the least of the computer.
   - What makes the picture larger or smoother is told beside its size and
     frame rate: "1920×1080 FSRCNNX · 30→60 fps RIFE · H.264"; and below
@@ -223,6 +223,12 @@ pictures between the video's. If it stutters, let it work on a smaller picture
 looks for the motion at half the size, which is several times quicker; *Full
 RIFE* does so at full size.
 
+*Motion (CPU)* is much lighter: it follows blocks of the picture from one frame to
+the next (with MVTools) and moves them part of the way, on all the processor's
+cores. Four older cores double the frames of a 1080p video as it plays. Around
+things that move quickly the edges may waver a little, more than with RIFE. If it
+stutters, choose a smaller *Largest picture*.
+
 Real-ESRGAN needs such a card too, and works it harder than anything else here.
 It does not only enlarge the video but redraws it, twice the size, and cleans up
 what compression left. *Film* is for what was filmed, *Drawn* for anime and
@@ -237,7 +243,7 @@ come out smoother than it was. The other upscalers are much lighter.
 - **RelayVSR** and others that make video anew with a large model need 14 GB of
   graphics memory and more, and are not quick enough to play with on usual cards.
 - **SVP** is not in it: its motion library is closed and may not be passed on.
-  RIFE does the same job.
+  *Motion (CPU)* does the same job in the same way, with MVTools, which is open.
 - **AMD Fluid Motion Frames 2.1** is part of AMD's Windows driver and works on
   games there; it can't be called from a video player.
 - **AMD FSR 4** (and FSR 2 and 3) needs each picture's motion vectors and depth
@@ -285,7 +291,7 @@ The desktop and Android versions do the same, except:
 | | Desktop | Android | Why |
 | --- | --- | --- | --- |
 | RIFE | playing and exporting | no | the model is too slow for phones so far |
-| Motion estimation | playing and exporting | exporting | the player's FFmpeg there has no filters, and phones are too slow for it live |
+| Motion estimation in exports | MVTools' | FFmpeg's, far slower | the FFmpeg that exports there can't load MVTools' filter; the player's can, so while playing it is the same on both |
 | Upscaling in exports | yes | no | the FFmpeg there can't use the graphics chip for it |
 | Real-ESRGAN | playing and exporting | no | far too much work for phones |
 | ArtCNN | yes | no | it is made of compute shaders, which can't draw pictures in the OpenGL ES of phones; FSRCNNX and Anime4K do much the same |
@@ -322,6 +328,7 @@ videos can't be exported.
     crates/smb-shares      network shares for Android (the same crate is in Chippy)
     android/               the Android app (Jetpack Compose)
     native/rife            RIFE (ncnn, Vulkan) as a filter for FFmpeg
+    native/motion          MVTools as one, without VapourSynth (also for Android)
     native/esrgan          Real-ESRGAN, the same way (with a newer ncnn)
 
 `viddy_player::session::Session` knows nothing of windows, mice or touch, and
@@ -332,15 +339,16 @@ app would hang that in its scene and drive the same session.
 
 Desktop, on Ubuntu (see `.github/workflows/release.yml` for the packages needed):
 
-    packaging/build-native.sh        # once: mpv, FFmpeg, RIFE, Real-ESRGAN, yt-dlp
+    packaging/build-native.sh        # once: mpv, FFmpeg, RIFE, Real-ESRGAN, MVTools, yt-dlp
     cargo run --release -p viddy
 
 Without the first step the system's libmpv, FFmpeg and yt-dlp are used, and
-there is no RIFE and no Real-ESRGAN. `packaging/package-linux.sh` makes the packages, the light one
+there is no RIFE and no Real-ESRGAN, and FFmpeg's own slow motion estimation. `packaging/package-linux.sh` makes the packages, the light one
 if the name it is given ends in `-light`.
 
-Android, with the SDK, the NDK, `cargo-ndk`, Gradle, and make (one small part of
-FFmpeg is built as well, `android/build-avfilter.sh`):
+Android, with the SDK, the NDK, `cargo-ndk`, Gradle, make, CMake and Ninja (one small
+part of FFmpeg is built as well, `android/build-avfilter.sh`, and the motion
+filter, `android/build-motion.sh`):
 
     ANDROID_HOME=… ANDROID_NDK_HOME=… android/build-apk.sh debug
 

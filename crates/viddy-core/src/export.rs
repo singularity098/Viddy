@@ -415,11 +415,20 @@ const TRY: std::time::Duration = std::time::Duration::from_secs(20);
 /// Whether the system's FFmpeg can run the RIFE filter: not every one is built
 /// with frei0r. If not, why. (Where the filter is, `FREI0R_PATH` says.)
 pub fn rife_works() -> Result<(), String> {
+    filter_works("viddy_rife:filter_params=2|n")
+}
+
+/// The same for the motion filter.
+pub fn motion_works() -> Result<(), String> {
+    filter_works("libviddy_motion:filter_params=2|10")
+}
+
+fn filter_works(filter: &str) -> Result<(), String> {
     let t = tools::get().ffmpeg.ok_or("there is no FFmpeg")?;
     let mut c = t.command();
     c.args(["-v", "error", "-nostdin", "-f", "lavfi", "-i"]);
     c.args(["color=gray:s=64x64:d=0.04", "-vf"]);
-    c.arg("frei0r=filter_name=viddy_rife:filter_params=2|n");
+    c.arg(format!("frei0r=filter_name={filter}"));
     c.args(["-frames:v", "1", "-f", "null", "-"]);
     process::try_out(c, TRY)
 }
@@ -850,6 +859,7 @@ mod tests {
             pitch: 0,
             caps: Caps {
                 filters: true,
+                motion: true,
                 rife: true,
                 esrgan: true,
                 esrgan_speed: [0; 2],

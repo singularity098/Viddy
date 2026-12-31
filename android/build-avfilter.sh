@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Builds the one library of mpv's FFmpeg that its Android package has without
 # anything in it: libavfilter, with the two filters that make one picture of
-# two (a 360° camera's file holds the sphere in halves). Everything else stays
+# two (a 360° camera's file holds the sphere in halves), and those that the
+# motion takes (`interpolation_filters` in crates/viddy-core/src/enhance.rs), of
+# which frei0r loads native/motion's library. Everything else stays
 # the package's own, so this has to be of the very same FFmpeg: checked here.
 #
 #   android/build-avfilter.sh MPV.aar ABI TO
@@ -31,6 +33,13 @@ grep -aq "FFmpeg version $FFMPEG_TAG" "$THEIRS/libavutil.so" ||
 
 git -c advice.detachedHead=false clone -q --depth 1 -b "$FFMPEG_TAG" \
   https://github.com/FFmpeg/FFmpeg "$WORK/ffmpeg"
+# (All of frei0r it is built with.)
+FREI0R=https://raw.githubusercontent.com/dyne/frei0r/v2.3.3/include/frei0r.h
+FREI0R_SHA=91374769efb3f539ca493c992d4f9f9b8ecb71c5d48f26818a3d7b3219ae275e
+mkdir "$WORK/include"
+curl -fsSL --retry 4 --retry-all-errors -o "$WORK/include/frei0r.h" "$FREI0R"
+echo "$FREI0R_SHA  $WORK/include/frei0r.h" | sha256sum -c -
+FILTERS=hstack,vstack,format,scale,fps,tpad,frei0r,setpts,select
 (
   cd "$WORK/ffmpeg"
   ./configure --target-os=android --enable-cross-compile --arch="$ARCH" \
@@ -38,20 +47,25 @@ git -c advice.detachedHead=false clone -q --depth 1 -b "$FFMPEG_TAG" \
     --ranlib="$LLVM/llvm-ranlib" --strip="$LLVM/llvm-strip" \
     --extra-ldflags="-Wl,-z,max-page-size=16384" \
     --disable-all --disable-autodetect --disable-x86asm --enable-gpl --enable-version3 \
-    --enable-shared --disable-static --enable-avfilter --enable-filter=hstack,vstack > /dev/null
+    --extra-cflags="-I$WORK/include" --enable-shared --disable-static \
+    --enable-avfilter --enable-swscale --enable-frei0r --enable-filter="$FILTERS" > /dev/null
+  for f in ${FILTERS//,/ }; do
+    grep -qi "#define CONFIG_${f}_FILTER 1" config_components.h ||
+      { echo "FFmpeg leaves out its filter $f" >&2; exit 1; }
+  done
   make -s -j"$(nproc)" libavfilter/libavfilter.so > /dev/null
 )
 OURS="$WORK/ffmpeg/libavfilter/libavfilter.so"
 "$LLVM/llvm-strip" --strip-unneeded "$OURS"
 
 # All that the package's has is in ours, and what ours asks for in the
-# package's libavutil (the rest is the system's).
+# package's libavutil and libswscale (the rest is the system's).
 names() { "$LLVM/llvm-nm" -D "$2" "$1" | awk '{ sub(/@@/, "@", $NF); print $NF }' | sort -u; }
 gone="$(comm -23 <(names "$THEIRS/libavfilter.so" --defined-only) <(names "$OURS" --defined-only))"
-lacks="$(comm -23 <(names "$OURS" --undefined-only | grep -E '^av' | sort -u) \
-  <(names "$THEIRS/libavutil.so" --defined-only))"
+lacks="$(comm -23 <(names "$OURS" --undefined-only | grep -E '^(av|sws|ff)' | sort -u) \
+  <(for l in avutil swscale; do names "$THEIRS/lib$l.so" --defined-only; done | sort -u))"
 if [ -n "$gone$lacks" ]; then
-  printf 'libavfilter does not fit the package.\nGone: %s\nNot in libavutil: %s\n' "$gone" "$lacks" >&2
+  printf 'libavfilter does not fit the package.\nGone: %s\nNot in the others: %s\n' "$gone" "$lacks" >&2
   exit 1
 fi
 mkdir -p "$(dirname "$TO")"

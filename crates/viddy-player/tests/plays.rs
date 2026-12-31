@@ -54,6 +54,7 @@ fn plays_seeks_steps_and_repeats() {
         mpv: vec![("vo".into(), "null".into()), ("ao".into(), "null".into())],
         caps: Caps {
             filters: true,
+            motion: false,
             rife: false,
             esrgan: false,
             esrgan_speed: [0; 2],

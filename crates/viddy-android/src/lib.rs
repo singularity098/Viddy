@@ -462,6 +462,20 @@ fn options(files: &Path) -> Vec<(String, String)> {
     out
 }
 
+/// The player's FFmpeg has only the filters that the motion takes
+/// (android/build-avfilter.sh).
+fn caps() -> Caps {
+    #[cfg(target_os = "android")]
+    let motion = java::find_motion_filter();
+    #[cfg(not(target_os = "android"))]
+    let motion = false;
+    Caps {
+        filters: motion,
+        motion,
+        ..Caps::default()
+    }
+}
+
 #[uniffi::export]
 impl Engine {
     /// `files`: the app's own folder; `storage`: the shared storage;
@@ -490,8 +504,7 @@ impl Engine {
                 let _ = wake.lock().unwrap().send(());
             }),
             options(&files),
-            // (Its FFmpeg has no filters.)
-            Caps::default(),
+            caps(),
         )?;
         let storage = PathBuf::from(storage);
         let s = &mut session.settings;

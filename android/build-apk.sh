@@ -6,7 +6,8 @@
 #   android/build-apk.sh [debug|release]
 #
 # Needs ANDROID_HOME (SDK with platform 35 and build-tools), ANDROID_NDK_HOME,
-# the Rust target aarch64-linux-android, cargo-ndk, and Gradle 8.
+# the Rust target aarch64-linux-android, cargo-ndk, Gradle 8, and
+# CMake and Ninja for the motion filter.
 # The APK lands in android/app/build/outputs/apk/<type>/, named
 # Viddy-<version>-android-arm64.apk (Viddy-<version>-android-arm64-debug.apk for debug builds).
 set -euo pipefail
