@@ -490,8 +490,8 @@ fn options(files: &Path) -> Vec<(String, String)> {
     out
 }
 
-/// The player's FFmpeg has only the filters that the motion takes
-/// (android/build-avfilter.sh).
+/// The player's FFmpeg has only the filters that are built for it
+/// (android/build-avfilter.sh); they count as there when the motion's is.
 fn caps() -> Caps {
     #[cfg(target_os = "android")]
     let motion = java::find_motion_filter();

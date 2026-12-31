@@ -266,6 +266,7 @@ pub struct Enhancements {
     pub noise: f32,
     pub sharpen: f32,
     pub deband: f32,
+    pub denoise: f32,
     /// -100..100.
     pub hue: f32,
     pub brightness: f32,
@@ -299,6 +300,7 @@ impl Default for Enhancements {
             noise: 0.0,
             sharpen: 0.0,
             deband: 0.0,
+            denoise: 0.0,
             hue: 0.0,
             brightness: 0.0,
             contrast: 0.0,
@@ -319,7 +321,8 @@ impl Default for Enhancements {
 }
 
 /// The sliders of the effects tab: id, name, least, most. What asks the least
-/// of the GPU comes first: the colours and the crop next to nothing.
+/// of the computer comes first: the colours and the crop next to nothing. Noise
+/// removal is last: it works on the processor, on frames copied to memory.
 pub const SLIDERS: &[(&str, &str, f32, f32)] = &[
     ("brightness", "Brightness", -100.0, 100.0),
     ("contrast", "Contrast", -100.0, 100.0),
@@ -333,6 +336,7 @@ pub const SLIDERS: &[(&str, &str, f32, f32)] = &[
     ("noise", "Noise", 0.0, 100.0),
     ("sharpen", "Sharpening", 0.0, 100.0),
     ("deband", "Banding removal", 0.0, 100.0),
+    ("denoise", "Noise removal", 0.0, 100.0),
 ];
 
 /// The playing video, as far as the enhancements depend on it.
@@ -368,6 +372,7 @@ impl Enhancements {
             "noise" => self.noise,
             "sharpen" => self.sharpen,
             "deband" => self.deband,
+            "denoise" => self.denoise,
             "hue" => self.hue,
             "brightness" => self.brightness,
             "contrast" => self.contrast,
@@ -390,6 +395,7 @@ impl Enhancements {
             "noise" => &mut self.noise,
             "sharpen" => &mut self.sharpen,
             "deband" => &mut self.deband,
+            "denoise" => &mut self.denoise,
             "hue" => &mut self.hue,
             "brightness" => &mut self.brightness,
             "contrast" => &mut self.contrast,
@@ -476,6 +482,21 @@ impl Enhancements {
         };
         self.deinterlaces(v)
             .then(|| format!("bwdif=mode=send_field:parity=auto:deint={which}"))
+    }
+
+    /// FFmpeg's hqdn3d: it smooths what flickers from one picture to the next,
+    /// and within each, and leaves edges and what moves. At 25 it is as strong
+    /// as FFmpeg has it usually.
+    fn denoise_filter(&self) -> Option<String> {
+        let s = self.denoise * 0.16;
+        (s > 0.0).then(|| {
+            format!(
+                "hqdn3d={s:.2}:{:.2}:{:.2}:{:.2}",
+                s * 0.75,
+                s * 1.5,
+                s * 1.125
+            )
+        })
     }
 
     fn cropped(&self) -> bool {
@@ -684,6 +705,7 @@ impl Enhancements {
         if caps.filters {
             vf.extend(e.deinterlace_filter(video));
             shape = e.deinterlaced(video);
+            vf.extend(e.denoise_filter());
             vf.extend(e.upscale_filters(&shape, caps));
             if let Some((w, h)) = e.redrawn(&shape, caps) {
                 (shape.width, shape.height) = (w, h);
@@ -785,6 +807,7 @@ impl Enhancements {
             out.push(format!("crop={w}:{h}:{x}:{y}"));
             (shape.width, shape.height) = (w, h);
         }
+        out.extend(e.denoise_filter());
         out.extend(e.upscale_filters(&shape, caps));
         if let Some((w, h)) = e.redrawn(&shape, caps) {
             (shape.width, shape.height) = (w, h);
@@ -1185,6 +1208,27 @@ mod tests {
         };
         let out = e.export_filters(&HD, (1920, 1080), slow, None, false);
         assert!(out.contains(&"pad=2560:1440:0:0".to_string()), "{out:?}");
+    }
+
+    #[test]
+    fn noise_is_removed_before_the_rest() {
+        let mut e = Enhancements {
+            denoise: 25.0,
+            interpolation: Interpolation::Motion,
+            ..Default::default()
+        };
+        const FILTER: &str = "hqdn3d=4.00:3.00:6.00:4.50";
+        let p = e.playback(&HD, FULL);
+        assert!(p.vf.starts_with(&format!("@viddy:lavfi=[{FILTER},fps=")));
+        assert_eq!(prop(&p, "hwdec"), "auto-copy");
+        let out = e.export_filters(&HD, (1920, 1080), FULL, None, false);
+        assert_eq!(out[0], FILTER);
+        // Deinterlacing comes first: it needs the lines as they were.
+        e.deinterlace = Deinterlace::On;
+        let vf = e.playback(&HD, FULL).vf;
+        assert!(vf.find("bwdif") < vf.find("hqdn3d"));
+        e.enabled = false;
+        assert!(!e.playback(&HD, FULL).vf.contains("hqdn3d"));
     }
 
     #[test]

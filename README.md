@@ -66,7 +66,8 @@ mpv, FFmpeg and yt-dlp are inside the other two.
   TTML (.ttml, .dfxp) is converted to SRT, without its colours and places.
 - **Enhancements**, changed while the video plays:
   - *Effects*: brightness, contrast, saturation, gamma, hue, crop, random
-    noise, sharpening, removal of colour bands.
+    noise, sharpening, removal of colour bands, and removal of noise (FFmpeg's
+    hqdn3d, on the processor).
   - *Upscaling & motion*: upscaling (AMD's FSR 1, which is no neural network
     but very quick, or the networks Anime4K, FSRCNNX, ArtCNN and Real-ESRGAN),
     and more frames a second (RIFE, a neural network too, or MVTools'

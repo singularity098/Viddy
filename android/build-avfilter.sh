@@ -2,7 +2,7 @@
 # Builds the one library of mpv's FFmpeg that its Android package has without
 # anything in it: libavfilter, with the two filters that make one picture of
 # two (a 360° camera's file holds the sphere in halves), the one that
-# deinterlaces (bwdif), and those that the
+# deinterlaces (bwdif), the one that removes noise (hqdn3d), and those that the
 # motion takes (`interpolation_filters` in crates/viddy-core/src/enhance.rs), of
 # which frei0r loads native/motion's library. Everything else stays
 # the package's own, so this has to be of the very same FFmpeg: checked here.
@@ -40,7 +40,7 @@ FREI0R_SHA=91374769efb3f539ca493c992d4f9f9b8ecb71c5d48f26818a3d7b3219ae275e
 mkdir "$WORK/include"
 curl -fsSL --retry 4 --retry-all-errors -o "$WORK/include/frei0r.h" "$FREI0R"
 echo "$FREI0R_SHA  $WORK/include/frei0r.h" | sha256sum -c -
-FILTERS=hstack,vstack,bwdif,format,scale,fps,tpad,frei0r,setpts,select
+FILTERS=hstack,vstack,bwdif,hqdn3d,format,scale,fps,tpad,frei0r,setpts,select
 (
   cd "$WORK/ffmpeg"
   ./configure --target-os=android --enable-cross-compile --arch="$ARCH" \
