@@ -137,20 +137,59 @@ fn draws_a_larger_picture() {
     }
     // A seek goes through everything since the last whole picture (here, all of
     // it): far more than can be drawn in this time without a GPU.
-    p.pause(true);
-    let start = Instant::now();
-    p.seek(18.0);
-    std::thread::sleep(Duration::from_millis(50));
-    p.poll();
-    p.pause(false);
-    while p.state().position < 18.5 {
+    // Also when it comes right after another, as on a click in the timeline.
+    for (to, after) in [(18.0, None), (17.0, Some(0)), (18.0, Some(150))] {
+        p.pause(true);
+        let start = Instant::now();
+        if let Some(ms) = after {
+            p.seek_roughly(to);
+            std::thread::sleep(Duration::from_millis(ms));
+        }
+        p.seek(to);
+        std::thread::sleep(Duration::from_millis(50));
         p.poll();
-        assert!(
-            start.elapsed() < Duration::from_secs(8),
-            "does not seek: {:?}",
-            p.state()
-        );
-        std::thread::sleep(Duration::from_millis(5));
+        p.pause(false);
+        while !(to + 0.5..to + 1.9).contains(&p.state().position) {
+            p.poll();
+            assert!(
+                start.elapsed() < Duration::from_secs(8),
+                "does not seek to {to} ({after:?}): {:?}",
+                p.state()
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        eprintln!("the seek to {to} ({after:?}) took {:?}", start.elapsed());
     }
-    eprintln!("the seek took {:?}", start.elapsed());
+    // So does turning it on, and opening a file part of the way in.
+    let on = Enhancements {
+        upscaler: Upscaler::EsrganDrawn,
+        ..Default::default()
+    };
+    for reopen in [false, true] {
+        p.set_enhancements(&Enhancements::default());
+        p.pause(true);
+        p.seek(17.0);
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_millis(500) {
+            p.poll();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let start = Instant::now();
+        p.set_enhancements(&on);
+        if reopen {
+            p.open(&Source::file(&file), "", 17.0, false);
+        }
+        p.pause(false);
+        while !(17.6..19.0).contains(&p.state().position) {
+            p.poll();
+            p.go_on();
+            assert!(
+                start.elapsed() < Duration::from_secs(8),
+                "does not go on (reopened: {reopen}): {:?}",
+                p.state()
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        eprintln!("going on (reopened: {reopen}) took {:?}", start.elapsed());
+    }
 }

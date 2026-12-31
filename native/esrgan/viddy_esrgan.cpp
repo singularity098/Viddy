@@ -270,6 +270,8 @@ const double ALWAYS = -1e18; // (or less)
 std::atomic<double> begins{ALWAYS};
 // Should that place not come, it draws after so many seconds all the same.
 const double PATIENCE = 5;
+// So many pictures after that place, the seek is over.
+const int SETTLED = 8;
 
 double seconds() {
     return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch())
@@ -303,7 +305,11 @@ struct Upscaler {
     std::deque<std::shared_ptr<Job>> under_way;
     std::shared_ptr<Job> last;
 
-    double from = begins.exchange(ALWAYS);
+    // (Left there until it plays on from it: for one seek several filters may be
+    // made, the first of them for a picture or two.)
+    const double sought = begins;
+    double from = sought;
+    int since = 0;
     const double made = seconds();
     double time_before = ALWAYS;
 
@@ -447,7 +453,13 @@ struct Upscaler {
     // Whether a picture comes well before the place sought. (The one just
     // before it may be the one shown there.)
     bool too_early(double time) {
-        if (from <= ALWAYS) return false;
+        if (from <= ALWAYS) {
+            if (sought > ALWAYS && ++since == SETTLED) {
+                double mine = sought;
+                begins.compare_exchange_strong(mine, ALWAYS);
+            }
+            return false;
+        }
         double apart = time_before == ALWAYS ? 1 : time - time_before;
         time_before = time;
         if (time < from - std::max(2.5 * apart, 0.1) && seconds() - made < PATIENCE) return true;

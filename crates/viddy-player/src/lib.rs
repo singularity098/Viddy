@@ -720,11 +720,15 @@ impl Player {
 
     /// Before an exact seek: Real-ESRGAN need not draw the frames on the way
     /// there, which are not shown. (None: it draws all there are.)
-    fn upscale_from(&self, _time: Option<f64>) {
+    fn upscale_from(&self, time: Option<f64>) {
+        if self.applied.get("vf").is_some_and(|v| !v.is_empty()) {
+            self.draw_from(time);
+        }
+    }
+
+    fn draw_from(&self, _time: Option<f64>) {
         #[cfg(not(target_os = "android"))]
-        if self.enhancements.upscaler.filters()
-            && self.applied.get("vf").is_some_and(|v| !v.is_empty())
-        {
+        if self.enhancements.upscaler.filters() {
             if let Err(e) = mpv::esrgan_from(_time.unwrap_or(f64::MIN)) {
                 log::warn!("{e:#}");
             }
@@ -1074,6 +1078,12 @@ impl Player {
             self.apply_one(name, value);
         }
         if known || self.held.is_some() || vf.is_empty() {
+            if self.applied.get("vf") != Some(&vf) {
+                // mpv goes back to the last whole picture for a new filter too.
+                let at = self.state.position;
+                let at = self.rounds.as_ref().map_or(Some(at), |r| r.of(at));
+                self.draw_from(at.map(|t| t - 0.5));
+            }
             self.apply_one("vf", vf);
         }
         #[cfg(target_os = "android")]
