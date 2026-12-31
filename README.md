@@ -241,6 +241,28 @@ come out smoother than it was. The other upscalers are much lighter.
   from a game's engine, which a video does not have. FSR 1 works from the
   picture alone, so that is the one included.
 
+## Network shares
+
+A video folder can be on a network share (Windows, Samba, a NAS), and videos
+play from there without being copied first.
+
+- **Desktop**: type `smb://server/share` (or `smb://server/share/folder`) in the
+  browser's path bar, or in Settings to have it among the video folders. It is
+  opened the way your file manager opens it, with the logins that one has saved,
+  so there is nothing to set up: on KDE through kio-fuse (as Dolphin hands
+  remote files to other programs; the passwords are those Dolphin keeps in
+  KWallet), on GNOME and others through GVfs (`gio mount`, the keyring's
+  passwords). If your distribution left it out, install `kio-fuse` (KDE) or
+  `gvfs-smb`/`gvfs-backends` (GNOME). A share asking for a login that isn't
+  saved yet: open it in the file manager once. `viddy smb://server/share/a.mkv`
+  works too.
+- **Android**: *Add a network share* in the browser or in Settings, with a user
+  name and a password (or none, for a share open to everyone). Android mounts no
+  shares for apps, so Viddy speaks SMB 2 and 3 itself. The password is
+  encrypted with a key that the Android Keystore holds and never gives out, in
+  the app's own folder, which other apps can't read and backups leave out.
+  Settings lists the servers signed in to, and forgets them.
+
 ## Where the platforms differ
 
 The desktop and Android versions do the same, except:
@@ -260,6 +282,8 @@ The desktop and Android versions do the same, except:
 | The icon in the theme's colours | window, taskbar, and the menu if installed for you alone | launcher; it changes once Viddy is out of sight | |
 | Controls while playing | below the video, hidden in fullscreen | hidden until a tap | a phone's screen is small |
 | Cookies | from Firefox | from a `cookies.txt` file | Android keeps apps out of each other's data |
+| Logins for network shares | your file manager's | Viddy's own, encrypted | Android has no place apps share them in |
+| Exports of a video on a network share | beside it | in the folder for downloads | shares are only read there |
 | Your own resolvers | yes | no | Android runs no programs from an app's folders |
 | Small window over other apps | – | yes | on the desktop any window can be made small |
 | Wide videos open fullscreen | – | yes | it turns the phone's screen on its side; a desktop's is wide already |
@@ -280,6 +304,7 @@ videos can't be exported.
                            interface shows and does, without an interface
     crates/viddy           the desktop app (Slint)
     crates/viddy-android   the session for Kotlin (UniFFI)
+    crates/smb-shares      network shares for Android (the same crate is in Chippy)
     android/               the Android app (Jetpack Compose)
     native/rife            RIFE (ncnn, Vulkan) as a filter for FFmpeg
     native/esrgan          Real-ESRGAN, the same way (with a newer ncnn)

@@ -28,7 +28,8 @@ pub fn hand_over(dir: &Path, paths: &[PathBuf]) -> bool {
         // (An address is whole as it is, and so are the file:// ones some
         // desktops open files with.)
         let text = p.to_string_lossy();
-        let p = if viddy_core::formats::is_url(&text) || text.starts_with("file://") {
+        let whole = viddy_core::formats::is_url(&text) || viddy_core::smb::is_url(p);
+        let p = if whole || text.starts_with("file://") {
             p.clone()
         } else {
             cwd.join(p)

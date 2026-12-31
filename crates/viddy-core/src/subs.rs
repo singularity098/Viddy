@@ -1,5 +1,6 @@
 //! Finding the subtitle files that go with a video.
 
+use crate::files::{self, Meta};
 use crate::formats;
 use std::path::{Path, PathBuf};
 
@@ -24,8 +25,8 @@ pub fn find(video: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let mut subdirs = Vec::new();
     let mut videos = 0;
-    for p in list(dir) {
-        if p.is_dir() {
+    for (p, meta) in list(dir) {
+        if meta.dir {
             if FOLDERS.contains(&name(&p).as_str()) {
                 subdirs.push(p);
             }
@@ -36,10 +37,10 @@ pub fn find(video: &Path) -> Vec<PathBuf> {
         }
     }
     for d in subdirs {
-        for p in list(&d) {
-            if p.is_dir() {
+        for (p, meta) in list(&d) {
+            if meta.dir {
                 if name(&p) == stem {
-                    out.extend(list(&p).into_iter().filter(|p| is_sub(p)));
+                    out.extend(list(&p).into_iter().map(|f| f.0).filter(|p| is_sub(p)));
                 }
             } else if is_sub(&p) && (videos <= 1 || belongs(&name(&p), &stem)) {
                 out.push(p);
@@ -61,7 +62,7 @@ fn is_sub(p: &Path) -> bool {
     // A .sub with an .idx beside it is that one's pictures.
     formats::SUBTITLE.contains(&e.as_str())
         && e != "txt"
-        && !(e == "sub" && p.with_extension("idx").is_file())
+        && !(e == "sub" && files::is_file(&p.with_extension("idx")))
 }
 
 fn name(p: &Path) -> String {
@@ -70,10 +71,8 @@ fn name(p: &Path) -> String {
         .unwrap_or_default()
 }
 
-fn list(dir: &Path) -> Vec<PathBuf> {
-    std::fs::read_dir(dir)
-        .map(|d| d.flatten().map(|e| e.path()).collect())
-        .unwrap_or_default()
+fn list(dir: &Path) -> Vec<(PathBuf, Meta)> {
+    files::list(dir).unwrap_or_default()
 }
 
 #[cfg(test)]

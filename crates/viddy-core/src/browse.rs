@@ -1,8 +1,10 @@
 //! The file browser: listing folders, their order, the path's levels, and
 //! looking for files below a folder.
 
+use crate::files::{self, Meta};
 use crate::formats::{self, Kind};
 use crate::process::Cancel;
+use crate::smb;
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 
@@ -12,29 +14,27 @@ pub struct Entry {
     pub name: String,
     pub kind: Kind,
     pub size: u64,
+    /// A link: when it is a folder, it may lead back up.
+    pub link: bool,
 }
 
 /// The folder's entries, folders first, in the order people count in. Hidden
 /// files, and those Viddy can't play, only when `all`.
 pub fn list(dir: &Path, all: bool) -> std::io::Result<Vec<Entry>> {
     let mut out = Vec::new();
-    for e in std::fs::read_dir(dir)?.flatten() {
-        if let Some(e) = entry(&e.path(), all) {
-            out.push(e);
-        }
+    for (path, meta) in files::list(dir)? {
+        out.extend(entry(&path, meta, all));
     }
     sort(&mut out);
     Ok(out)
 }
 
-fn entry(path: &Path, all: bool) -> Option<Entry> {
+fn entry(path: &Path, meta: Meta, all: bool) -> Option<Entry> {
     let name = path.file_name()?.to_string_lossy().into_owned();
     if name.starts_with('.') && !all {
         return None;
     }
-    // (Follows links; one that leads nowhere is left out.)
-    let meta = path.metadata().ok()?;
-    let kind = if meta.is_dir() {
+    let kind = if meta.dir {
         Kind::Folder
     } else {
         formats::kind(path)
@@ -46,7 +46,8 @@ fn entry(path: &Path, all: bool) -> Option<Entry> {
         path: path.to_path_buf(),
         name,
         kind,
-        size: if meta.is_dir() { 0 } else { meta.len() },
+        size: if meta.dir { 0 } else { meta.len },
+        link: meta.link,
     })
 }
 
@@ -110,8 +111,24 @@ pub struct Crumb {
     pub path: PathBuf,
 }
 
-/// The path's levels, the home folder as "~".
+/// The path's levels, the home folder as "~", a network share as one.
 pub fn crumbs(path: &Path, home: Option<&Path>) -> Vec<Crumb> {
+    if let Some(u) = smb::url_of(path).and_then(|u| smb::Url::parse(&u)) {
+        let depth = u.path.split('/').filter(|s| !s.is_empty()).count();
+        let levels: Vec<&Path> = path.ancestors().take(depth + 1).collect();
+        return levels
+            .into_iter()
+            .rev()
+            .enumerate()
+            .map(|(i, p)| Crumb {
+                label: match i {
+                    0 => u.shown_share(),
+                    _ => p.file_name().unwrap_or_default().to_string_lossy().into(),
+                },
+                path: p.to_path_buf(),
+            })
+            .collect();
+    }
     let mut out = Vec::new();
     let mut at = PathBuf::new();
     let mut rest = path;
@@ -169,14 +186,25 @@ pub fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// The one of `folders` that `dir` is in (the deepest, should they nest):
-/// what a search from `dir` looks through, rather than only below it.
-pub fn root_of<'a>(dir: &Path, folders: &'a [PathBuf]) -> Option<&'a Path> {
+/// Which of `folders` `dir` is in (the deepest, should they nest).
+pub fn place_in(dir: &Path, folders: &[PathBuf]) -> Option<usize> {
+    let dir = smb::place(dir);
     folders
         .iter()
-        .filter(|f| dir.starts_with(f))
-        .max_by_key(|f| f.components().count())
-        .map(PathBuf::as_path)
+        .map(|f| smb::place(f))
+        .enumerate()
+        .filter(|(_, f)| dir.starts_with(f))
+        .max_by_key(|(_, f)| f.components().count())
+        .map(|(i, _)| i)
+}
+
+/// The one of `folders` that `dir` is in: what a search from `dir` looks
+/// through, rather than only below it. (A share's as `dir` has it: where it
+/// is mounted.)
+pub fn root_of<'a>(dir: &'a Path, folders: &[PathBuf]) -> Option<&'a Path> {
+    let f = &folders[place_in(dir, folders)?];
+    let levels = |p: &Path| smb::place(p).components().count();
+    dir.ancestors().nth(levels(dir) - levels(f))
 }
 
 /// Everything playable below `dir` whose name has all of the words, handed
@@ -199,7 +227,7 @@ pub fn search(dir: &Path, words: &str, max: usize, cancel: &Cancel, mut found: i
                 return;
             }
             let name = e.name.to_lowercase();
-            if e.kind == Kind::Folder && !e.path.is_symlink() {
+            if e.kind == Kind::Folder && !e.link {
                 queue.push_back(e.path.clone());
             }
             if words.iter().all(|w| name.contains(w)) {
@@ -248,6 +276,13 @@ mod tests {
         assert_eq!(root_of(&d.join("Shows/S1"), &folders), Some(&*folders[1]));
         assert_eq!(root_of(&d.join("Other"), &folders), Some(d));
         assert_eq!(root_of(Path::new("/elsewhere"), &folders), None);
+        // A share's folder, wherever it is mounted this time.
+        let folders = ["smb://nas/films".into(), "smb://nas/films/Old".into()];
+        let at = Path::new("/run/user/1/kio-fuse-x/smb/me@nas/films/New/A");
+        assert_eq!(place_in(at, &folders), Some(0));
+        assert_eq!(root_of(at, &folders), at.ancestors().nth(2));
+        let at = Path::new("smb://nas/films/Old");
+        assert_eq!(root_of(at, &folders), Some(at));
     }
 
     #[test]
@@ -261,6 +296,11 @@ mod tests {
         };
         assert_eq!(labels("/home/me/Videos/a"), ["~", "Videos", "a"]);
         assert_eq!(labels("/mnt/x"), ["/", "mnt", "x"]);
+        assert_eq!(labels("smb://nas/films"), ["smb://nas/films"]);
+        let mounted = "/run/user/1/kio-fuse-x/smb/nas/films/New/A";
+        assert_eq!(labels(mounted), ["smb://nas/films", "New", "A"]);
+        let up = crumbs(Path::new(mounted), Some(home)).swap_remove(0);
+        assert_eq!(up.path, Path::new("/run/user/1/kio-fuse-x/smb/nas/films"));
         assert_eq!(typed_path("~/V", Some(home)), PathBuf::from("/home/me/V"));
         assert_eq!(typed_path("file:///a%20b", None), PathBuf::from("/a b"));
         assert_eq!(percent_decode("100%é"), "100%é");

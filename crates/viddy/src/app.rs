@@ -18,13 +18,13 @@ use viddy_core::export::{Container, VideoCodec, HEIGHTS, QUALITIES};
 use viddy_core::online::{Cookies, SAVE_AS};
 use viddy_core::settings::{pitch_label, speed_label, ReplayGain, Settings};
 use viddy_core::view::{Layout, Projection};
-use viddy_core::{formats, lang, time};
+use viddy_core::{formats, lang, smb, time};
 use viddy_player::session::{
     slider_at, slider_step, slider_value, ExportChoices, JobState, Notice, Session,
 };
 
 use crate::appicon;
-use crate::files::{tilde, Files};
+use crate::files::{tilde, Files, There};
 use crate::window::{self, WinPhase};
 use crate::{
     About, Address, Browser, Choice, Discs, Effect, Enhance, Export, JobRow, Jobs, Look,
@@ -108,7 +108,7 @@ thread_local! {
 }
 
 /// Runs on the window's thread with the app, from any thread.
-fn with_app(f: impl FnOnce(&mut App) + Send + 'static) {
+pub(crate) fn with_app(f: impl FnOnce(&mut App) + Send + 'static) {
     let _ = slint::invoke_from_event_loop(move || run_with_app(f));
 }
 
@@ -163,7 +163,7 @@ impl App {
             let mut a = app.borrow_mut();
             a.init_ui();
             let start = a.session.settings.home_dir();
-            a.navigate(&start, true);
+            a.navigate(&start);
             a.at_start = opts.open;
         }
         // For what no event tells of: the window's place, the search,
@@ -221,7 +221,7 @@ impl App {
         on!(app, b, on_refresh, |a| a.refresh());
         on!(app, b, on_home, |a| {
             let h = a.session.settings.home_dir();
-            a.navigate(&h, true)
+            a.navigate(&h)
         });
         on!(app, b, on_go, |a, t: SharedString| a.go(&t));
         on!(app, b, on_set_filter, |a, t: SharedString| a.set_filter(&t));
@@ -459,7 +459,12 @@ impl App {
             } else {
                 Cookies::None
             };
-            a.session.look_up(&d.get_url(), cookies);
+            let url = d.get_url();
+            if smb::is_url(Path::new(url.trim())) {
+                // A network share's: no page, but a file or a folder.
+                return a.open_external(Path::new(url.trim()));
+            }
+            a.session.look_up(&url, cookies);
             a.sync_address()
         });
         on!(app, d, on_pick_entry, |a, i: i32| {
@@ -892,7 +897,7 @@ impl App {
     /// From the command line or another start: Viddy may be closed at the
     /// end of these alone.
     pub fn open_from_outside(&mut self, path: &Path) {
-        self.open_any(path, true);
+        self.open_any(&smb::from_outside(path), true);
     }
 
     /// From a drop or the system's picker: a file, a folder, an address.
@@ -904,6 +909,17 @@ impl App {
         let text = path.to_string_lossy();
         if formats::is_url(&text) {
             self.show_address(&text, outside);
+            return;
+        }
+        if smb::is_url(path) {
+            self.ui().global::<Address>().set_shown(false);
+            self.reach(path, move |a, at, there| match there {
+                There::Folder(_) => {
+                    a.navigate(&at);
+                    a.ui().invoke_open_left();
+                }
+                There::File => a.open_any(&at, outside),
+            });
             return;
         }
         let path = if text.starts_with("file://") {
@@ -919,7 +935,7 @@ impl App {
                 self.session.from_outside();
             }
         } else if path.is_dir() {
-            self.navigate(&path, true);
+            self.navigate(&path);
             self.ui().invoke_open_left();
         } else {
             self.play(&path);
@@ -1679,7 +1695,7 @@ fn watch_window(ui: &MainWindow) {
             }
             WindowEvent::DroppedFile(path) => {
                 let path = path.clone();
-                run_with_app(move |a| a.open_external(&path));
+                run_with_app(move |a| a.open_external(&smb::from_outside(&path)));
             }
             _ => {}
         }

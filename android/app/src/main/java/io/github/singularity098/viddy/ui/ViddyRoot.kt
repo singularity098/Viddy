@@ -91,6 +91,8 @@ fun ViddyRoot(store: Store, host: Host) {
         var fullscreen by rememberSaveable { mutableStateOf(false) }
         var address by rememberSaveable { mutableStateOf(false) }
         var export by rememberSaveable { mutableStateOf(false) }
+        // A network share to add, or to sign in to.
+        var share by remember { mutableStateOf<ShareRequest?>(null) }
         val scope = rememberCoroutineScope()
         val pull = remember { PanelPull(panel.pullTarget(), scope) }
         // Opened or closed by a button or Back: slid there.
@@ -222,6 +224,7 @@ fun ViddyRoot(store: Store, host: Host) {
                             export = true
                         },
                         onShare = host::share,
+                        onNetworkShare = { share = it },
                     )
                 }
             }
@@ -231,7 +234,12 @@ fun ViddyRoot(store: Store, host: Host) {
                     offsetPx = (1f + shown.coerceAtMost(0f)) * widthPx,
                     drag = Modifier.pullPanels(pull, panel to widthPx, dragOpen, { widthPx }, done = ::letGo),
                 ) {
-                    SettingsScreen(store, settings, onClose = { panel = null }, onPickFolder = host::pickFolder)
+                    SettingsScreen(
+                        store, settings,
+                        onClose = { panel = null },
+                        onPickFolder = host::pickFolder,
+                        onNetworkShare = { share = ShareRequest() },
+                    )
                 }
             }
         }
@@ -246,6 +254,13 @@ fun ViddyRoot(store: Store, host: Host) {
                     host.cookies = ""
                 },
                 onStarted = { panel = null },
+            )
+        }
+        share?.takeIf { !small }?.let { r ->
+            ShareDialog(
+                r,
+                onOpen = { address, user, password -> store.openShare(address, user, password, add = r.address.isEmpty()) },
+                onClose = { share = null },
             )
         }
         if (export && !small) ExportDialog(store, host, onClose = { export = false })

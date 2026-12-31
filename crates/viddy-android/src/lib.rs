@@ -4,7 +4,9 @@
 
 #[cfg(target_os = "android")]
 mod java;
+mod shares;
 
+pub use shares::Vault;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -16,7 +18,7 @@ use viddy_core::process::Cancel;
 use viddy_core::settings::{pitch_label, speed_label, ReplayGain};
 use viddy_core::tools::{self, Tool, Tools};
 use viddy_core::view::{Layout, Projection};
-use viddy_core::{browse, lang, time};
+use viddy_core::{browse, files, lang, subs, time};
 use viddy_player::session::{slider_at, slider_value, ExportChoices, JobState, Notice, Session};
 
 uniffi::setup_scaffolding!();
@@ -196,11 +198,21 @@ pub struct DirRow {
     pub label: String,
     pub path: String,
     pub home: bool,
+    /// On a network share.
+    pub remote: bool,
+}
+
+/// A server with network shares whose login is kept.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct SignedIn {
+    pub server: String,
+    pub user: String,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct SettingsState {
     pub video_dirs: Vec<DirRow>,
+    pub servers: Vec<SignedIn>,
     pub show_all: bool,
     pub resume: bool,
     pub close_at_end: bool,
@@ -244,6 +256,21 @@ pub struct Folder {
     pub name: String,
     pub parent: Option<String>,
     pub files: Vec<FileRow>,
+    pub error: String,
+    /// On a network share.
+    pub remote: bool,
+    /// Signing in to the share (as another user than `user`) may help.
+    pub sign_in: bool,
+    /// Who is signed in there ("": nobody).
+    pub user: String,
+}
+
+/// What came of signing in to a network share.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct ShareOpened {
+    /// Its folder, if it worked.
+    pub path: String,
+    /// What went wrong, or "".
     pub error: String,
 }
 
@@ -416,11 +443,13 @@ fn options(files: &Path) -> Vec<(String, String)> {
 
 #[uniffi::export]
 impl Engine {
-    /// `files`: the app's own folder; `storage`: the shared storage.
+    /// `files`: the app's own folder; `storage`: the shared storage;
+    /// `vault`: what encrypts the network shares' logins kept in `files`.
     #[uniffi::constructor]
     pub fn new(
         files: String,
         storage: String,
+        vault: Box<dyn Vault>,
         listener: Box<dyn Listener>,
     ) -> Result<Arc<Engine>, Failure> {
         #[cfg(target_os = "android")]
@@ -431,6 +460,7 @@ impl Engine {
         );
         let files = PathBuf::from(files);
         viddy_core::settings::set_home(&files);
+        shares::start(&viddy_core::settings::config_dir(), vault);
         let first = !viddy_core::settings::Settings::path().exists();
         let (poke, poked) = channel::<()>();
         let wake = Mutex::new(poke.clone());
@@ -535,16 +565,32 @@ impl Engine {
 
     // --------------------------------------------------------- the files
 
-    pub fn list(&self, dir: String) -> Folder {
+    /// `anew`: what is remembered of a network share is asked for again.
+    pub fn list(&self, dir: String, anew: bool) -> Folder {
         let all = lock(&self.inner).session.settings.show_all_files;
         let p = Path::new(&dir);
+        let remote = files::on_share(p);
+        if anew && remote {
+            shares::refresh(p);
+        }
+        let mut sign_in = false;
         let (files, error) = match browse::list(p, all) {
             Ok(e) => (e.into_iter().map(row).collect(), String::new()),
-            Err(e) => (Vec::new(), e.to_string()),
+            Err(e) => {
+                sign_in = remote && e.kind() == std::io::ErrorKind::PermissionDenied;
+                (Vec::new(), shares::sentence(&e.to_string()))
+            }
         };
         Folder {
             name: name(p),
-            parent: p.parent().map(|p| p.to_string_lossy().into_owned()),
+            parent: files::parent(p).map(|p| p.to_string_lossy().into_owned()),
+            remote,
+            sign_in,
+            user: if remote {
+                shares::user_of(p)
+            } else {
+                String::new()
+            },
             path: dir,
             files,
             error,
@@ -568,9 +614,54 @@ impl Engine {
         out
     }
 
+    // -------------------------------------------------- network shares
+
+    /// Signs in to the share at `address` ("nas/films", "smb://nas/films"),
+    /// and keeps the login if that works; `add`: its folder becomes a video
+    /// folder. (Waits for the network.)
+    pub fn open_share(
+        &self,
+        address: String,
+        user: String,
+        password: String,
+        add: bool,
+    ) -> ShareOpened {
+        let (path, kept) = match shares::sign_in(&address, &user, &password) {
+            Ok(r) => r,
+            Err(error) => {
+                let path = String::new();
+                return ShareOpened { path, error };
+            }
+        };
+        let opened = ShareOpened {
+            path: path.to_string_lossy().into_owned(),
+            error: String::new(),
+        };
+        self.with(|s| {
+            let dirs = &mut s.settings.video_dirs;
+            if add && !dirs.contains(&path) {
+                dirs.push(path);
+                s.changed();
+            }
+        });
+        if !kept {
+            let inner = lock(&self.inner);
+            let text = "The password can't be kept on this phone: you will be asked again";
+            inner.listener.toast(text.into(), true);
+        }
+        opened
+    }
+
+    /// Forgets the login for a server.
+    pub fn sign_out(&self, server: String) {
+        shares::sign_out(&server);
+        self.with(|_| ());
+    }
+
     // ----------------------------------------------------------- playing
 
     pub fn open(&self, path: String) {
+        ask_ahead(Path::new(&path));
         self.attempt(|s| s.open_path(Path::new(&path)));
     }
 
@@ -590,9 +681,11 @@ impl Engine {
     }
 
     pub fn next(&self) {
+        self.ask_ahead();
         self.attempt(|s| s.step_file(1));
     }
     pub fn previous(&self) {
+        self.ask_ahead();
         self.attempt(|s| s.step_file(-1));
     }
     pub fn stop(&self) {
@@ -638,6 +731,7 @@ impl Engine {
     // ----------------------------------------------- subtitles and sound
 
     pub fn subtitles(&self) -> Vec<String> {
+        self.ask_ahead();
         let inner = lock(&self.inner);
         inner.session.subtitles().into_iter().map(|s| s.0).collect()
     }
@@ -925,7 +1019,23 @@ impl Engine {
     }
 }
 
+/// Asks a network share for what opening the file will need to know, which
+/// is remembered: it may take its time, and nobody waits for the session
+/// meanwhile.
+fn ask_ahead(file: &Path) {
+    if files::on_share(file) {
+        subs::find(file);
+    }
+}
+
 impl Engine {
+    fn ask_ahead(&self) {
+        let file = lock(&self.inner).session.file().map(Path::to_path_buf);
+        if let Some(f) = file {
+            ask_ahead(&f);
+        }
+    }
+
     fn with<T>(&self, f: impl FnOnce(&mut Session) -> T) -> T {
         let mut inner = lock(&self.inner);
         let r = f(&mut inner.session);
@@ -1239,7 +1349,12 @@ impl Inner {
                     label: name(d),
                     path: d.to_string_lossy().into_owned(),
                     home: i == s.home,
+                    remote: files::on_share(d),
                 })
+                .collect(),
+            servers: shares::signed_in()
+                .into_iter()
+                .map(|(server, user)| SignedIn { server, user })
                 .collect(),
             show_all: s.show_all_files,
             resume: s.resume,

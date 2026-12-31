@@ -68,12 +68,14 @@ pub fn playable(path: &Path) -> bool {
     matches!(kind(path), Kind::Video | Kind::Audio)
 }
 
-/// An address rather than a file: `https://…`, `rtsp://…`.
+/// An address rather than a file: `https://…`, `rtsp://…`. (Not one of a
+/// network share, which is a folder like others: [`crate::smb`].)
 pub fn is_url(s: &str) -> bool {
     s.split_once("://").is_some_and(|(scheme, rest)| {
         !rest.is_empty()
             && scheme.len() > 1
             && scheme != "file"
+            && !scheme.eq_ignore_ascii_case("smb")
             && scheme
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
@@ -186,5 +188,6 @@ mod tests {
         assert!(!is_url("/home/me/a.mkv"));
         assert!(!is_url("file:///home/me/a.mkv"));
         assert!(!is_url("https://"));
+        assert!(!is_url("smb://nas/films"));
     }
 }

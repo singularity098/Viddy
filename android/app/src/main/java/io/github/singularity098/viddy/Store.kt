@@ -17,6 +17,7 @@ import io.github.singularity098.viddy.core.Listener
 import io.github.singularity098.viddy.core.LookState
 import io.github.singularity098.viddy.core.NowState
 import io.github.singularity098.viddy.core.SettingsState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -69,6 +70,9 @@ class Store(private val context: Context) : Listener {
     /** An address another app shared, for the dialog to take up. */
     val shared = MutableStateFlow<String?>(null)
 
+    /** The network share just signed in to, for the browser to show. */
+    val shareOpened = MutableStateFlow<String?>(null)
+
     /** Counts the videos other apps handed over: the player comes to the front. */
     val arrivals = MutableStateFlow(0)
 
@@ -86,6 +90,7 @@ class Store(private val context: Context) : Listener {
                 val e = Engine(
                     context.filesDir.absolutePath,
                     Environment.getExternalStorageDirectory().absolutePath,
+                    KeystoreVault(),
                     this,
                 )
                 synchronized(surfaceLock) {
@@ -127,6 +132,23 @@ class Store(private val context: Context) : Listener {
             null
         }
     }
+
+    /**
+     * Signs in to a network share, and gives back what went wrong. (Straight
+     * to the engine: a server may take its time, and other calls go on.)
+     */
+    suspend fun openShare(address: String, user: String, password: String, add: Boolean): String? =
+        withContext(Dispatchers.IO) {
+            val e = engine ?: return@withContext "Viddy has not started yet"
+            try {
+                val r = e.openShare(address, user, password, add)
+                if (r.error.isEmpty()) shareOpened.value = r.path
+                r.error.ifEmpty { null }
+            } catch (t: Throwable) {
+                Log.e("viddy", "signing in failed", t)
+                t.message ?: t.toString()
+            }
+        }
 
     /** Saves the settings, and stops for good. */
     fun shutdown() {

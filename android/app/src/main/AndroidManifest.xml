@@ -27,6 +27,8 @@
     <!-- (Zeroed memory: mpv's downscaler reads some it never set, see DOWNSCALER
          in viddy-player.) -->
     <application
+        android:fullBackupContent="@xml/backup"
+        android:dataExtractionRules="@xml/data_extraction"
         android:name=".ViddyApplication"
         android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"

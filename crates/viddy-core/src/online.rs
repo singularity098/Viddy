@@ -166,6 +166,9 @@ pub fn scan(url: &str, cookies: &Cookies, cancel: &Cancel) -> Result<Media> {
     } else {
         format!("https://{url}")
     };
+    if crate::smb::is_url(url.as_ref()) {
+        bail!("that is a network share: open it in the file browser");
+    }
     if !crate::formats::is_url(&url) || url.contains(char::is_whitespace) {
         bail!("that is not an address");
     }

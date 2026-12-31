@@ -19,5 +19,9 @@ roxmltree = "0.20"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# Network shares, through KDE's kio-fuse.
+[target.'cfg(all(unix, not(target_os = "android"), not(target_vendor = "apple")))'.dependencies]
+zbus = "5"
+
 [dev-dependencies]
 tempfile.workspace = true

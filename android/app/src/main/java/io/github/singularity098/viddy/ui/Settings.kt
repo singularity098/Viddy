@@ -69,6 +69,7 @@ fun SettingsScreen(
     state: SettingsState?,
     onClose: () -> Unit,
     onPickFolder: (String) -> Unit,
+    onNetworkShare: () -> Unit,
 ) {
     BackHandler(onBack = onClose)
     var about by remember { mutableStateOf(false) }
@@ -137,6 +138,29 @@ fun SettingsScreen(
             item {
                 FilledTonalButton(onClick = { onPickFolder("video") }, Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                     Text("Add a folder…")
+                }
+            }
+            item {
+                FilledTonalButton(onClick = onNetworkShare, Modifier.padding(horizontal = 16.dp)) {
+                    Text("Add a network share…")
+                }
+            }
+            if (s.servers.isNotEmpty()) {
+                item { Hint("Passwords kept for network shares, encrypted. The bin forgets one.") }
+                s.servers.forEach { d ->
+                    item(key = "server:${d.server}") {
+                        Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(ViddyIcons.Network, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                if (d.user.isEmpty()) d.server else "${d.user} on ${d.server}",
+                                Modifier.weight(1f).padding(horizontal = 12.dp),
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                            IconButton(onClick = { store.send { signOut(d.server) } }) {
+                                Icon(ViddyIcons.Trash, "Forget the password for ${d.server}")
+                            }
+                        }
+                    }
                 }
             }
 

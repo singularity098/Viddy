@@ -22,7 +22,7 @@ use viddy_core::probe::{Probe, Stream};
 use viddy_core::process::Cancel;
 use viddy_core::settings::{ReplayGain, Resume, Settings};
 use viddy_core::view::{self, Layout, Projection, ThreeD, View};
-use viddy_core::{browse, formats, lang, subs, time, ttml};
+use viddy_core::{browse, files, formats, lang, smb, subs, time, ttml};
 
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
@@ -390,7 +390,10 @@ impl Session {
         (self.sub_delay, self.audio_delay) = (0.0, 0.0);
         let was_3d = self.player.view().three_d.on;
         let name = c.path.as_deref().map(Path::to_string_lossy);
-        self.camera = camera::look(&c.source.url, &name.unwrap_or(c.title.as_str().into()));
+        // (A share's file is looked into where it is, not as it is played.)
+        let shared = c.path.as_deref().filter(|p| files::on_share(p));
+        let from = shared.map_or(c.source.url.as_str().into(), Path::to_string_lossy);
+        self.camera = camera::look(&from, &name.unwrap_or(c.title.as_str().into()));
         (self.sphere, self.other, self.told_colours) = (None, false, false);
         self.player.keep_frames(self.camera.is_some());
         self.player.open(&c.source, &c.title, at, false);
@@ -412,7 +415,12 @@ impl Session {
             self.add_subtitle_file(path);
             return Ok(());
         }
-        anyhow::ensure!(path.exists(), "{} is not there", path.display());
+        if files::on_share(path) {
+            let m = files::metadata(path)?;
+            anyhow::ensure!(!m.dir, "{} is a folder", path.display());
+        } else {
+            anyhow::ensure!(path.exists(), "{} is not there", path.display());
+        }
         #[cfg(not(target_os = "android"))]
         if disc::may_be(path) {
             self.open_disc(disc::look(path)?, Part::Main);
@@ -424,7 +432,8 @@ impl Session {
             .unwrap_or_default();
         self.start(Current {
             source: Source::file(path),
-            id: path.to_string_lossy().into_owned(),
+            // (Where a share is mounted changes.)
+            id: smb::url_of(path).unwrap_or_else(|| path.to_string_lossy().into_owned()),
             title,
             path: Some(path.to_path_buf()),
             ..Current::default()
@@ -762,7 +771,7 @@ impl Session {
         } else if !self.other {
             self.other = true;
             if let Some(o) = other {
-                self.player.add_video(&o.to_string_lossy());
+                self.player.add_video(&files::url(&o));
                 if self.player.held() {
                     return self.settle_sphere();
                 }
@@ -879,7 +888,11 @@ impl Session {
             false => added.contains(&from),
         };
         for f in c.path.iter().flat_map(|p| subs::find(p)) {
-            if !is_added(&f.to_string_lossy(), ttml::is_ttml(&f)) {
+            let from = match ttml::is_ttml(&f) {
+                true => f.to_string_lossy().into_owned(),
+                false => files::url(&f),
+            };
+            if !is_added(&from, ttml::is_ttml(&f)) {
                 let name = f.file_name().unwrap_or_default().to_string_lossy();
                 out.push((name.into_owned(), SubItem::File(f)));
             }
@@ -932,7 +945,7 @@ impl Session {
             false => Ok(path.to_path_buf()),
         };
         match made {
-            Ok(p) => self.player.add_subtitle(&p.to_string_lossy(), &name, ""),
+            Ok(p) => self.player.add_subtitle(&files::url(&p), &name, ""),
             Err(e) => {
                 let s = Subtitle {
                     label: name,
@@ -1379,13 +1392,16 @@ impl Session {
     }
 
     /// The folder set for exports, if it is there (a drive may not be), else
-    /// the video's own.
+    /// the video's own (also only if it can be written to by its path).
     fn export_dir(&self) -> PathBuf {
         let set = self.settings.export_dir.as_deref();
         let beside = self.file().and_then(Path::parent);
         set.filter(|d| d.is_dir())
             .or(beside.filter(|d| d.is_dir()))
-            .map_or_else(|| self.settings.home_dir(), Path::to_path_buf)
+            .map_or_else(
+                || self.settings.save_dir(&self.settings.download_dir),
+                Path::to_path_buf,
+            )
     }
 
     /// Where exports go from now on (none: beside the video).

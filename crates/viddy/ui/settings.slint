@@ -197,7 +197,7 @@ export component SettingsPanel inherits Rectangle {
                         }
                         Rectangle { height: 6px; }
                         dir-field := TextField {
-                            placeholder: "Add a folder: /path/to/videos";
+                            placeholder: "Add a folder: /path/to/videos or smb://server/share";
                             clearable: false;
                             accepted(t) => { root.interacted(); Prefs.add-video-dir(t); self.text = ""; }
                         }

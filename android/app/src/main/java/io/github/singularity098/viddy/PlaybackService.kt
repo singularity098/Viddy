@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
 import io.github.singularity098.viddy.core.PlayState
@@ -106,6 +107,7 @@ class PlaybackService : Service() {
 
     override fun onDestroy() {
         if (running === this) running = null
+        wifi.release()
         super.onDestroy()
     }
 
@@ -119,8 +121,18 @@ class PlaybackService : Service() {
         }
     }
 
+    /** Keeps Wi-Fi awake with the screen off, while a video comes over it from a network share. */
+    private val wifi by lazy {
+        applicationContext.getSystemService(WifiManager::class.java)
+            .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "viddy:share")
+            .apply { setReferenceCounted(false) }
+    }
+
     private fun show() {
         val n = build()
+        val overWifi = MediaBridge.state == PlayState.PLAYING &&
+            store.now.value?.path?.startsWith("smb://") == true
+        if (overWifi) wifi.acquire() else wifi.release()
         val nm = getSystemService(NotificationManager::class.java)
         if (MediaBridge.state == PlayState.PLAYING) {
             try {

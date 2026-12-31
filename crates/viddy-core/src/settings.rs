@@ -229,10 +229,21 @@ impl Settings {
         write_whole(&Settings::path(), &serde_json::to_vec_pretty(self)?)
     }
 
+    /// Where the file browser starts (perhaps on a network share).
     pub fn home_dir(&self) -> PathBuf {
         self.video_dirs
             .get(self.home)
-            .filter(|d| d.is_dir())
+            .filter(|d| crate::smb::is_url(d) || d.is_dir())
+            .cloned()
+            .unwrap_or_else(|| self.local_dir())
+    }
+
+    /// A folder of this device: the home folder, else another video folder,
+    /// else the user's own.
+    pub fn local_dir(&self) -> PathBuf {
+        let home = self.video_dirs.get(self.home).into_iter();
+        home.chain(&self.video_dirs)
+            .find(|d| d.is_dir())
             .cloned()
             .or_else(|| directories::UserDirs::new().map(|u| u.home_dir().into()))
             .unwrap_or_else(|| "/".into())
@@ -243,7 +254,7 @@ impl Settings {
         chosen
             .clone()
             .filter(|d| d.is_dir())
-            .unwrap_or_else(|| self.home_dir())
+            .unwrap_or_else(|| self.local_dir())
     }
 
     pub fn remember_url(&mut self, url: &str) {

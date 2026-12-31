@@ -23,7 +23,7 @@ pub struct Source {
 impl Source {
     pub fn file(path: &Path) -> Source {
         Source {
-            url: path.to_string_lossy().into_owned(),
+            url: crate::files::url(path),
             ..Source::default()
         }
     }

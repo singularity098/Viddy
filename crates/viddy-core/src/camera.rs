@@ -122,7 +122,7 @@ pub fn look(url: &str, name: &str) -> Option<Camera> {
         if let Some((second, other)) = pair(name) {
             camera.second = second;
             let other = Path::new(url).with_file_name(other);
-            if other.is_file() {
+            if crate::files::is_file(&other) {
                 // (Only the first of them tells of the lenses.)
                 if second {
                     from = Source::open(&other.to_string_lossy());
@@ -141,7 +141,8 @@ pub fn look(url: &str, name: &str) -> Option<Camera> {
 pub fn second_of_pair(path: &Path) -> bool {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     crate::formats::ext(path) == "insv"
-        && pair(&name).is_some_and(|(second, o)| second && path.with_file_name(o).is_file())
+        && pair(&name)
+            .is_some_and(|(second, o)| second && crate::files::is_file(&path.with_file_name(o)))
 }
 
 /// `VID_20200101_120000_00_001.insv` and `…_10_001.insv`: whether it is the
@@ -211,12 +212,25 @@ const FOOTER: u64 = 72;
 const METADATA: u8 = 1;
 
 struct Source {
-    file: File,
+    from: From,
     len: u64,
+}
+
+enum From {
+    File(File),
+    /// On a network share.
+    Share(PathBuf),
 }
 
 impl Source {
     fn open(url: &str) -> Option<Source> {
+        let path = Path::new(url);
+        if crate::files::on_share(path) {
+            return Some(Source {
+                len: crate::files::metadata(path).ok()?.len,
+                from: From::Share(path.into()),
+            });
+        }
         let file = match url.strip_prefix("fdclose://") {
             // One lent by another app, by its number: it is left as it is.
             #[cfg(unix)]
@@ -230,22 +244,25 @@ impl Source {
             _ => File::open(url).ok()?,
         };
         let len = file.metadata().ok()?.len();
-        Some(Source { file, len })
+        let from = From::File(file);
+        Some(Source { from, len })
     }
 
-    #[cfg(unix)]
     fn read(&self, at: u64, len: usize) -> Option<Vec<u8>> {
-        use std::os::unix::fs::FileExt;
+        let f = match &self.from {
+            From::File(f) => f,
+            From::Share(p) => return crate::files::read_piece(p, at, len),
+        };
         let mut b = vec![0; len];
-        self.file.read_exact_at(&mut b, at).ok()?;
-        Some(b)
-    }
-    #[cfg(not(unix))]
-    fn read(&self, at: u64, len: usize) -> Option<Vec<u8>> {
-        use std::io::{Read, Seek, SeekFrom};
-        let (mut f, mut b) = (&self.file, vec![0; len]);
-        f.seek(SeekFrom::Start(at)).ok()?;
-        f.read_exact(&mut b).ok()?;
+        #[cfg(unix)]
+        std::os::unix::fs::FileExt::read_exact_at(f, &mut b, at).ok()?;
+        #[cfg(not(unix))]
+        {
+            use std::io::{Read, Seek, SeekFrom};
+            let mut f = f;
+            f.seek(SeekFrom::Start(at)).ok()?;
+            f.read_exact(&mut b).ok()?;
+        }
         Some(b)
     }
 

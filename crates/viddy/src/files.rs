@@ -1,6 +1,6 @@
 //! The file browser: the folder shown, its history, filter and search.
 
-use crate::app::{ss, App};
+use crate::app::{ss, with_app, App};
 use crate::{Browser, Crumb, FileItem, VideoDir};
 use slint::{ComponentHandle, ModelRc, VecModel};
 use std::path::{Path, PathBuf};
@@ -10,7 +10,7 @@ use viddy_core::browse::{self, Entry};
 use viddy_core::disc;
 use viddy_core::formats::Kind;
 use viddy_core::process::Cancel;
-use viddy_core::time;
+use viddy_core::{smb, time};
 
 const SEARCH_LIMIT: usize = 2000;
 
@@ -30,6 +30,26 @@ pub(crate) struct Files {
     in_results: bool,
     /// The folder searched: the video folder `dir` is in, else `dir`.
     top: PathBuf,
+    /// Counts what was asked of network shares: only the last is waited for.
+    asked: u32,
+}
+
+/// How a folder is come to.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Way {
+    /// A new one in the history.
+    On,
+    /// To this one in the history.
+    Through(usize),
+    /// It is the one shown, read anew.
+    Again,
+}
+
+/// What was found at a path on a network share.
+pub(crate) enum There {
+    Folder(Vec<Entry>),
+    /// A file, or a disc copied into a folder.
+    File,
 }
 
 /// Where the user's own folder is.
@@ -37,8 +57,11 @@ pub(crate) fn home() -> Option<PathBuf> {
     std::env::var_os("HOME").map(PathBuf::from)
 }
 
-/// A path with the home folder as "~".
+/// A path with the home folder as "~", on a network share as its address.
 pub(crate) fn tilde(p: &Path) -> String {
+    if let Some(u) = smb::url_of(p) {
+        return u;
+    }
     match home().and_then(|h| p.strip_prefix(h).ok().map(PathBuf::from)) {
         Some(rest) if rest.as_os_str().is_empty() => "~".into(),
         Some(rest) => format!("~/{}", rest.display()),
@@ -53,22 +76,100 @@ fn folder_name(d: &Path) -> String {
 }
 
 impl App {
-    /// Shows a folder. False when it can't be read.
-    pub(crate) fn navigate(&mut self, dir: &Path, push: bool) -> bool {
-        let entries = match browse::list(dir, self.session.settings.show_all_files) {
-            Ok(e) => e,
-            Err(e) => {
-                self.set_status(&format!("{}: {e}", tilde(dir)), true);
-                return false;
+    /// Finds out what is at a path on a network share, which is mounted for
+    /// it: in the background, as a server may take its time. Then `then`
+    /// gets the path to read it by, unless something else was asked for in
+    /// the meantime.
+    pub(crate) fn reach(
+        &mut self,
+        path: &Path,
+        then: impl FnOnce(&mut App, PathBuf, There) + Send + 'static,
+    ) {
+        self.files.asked += 1;
+        let (asked, path) = (self.files.asked, path.to_path_buf());
+        self.set_status(&format!("Opening {}…", tilde(&path)), false);
+        let all = self.session.settings.show_all_files;
+        std::thread::spawn(move || {
+            let r = smb::local(&path).and_then(|at| {
+                let there = if at.metadata()?.is_file() || disc::is_folder(&at) {
+                    There::File
+                } else {
+                    There::Folder(browse::list(&at, all)?)
+                };
+                Ok((at, there))
+            });
+            with_app(move |a| {
+                if a.files.asked != asked {
+                    return;
+                }
+                match r {
+                    Ok((at, there)) => {
+                        a.relist();
+                        then(a, at, there);
+                    }
+                    Err(e) => {
+                        a.somewhere();
+                        let why = format!("{e:#}");
+                        a.set_status(&why, true);
+                        // (Settings, say, may be in front of the browser.)
+                        a.toast(&why, true);
+                    }
+                }
+            });
+        });
+    }
+
+    /// Should nothing be shown yet (the first folder is on a share that
+    /// can't be reached), a folder of this computer.
+    fn somewhere(&mut self) {
+        if self.files.dir.as_os_str().is_empty() {
+            let d = self.session.settings.local_dir();
+            self.navigate(&d);
+        }
+    }
+
+    /// Shows a folder.
+    pub(crate) fn navigate(&mut self, dir: &Path) {
+        self.go_to(dir, Way::On);
+    }
+
+    fn go_to(&mut self, dir: &Path, way: Way) {
+        if smb::is_remote(dir) {
+            self.reach(dir, move |a, at, there| match there {
+                There::Folder(entries) => a.show_folder(&at, entries, way),
+                There::File => a.open_external(&at),
+            });
+            return;
+        }
+        match browse::list(dir, self.session.settings.show_all_files) {
+            Ok(e) => self.show_folder(dir, e, way),
+            // (One that is shown stays as it was.)
+            Err(_) if way == Way::Again => self.relist(),
+            Err(e) => self.set_status(&format!("{}: {e}", tilde(dir)), true),
+        }
+    }
+
+    fn show_folder(&mut self, dir: &Path, entries: Vec<Entry>, way: Way) {
+        // (What is asked of a share still is no longer wanted.)
+        self.files.asked += 1;
+        if way == Way::Again {
+            if !self.files.in_results && self.files.dir == dir {
+                self.files.entries = entries;
             }
-        };
+            self.relist();
+            return;
+        }
         self.end_search();
         let f = &mut self.files;
         let from = std::mem::replace(&mut f.dir, dir.to_path_buf());
-        if push && f.history.get(f.at).map(PathBuf::as_path) != Some(dir) {
-            f.history.truncate(f.at + 1);
-            f.history.push(dir.to_path_buf());
-            f.at = f.history.len() - 1;
+        match way {
+            Way::Through(i) => f.at = i,
+            _ if f.history.get(f.at).map(PathBuf::as_path) != Some(dir) => {
+                f.history.truncate(f.at + 1);
+                f.history.push(dir.to_path_buf());
+                f.at = f.history.len() - 1;
+            }
+            _ => {}
         }
         f.entries = entries;
         f.filter.clear();
@@ -87,44 +188,42 @@ impl App {
         b.set_selected(sel.map_or(-1, |i| i as i32));
         b.set_folder_serial(b.get_folder_serial() + 1);
         self.sync_dirs();
-        true
     }
 
     pub(crate) fn refresh(&mut self) {
         let dir = self.files.dir.clone();
-        if let Ok(e) = browse::list(&dir, self.session.settings.show_all_files) {
-            if !self.files.in_results {
-                self.files.entries = e;
-            }
+        self.go_to(&dir, Way::Again);
+    }
+
+    /// The folder above, none for a disk's top or a share's.
+    fn above(&self) -> Option<&Path> {
+        let url = smb::url_of(&self.files.dir).and_then(|u| smb::Url::parse(&u));
+        match url {
+            Some(u) if u.is_top() => None,
+            _ => self.files.dir.parent(),
         }
-        self.relist();
     }
 
     pub(crate) fn go_up(&mut self) {
-        if let Some(p) = self.files.dir.parent().map(Path::to_path_buf) {
-            self.navigate(&p, true);
+        if let Some(p) = self.above().map(Path::to_path_buf) {
+            self.navigate(&p);
         }
     }
 
     pub(crate) fn go_history(&mut self, d: i32) {
         let to = self.files.at as i32 + d;
-        if let Some(p) = usize::try_from(to)
-            .ok()
-            .and_then(|i| self.files.history.get(i).cloned())
-        {
-            if self.navigate(&p, false) {
-                self.files.at = to as usize;
-                self.relist();
-            }
+        let Ok(to) = usize::try_from(to) else { return };
+        if let Some(p) = self.files.history.get(to).cloned() {
+            self.go_to(&p, Way::Through(to));
         }
     }
 
     pub(crate) fn go(&mut self, typed: &str) {
         let p = browse::typed_path(typed, home().as_deref());
-        if p.is_file() {
+        if !smb::is_remote(&p) && p.is_file() {
             self.open_external(&p);
         } else {
-            self.navigate(&p, true);
+            self.navigate(&p);
         }
     }
 
@@ -148,8 +247,9 @@ impl App {
         else {
             return;
         };
-        if e.kind == Kind::Folder && !disc::is_folder(&e.path) {
-            self.navigate(&e.path, true);
+        // (On a share, whether it is a disc shows once it is reached.)
+        if e.kind == Kind::Folder && (smb::is_remote(&e.path) || !disc::is_folder(&e.path)) {
+            self.navigate(&e.path);
         } else {
             self.play_any(&e.path);
             let ui = self.ui();
@@ -163,8 +263,22 @@ impl App {
     pub(crate) fn reveal(&mut self, file: &Path) {
         let Some(dir) = file.parent() else { return };
         if dir != self.files.dir || self.files.in_results {
-            self.navigate(dir, true);
+            if smb::is_remote(dir) {
+                let file = file.to_path_buf();
+                self.reach(dir, move |a, at, there| {
+                    if let There::Folder(entries) = there {
+                        a.show_folder(&at, entries, Way::On);
+                        a.select(&file);
+                    }
+                });
+                return;
+            }
+            self.navigate(dir);
         }
+        self.select(file);
+    }
+
+    fn select(&mut self, file: &Path) {
         if let Some(i) = self
             .files
             .shown
@@ -322,12 +436,13 @@ impl App {
             .dir
             .file_name()
             .map_or("/".into(), |n| n.to_string_lossy())));
+        let remote = smb::is_remote(&f.dir);
         let crumbs: Vec<Crumb> = browse::crumbs(&f.dir, home().as_deref())
             .into_iter()
             .enumerate()
             .map(|(i, c)| Crumb {
                 // (The root is a "/" of its own.)
-                sep: i > 1 || (i == 1 && f.dir.starts_with(home().unwrap_or_default())),
+                sep: i > 1 || (i == 1 && (remote || f.dir.starts_with(home().unwrap_or_default()))),
                 label: ss(&c.label),
                 path: ss(c.path.to_string_lossy()),
             })
@@ -335,7 +450,7 @@ impl App {
         b.set_crumbs(ModelRc::new(VecModel::from(crumbs)));
         b.set_can_back(f.at > 0);
         b.set_can_forward(f.at + 1 < f.history.len());
-        b.set_can_up(f.dir.parent().is_some());
+        b.set_can_up(self.above().is_some());
         self.set_status(&status, false);
     }
 
@@ -350,14 +465,7 @@ impl App {
     pub(crate) fn sync_dirs(&self) {
         let s = &self.session.settings;
         let here = &self.files.dir;
-        // The deepest of them that the folder shown is in.
-        let current = s
-            .video_dirs
-            .iter()
-            .enumerate()
-            .filter(|(_, d)| here.starts_with(d))
-            .max_by_key(|(_, d)| d.components().count())
-            .map(|(i, _)| i);
+        let current = browse::place_in(here, &s.video_dirs);
         let dirs: Vec<VideoDir> = s
             .video_dirs
             .iter()
@@ -381,10 +489,22 @@ impl App {
     }
 
     pub(crate) fn add_video_dir(&mut self, d: PathBuf) {
-        if !d.is_dir() {
+        if smb::is_remote(&d) {
+            // Kept as its address: where it is mounted changes.
+            self.reach(&d, |a, at, there| match there {
+                There::Folder(_) => {
+                    a.keep_video_dir(smb::url_of(&at).map_or(at, PathBuf::from));
+                }
+                There::File => a.toast(&format!("{} is not a folder", tilde(&at)), true),
+            });
+        } else if d.is_dir() {
+            self.keep_video_dir(d);
+        } else {
             self.toast(&format!("{} is not a folder", tilde(&d)), true);
-            return;
         }
+    }
+
+    fn keep_video_dir(&mut self, d: PathBuf) {
         let dirs = &mut self.session.settings.video_dirs;
         if !dirs.contains(&d) {
             dirs.push(d);

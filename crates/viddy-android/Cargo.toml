@@ -17,6 +17,7 @@ path = "src/lib.rs"
 [dependencies]
 viddy-core.workspace = true
 viddy-player.workspace = true
+smb-shares = { workspace = true, features = ["serve"] }
 anyhow.workspace = true
 log.workspace = true
 uniffi = "0.29.5"

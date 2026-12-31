@@ -5,6 +5,7 @@ members = [
     "crates/viddy-player",
     "crates/viddy",
     "crates/viddy-android",
+    "crates/smb-shares",
     "crates/uniffi-bindgen",
 ]
 default-members = ["crates/viddy", "crates/viddy-core", "crates/viddy-player"]
@@ -18,6 +19,7 @@ repository = "https://github.com/singularity098/Viddy"
 [workspace.dependencies]
 viddy-core = { path = "crates/viddy-core" }
 viddy-player = { path = "crates/viddy-player" }
+smb-shares = { path = "crates/smb-shares" }
 anyhow = "1"
 log = "0.4"
 env_logger = "0.11"

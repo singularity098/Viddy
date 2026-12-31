@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -25,9 +26,11 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -48,12 +51,15 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.singularity098.viddy.Store
 import io.github.singularity098.viddy.core.FileKind
 import io.github.singularity098.viddy.core.FileRow
 import io.github.singularity098.viddy.core.Folder
 import io.github.singularity098.viddy.core.SettingsState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private fun FileKind.icon() = when (this) {
@@ -77,6 +83,7 @@ fun BrowserScreen(
     onOpenFile: () -> Unit,
     onExport: () -> Unit,
     onShare: (String) -> Unit,
+    onNetworkShare: (ShareRequest) -> Unit,
 ) {
     val home = settings?.videoDirs?.firstOrNull { it.home }?.path ?: return
     // Where it was the last time: beside what plays, else home.
@@ -84,6 +91,8 @@ fun BrowserScreen(
     // Folders opened since: Back goes through them, then closes the browser.
     var trail by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var folder by remember { mutableStateOf<Folder?>(null) }
+    // A network share that is slow to answer.
+    var waiting by remember { mutableStateOf(false) }
     var text by rememberSaveable { mutableStateOf("") }
     // What was found below the folder, once searched.
     var found by remember { mutableStateOf<List<FileRow>?>(null) }
@@ -97,9 +106,20 @@ fun BrowserScreen(
     // (Straight to the engine, past the queue of calls: a big folder is slow.)
     suspend fun <T> read(f: io.github.singularity098.viddy.core.Engine.() -> T): T? =
         withContext(Dispatchers.IO) { runCatching { store.engine?.f() }.getOrNull() }
-    LaunchedEffect(path, settings.showAll, storageChanged, again) {
+    // (Signed in or out somewhere: what couldn't be read may be now.)
+    LaunchedEffect(path, settings.showAll, storageChanged, again, settings.servers) {
         val other = folder?.path != path
-        folder = read { list(path) }
+        val slow = launch {
+            delay(300)
+            waiting = true
+        }
+        val anew = refreshing
+        folder = try {
+            read { list(path, anew) }
+        } finally {
+            slow.cancel()
+            waiting = false
+        }
         refreshing = false
         if (other) {
             text = ""
@@ -124,6 +144,13 @@ fun BrowserScreen(
         trail = trail + path
         path = to
         focus.clearFocus()
+    }
+    val opened by store.shareOpened.collectAsStateWithLifecycle()
+    LaunchedEffect(opened) {
+        val share = opened ?: return@LaunchedEffect
+        store.shareOpened.value = null
+        go(share)
+        again++
     }
     BackHandler {
         when {
@@ -155,6 +182,7 @@ fun BrowserScreen(
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
+            IconButton(onClick = { onNetworkShare(ShareRequest()) }) { Icon(ViddyIcons.Network, "Add a network share") }
             IconButton(onClick = onOpenFile) { Icon(ViddyIcons.Open, "Open a file from anywhere") }
             IconButton(onClick = onAddress) { Icon(ViddyIcons.Globe, "Open an address") }
         }
@@ -164,7 +192,12 @@ fun BrowserScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 settings.videoDirs.forEach { d ->
-                    FilterChip(path == d.path || path.startsWith(d.path + "/"), { go(d.path) }, { Text(d.label) })
+                    FilterChip(
+                        path == d.path || path.startsWith(d.path + "/"), { go(d.path) }, { Text(d.label) },
+                        leadingIcon = if (d.remote) {
+                            { Icon(ViddyIcons.Network, "On a network share", Modifier.size(18.dp)) }
+                        } else null,
+                    )
                 }
             }
         }
@@ -196,6 +229,9 @@ fun BrowserScreen(
                 if (text.isNotBlank()) searching = text
             }),
         )
+        if (waiting && !refreshing) LinearProgressIndicator(Modifier.fillMaxWidth())
+        // (Not the last folder's files while a share is asked for this one's.)
+        val folder = folder?.takeIf { it.path == path }
         val rows = found ?: folder?.files.orEmpty().filter { text.isBlank() || it.name.contains(text.trim(), ignoreCase = true) }
         PullToRefreshBox(
             refreshing,
@@ -212,13 +248,21 @@ fun BrowserScreen(
                     item {
                         val error = folder?.error.orEmpty()
                         EmptyMessage(
-                            ViddyIcons.Folder,
+                            if (folder?.remote == true) ViddyIcons.Network else ViddyIcons.Folder,
                             when {
+                                folder?.signIn == true -> "This share asks who you are"
                                 error.isNotEmpty() -> "This folder can't be read"
                                 found != null || text.isNotBlank() -> "Nothing found"
                                 else -> "No videos here"
                             },
                             error,
+                            action = if (folder?.signIn == true) {
+                                {
+                                    FilledTonalButton(onClick = { onNetworkShare(ShareRequest(path, folder.user, error)) }) {
+                                        Text("Sign in…")
+                                    }
+                                }
+                            } else null,
                         )
                     }
                 }
@@ -269,7 +313,8 @@ fun BrowserScreen(
                                     onExport()
                                 })
                             }
-                            DropdownMenuItem({ Text("Share") }, leadingIcon = { Icon(ViddyIcons.Share, null) }, onClick = {
+                            // (Other apps can't read it where it is.)
+                            if (folder?.remote != true) DropdownMenuItem({ Text("Share") }, leadingIcon = { Icon(ViddyIcons.Share, null) }, onClick = {
                                 menu = false
                                 onShare(r.path)
                             })

@@ -26,9 +26,9 @@ pub fn converted(source: &str) -> PathBuf {
 
 /// Converts a file, and says where the SRT is.
 pub fn convert_file(path: &Path) -> Result<PathBuf> {
-    let size = std::fs::metadata(path)?.len();
+    let size = crate::files::metadata(path)?.len;
     anyhow::ensure!(size <= MOST, "too large for subtitles");
-    write(&path.to_string_lossy(), &decode(&std::fs::read(path)?))
+    write(&path.to_string_lossy(), &decode(&crate::files::read(path)?))
 }
 
 /// Fetches and converts what is at an address.
