@@ -13,7 +13,7 @@
 // Parameters: "multiplier" (N) and "delay" (at least N).
 //
 // MVTools finds the motion, by the brightness, and where another scene begins;
-// mover.cpp makes the pictures.
+// mover.cpp makes the pictures, or gpu.cpp the same ones on the graphics chip.
 
 #include <stdint.h>
 #include <stdio.h>
@@ -32,6 +32,7 @@
 #include "Fakery.h"
 #include "MVAnalysisData.h"
 #include "MaskFun.h"
+#include "gpu.h"
 #include "host.h"
 #include "mover.h"
 
@@ -107,6 +108,7 @@ struct Interpolator {
     std::multiset<int> needed;
     bool over = false;
     std::vector<std::thread> workers;
+    std::unique_ptr<Gpu> gpu;
 
     Interpolator(int w, int h) : w(w), h(h), last_in((size_t)w * h) {}
     ~Interpolator() {
@@ -185,6 +187,7 @@ struct Interpolator {
             return;
         }
         flow->rate = n;
+        gpu.reset(new Gpu(w, h, blocks.nBlkX * blocks.nBlkY));
         int count = std::clamp((int)std::thread::hardware_concurrency(), 2, MOST_WORKERS);
         for (int i = 0; i < count; i++) workers.emplace_back([this] { work(); });
     }
@@ -260,7 +263,8 @@ struct Interpolator {
         b.hidden_right = hidden(to_right, true, 256 - b.time);
 
         VSFrame* made = host::new_frame(4 * w, h);
-        b.draw((uint32_t*)vs->getWritePtr(made, 0));
+        uint32_t* out = (uint32_t*)vs->getWritePtr(made, 0);
+        if (!gpu->draw(b, l, r, out)) b.draw(out);
         vs->freeFrame(left);
         vs->freeFrame(right);
         return made;
@@ -344,6 +348,9 @@ struct Interpolator {
 };
 
 }  // namespace
+
+// For the app: the graphics chip that draws the pictures now, or null.
+API const char* viddy_motion_gpu() { return Gpu::name(); }
 
 API int f0r_init() { return 1; }
 API void f0r_deinit() {}

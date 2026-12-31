@@ -1,7 +1,7 @@
 //! Exporting what is open: into another container as it is (a remux: quick,
 //! nothing lost), or re-encoded with the enhancements that are on.
 
-use crate::enhance::{Caps, Enhancements, Upscaler, VideoShape};
+use crate::enhance::{Caps, Enhancements, Interpolation, Upscaler, VideoShape};
 use crate::probe::{Probe, Stream};
 use crate::process::{self, Cancel};
 use crate::tools;
@@ -427,16 +427,27 @@ const TRY: std::time::Duration = std::time::Duration::from_secs(20);
 /// Whether the system's FFmpeg can run the RIFE filter: not every one is built
 /// with frei0r. If not, why. (Where the filter is, `FREI0R_PATH` says.)
 pub fn rife_works() -> Result<(), String> {
-    filter_works("viddy_rife:filter_params=2|n")
+    filter_works(tools::get().ffmpeg, "viddy_rife:filter_params=2|n")
 }
 
 /// The same for the motion filter.
 pub fn motion_works() -> Result<(), String> {
-    filter_works("libviddy_motion:filter_params=2|10")
+    motion_works_in(tools::get().ffmpeg)
 }
 
-fn filter_works(filter: &str) -> Result<(), String> {
-    let t = tools::get().ffmpeg.ok_or("there is no FFmpeg")?;
+/// The same with this FFmpeg.
+pub fn motion_works_in(ffmpeg: Option<tools::Tool>) -> Result<(), String> {
+    filter_works(ffmpeg, "libviddy_motion:filter_params=2|10")
+}
+
+/// Whether exports have the motion filter where the player has it: Android's
+/// take another FFmpeg for that, if it runs.
+pub fn motion_exports() -> bool {
+    !cfg!(target_os = "android") || tools::get().ffmpeg_motion.is_some()
+}
+
+fn filter_works(ffmpeg: Option<tools::Tool>, filter: &str) -> Result<(), String> {
+    let t = ffmpeg.ok_or("there is no FFmpeg")?;
     let mut c = t.command();
     c.args(["-v", "error", "-nostdin", "-f", "lavfi", "-i"]);
     c.args(["color=gray:s=64x64:d=0.04", "-vf"]);
@@ -742,7 +753,17 @@ pub fn run(
     cancel: &Cancel,
     mut progress: impl FnMut(Progress),
 ) -> Result<Option<String>> {
-    let ffmpeg = tools::get().ffmpeg.context("ffmpeg was not found")?;
+    let tools = tools::get();
+    let motion = job.encode.as_ref().is_some_and(|e| {
+        e.enhancements.enabled
+            && e.enhancements.interpolation == Interpolation::Motion
+            && e.caps.motion
+    });
+    let ffmpeg = tools
+        .ffmpeg_motion
+        .filter(|_| motion)
+        .or(tools.ffmpeg)
+        .context("ffmpeg was not found")?;
     let p = crate::probe::probe(&job.source)?;
     let plan = Plan::new(job, &p)?;
     // (With our number: another Viddy may be making a file of this name.)

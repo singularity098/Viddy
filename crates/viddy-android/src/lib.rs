@@ -574,6 +574,9 @@ impl Engine {
     }
 
     /// Where the programs of the app's package are; `env` for all of them.
+    /// `filters` is the folder with the libavfilter that can load the motion
+    /// filter, for exports with that. Slow: it is tried first.
+    #[allow(clippy::too_many_arguments)]
     pub fn set_tools(
         &self,
         ffmpeg: String,
@@ -581,6 +584,7 @@ impl Engine {
         ytdlp: Program,
         qjs: String,
         env: std::collections::HashMap<String, String>,
+        filters: String,
     ) {
         let env: Vec<_> = env.into_iter().collect();
         let tool = |program: String, args| {
@@ -590,12 +594,27 @@ impl Engine {
                 env: env.clone(),
             })
         };
-        tools::set(Tools {
+        let mut motion = tool(ffmpeg.clone(), Vec::new());
+        for (name, value) in motion.iter_mut().flat_map(|t| &mut t.env) {
+            if name == "LD_LIBRARY_PATH" {
+                *value = format!("{filters}:{value}");
+            }
+        }
+        let mut tools = Tools {
             ffmpeg: tool(ffmpeg, Vec::new()),
+            ffmpeg_motion: None,
             ffprobe: tool(ffprobe, Vec::new()),
             ytdlp: tool(ytdlp.program, ytdlp.args),
             qjs: Some(qjs.into()),
-        });
+        };
+        tools::set(tools.clone());
+        match viddy_core::export::motion_works_in(motion.clone()) {
+            Ok(()) => {
+                tools.ffmpeg_motion = motion;
+                tools::set(tools);
+            }
+            Err(e) => log::warn!("no motion filter in exports: {e}"),
+        }
     }
 
     pub fn ytdlp_version(&self) -> Option<String> {

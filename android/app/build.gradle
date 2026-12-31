@@ -117,6 +117,7 @@ android {
 // itself, so its Java part (which wants a newer SDK) stays out.
 configurations {
     mpv
+    exports
 }
 // The one of them that has to be made: its libavfilter is empty.
 def avfilter = layout.buildDirectory.file("avfilter/${abi}/libavfilter.so")
@@ -127,7 +128,16 @@ def buildAvfilter = tasks.register("buildAvfilter", Exec) {
         commandLine "${rootDir}/build-avfilter.sh", configurations.mpv.singleFile, abi, avfilter.get().asFile
     }
 }
-// The motion filter, which that one loads.
+// The same for the FFmpeg that exports: one that can load the motion filter.
+def exportAvfilter = layout.buildDirectory.file("export-avfilter/${abi}/libviddy_avfilter.so")
+def buildExportAvfilter = tasks.register("buildExportAvfilter", Exec) {
+    inputs.files(configurations.exports, "${rootDir}/build-export-avfilter.sh")
+    outputs.file(exportAvfilter)
+    doFirst {
+        commandLine "${rootDir}/build-export-avfilter.sh", configurations.exports.singleFile, abi, exportAvfilter.get().asFile
+    }
+}
+// The motion filter, which both load.
 def motionDir = layout.buildDirectory.dir("motion")
 def buildMotion = tasks.register("buildMotion", Exec) {
     inputs.files("${rootDir}/build-motion.sh", fileTree("${rootDir}/../native/motion"))
@@ -140,7 +150,7 @@ def unpackMpv = tasks.register("unpackMpv", Sync) {
         include "jni/${abi}/*.so"
         exclude "**/libplayer.so", "**/libavfilter.so"
     }
-    [buildAvfilter, buildMotion].each { made ->
+    [buildAvfilter, buildExportAvfilter, buildMotion].each { made ->
         from(made) {
             into "jni/${abi}"
         }
@@ -170,5 +180,6 @@ dependencies {
     // yt-dlp with Python and QuickJS, and a whole FFmpeg for exports.
     implementation "io.github.junkfood02.youtubedl-android:library:0.18.1"
     implementation "io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1"
+    exports "io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1@aar"
     implementation "net.java.dev.jna:jna:5.15.0@aar"
 }

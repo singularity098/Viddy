@@ -93,6 +93,27 @@ fn follows_what_moves() {
         .collect();
     assert!(apart(between, &halfway) * 2.0 < apart(&blended, &halfway));
 
+    // A graphics chip draws the very same as the processor. (Any will do here,
+    // also one that is software; where there is none, nothing says it draws.)
+    let drawn = |chip: &str| {
+        let out = ffmpeg
+            .command()
+            .env("VIDDY_MOTION_GPU", chip)
+            .args(["-v", "error", "-i"])
+            .arg(&file)
+            .args(["-vf", &filters.join(","), "-f", "rawvideo", "-"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{:?}", out.status);
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        (out.stdout, said)
+    };
+    let ((cpu, quiet), (gpu, said)) = (drawn("off"), drawn("any"));
+    assert!(!quiet.contains("viddy_motion"), "{quiet}");
+    assert!(said.contains("draws\n") || !must, "no chip: {said}");
+    assert!(!said.contains("the processor draws"), "{said}");
+    assert!(cpu == gpu, "the chip draws something else");
+
     let mut p = Player::new(Options {
         wake: Box::new(|| {}),
         mpv: vec![("vo".into(), "null".into()), ("ao".into(), "null".into())],

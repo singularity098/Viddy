@@ -1838,10 +1838,8 @@ impl Session {
                 interlaced: self.player.state().shape.interlaced,
                 speed: self.speed,
                 pitch: self.pitch,
-                // (The motion filter is for Android's player: the FFmpeg that
-                // exports there can't load any.)
                 caps: Caps {
-                    motion: self.caps.motion && !cfg!(target_os = "android"),
+                    motion: self.caps.motion && export::motion_exports(),
                     ..self.caps
                 },
             }),
@@ -2222,6 +2220,9 @@ impl Session {
             Interpolation::Blend => Some(opengl),
             i if e.moves(&self.shape(), self.caps) => Some(match i {
                 Interpolation::Rife => vulkan,
+                Interpolation::Motion if self.caps.motion && crate::motion_draws_on_gpu() => {
+                    "CPU and GPU"
+                }
                 _ => "CPU",
             }),
             _ => None,

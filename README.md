@@ -269,7 +269,11 @@ RIFE* does so at full size.
 
 *Motion (CPU)* is much lighter: it follows blocks of the picture from one frame to
 the next (with MVTools) and moves them part of the way, on all the processor's
-cores. Four older cores double the frames of a 1080p video as it plays. Around
+cores. Four older cores double the frames of a 1080p video as it plays. Where
+there is a graphics chip with Vulkan, that draws the new pictures, about half of the
+work or more, while the processor still finds the motion. The pictures are the
+same to the last bit: Viddy compares the first one, and leaves it to the
+processor if the chip gets it wrong or is slower. Around
 things that move quickly the edges may waver a little, more than with RIFE. If it
 stutters, choose a smaller *Largest picture*.
 
@@ -335,7 +339,6 @@ The desktop and Android versions do the same, except:
 | | Desktop | Android | Why |
 | --- | --- | --- | --- |
 | RIFE | playing and exporting | no | the model is too slow for phones so far |
-| Motion estimation in exports | MVTools' | FFmpeg's, far slower | the FFmpeg that exports there can't load MVTools' filter; the player's can, so while playing it is the same on both |
 | Upscaling in exports | yes | no | the FFmpeg there can't use the graphics chip for it |
 | Real-ESRGAN | playing and exporting | no | far too much work for phones |
 | ArtCNN | yes | no | it is made of compute shaders, which can't draw pictures in the OpenGL ES of phones; FSRCNNX and Anime4K do much the same |
@@ -392,8 +395,9 @@ Without the first step the system's libmpv, FFmpeg and yt-dlp are used, and
 there is no RIFE and no Real-ESRGAN, and FFmpeg's own slow motion estimation. `packaging/package-linux.sh` makes the packages, the light one
 if the name it is given ends in `-light`.
 
-Android, with the SDK, the NDK, `cargo-ndk`, Gradle, make, CMake and Ninja (one small
-part of FFmpeg is built as well, `android/build-avfilter.sh`, and the motion
+Android, with the SDK, the NDK, `cargo-ndk`, Gradle, make, pkg-config, CMake and Ninja (one small
+part of FFmpeg is built as well, `android/build-avfilter.sh` for the player and
+`android/build-export-avfilter.sh` for exports, and the motion
 filter, `android/build-motion.sh`):
 
     ANDROID_HOME=… ANDROID_NDK_HOME=… android/build-apk.sh debug

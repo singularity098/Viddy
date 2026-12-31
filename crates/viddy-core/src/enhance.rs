@@ -160,7 +160,8 @@ pub enum Interpolation {
     Off,
     /// Neighbouring frames blended, in step with the display.
     Blend,
-    /// MVTools' motion estimation, on the processor (or FFmpeg's, far slower,
+    /// MVTools' motion estimation, on the processor, with the pictures drawn by
+    /// the graphics chip where there is a quick one (or FFmpeg's, far slower,
     /// where its filter is not).
     Motion,
     /// RIFE, a neural network, on the GPU.
@@ -199,7 +200,7 @@ impl Interpolation {
                 "Blends neighbouring frames to the screen's rate. Light, a little soft."
             }
             Interpolation::Motion => {
-                "Follows the motion on the processor. Much lighter than RIFE, a little less fine."
+                "Follows the motion on the processor; a graphics chip only helps to draw. Much lighter than RIFE, a little less fine."
             }
             Interpolation::Rife => "A neural network draws the frames in between, on the GPU.",
         }

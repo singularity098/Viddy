@@ -31,6 +31,9 @@ impl Tool {
 #[derive(Debug, Clone, Default)]
 pub struct Tools {
     pub ffmpeg: Option<Tool>,
+    /// The one for exports with the motion filter, where the other can't load
+    /// it (Android).
+    pub ffmpeg_motion: Option<Tool>,
     pub ffprobe: Option<Tool>,
     pub ytdlp: Option<Tool>,
     /// QuickJS, which yt-dlp solves YouTube's puzzles with.
@@ -138,6 +141,7 @@ fn find() -> Tools {
     };
     Tools {
         ffmpeg: ff("ffmpeg"),
+        ffmpeg_motion: None,
         ffprobe: ff("ffprobe"),
         // (One fetched by the full package would hide the system's, and grow old.)
         ytdlp: Some(updated_ytdlp())

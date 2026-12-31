@@ -341,6 +341,11 @@ pub fn prepare() {
     }
 }
 
+/// Whether a graphics chip draws the motion filter's pictures at the moment.
+pub(crate) fn motion_draws_on_gpu() -> bool {
+    mpv::motion_gpu()
+}
+
 /// What this machine can do, and the GPU for RIFE, or why there is none.
 /// Takes a moment, but always ends: a driver that hangs is given up on.
 #[cfg(not(target_os = "android"))]

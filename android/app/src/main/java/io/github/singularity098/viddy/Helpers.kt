@@ -2,6 +2,8 @@ package io.github.singularity098.viddy
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.system.ErrnoException
+import android.system.Os
 import android.util.Log
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
@@ -34,6 +36,12 @@ object Helpers {
         val python = File(base, "packages/python/usr")
         val ffmpeg = File(base, "packages/ffmpeg/usr")
         val bin = context.applicationInfo.nativeLibraryDir
+        val filters = File(context.noBackupFilesDir, "filters")
+        try {
+            link(File(bin, "libviddy_avfilter.so"), File(filters, "libavfilter.so.10"))
+        } catch (e: Exception) {
+            Log.w("viddy", "exports have no motion filter", e)
+        }
         engine.setTools(
             ffmpeg = "$bin/libffmpeg.so",
             ffprobe = "$bin/libffprobe.so",
@@ -48,7 +56,21 @@ object Helpers {
                 "TMPDIR" to context.cacheDir.path,
                 "XDG_CACHE_HOME" to context.cacheDir.path,
             ),
+            filters = filters.path,
         )
+    }
+
+    /**
+     * The package can only hold libraries named lib*.so, but FFmpeg looks for
+     * this one with its version. (Where the package is unpacked changes with
+     * each update.)
+     */
+    private fun link(library: File, name: File) {
+        val now = try { Os.readlink(name.path) } catch (_: ErrnoException) { null }
+        if (now == library.path) return
+        name.parentFile?.mkdirs()
+        if (now != null) Os.remove(name.path)
+        Os.symlink(library.path, name.path)
     }
 
     /**

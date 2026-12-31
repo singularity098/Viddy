@@ -1,0 +1,92 @@
+#version 450
+// Between::draw (mover.cpp) on the graphics chip, to the very same numbers: that
+// is where it is explained. Compared with that one before it is relied on.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(push_constant) uniform Size {
+    int w, h, time, across, down;
+};
+layout(set = 0, binding = 0) readonly buffer Left { uint left[]; };
+layout(set = 0, binding = 1) readonly buffer Right { uint right[]; };
+// For each block to_left, to_right, before and after (x below y), and how much
+// is hidden (left below right).
+struct Block {
+    uint motion[4];
+    uint hidden;
+};
+layout(set = 0, binding = 2) readonly buffer Blocks { Block blocks[]; };
+layout(set = 0, binding = 3) writeonly buffer Made { uint made[]; };
+
+const int STEP = 8;
+
+ivec2 place(int at, int count) {
+    int p = 2 * at + 1 - 2 * STEP;
+    if (p < 0) return ivec2(0, 0);
+    if ((p >> 4) >= count - 1) return ivec2(count - 1, 0);
+    return ivec2(p >> 4, p & 15);
+}
+
+ivec2 both(uint v) {
+    return ivec2(int(v << 16) >> 16, int(v) >> 16);
+}
+
+// Between the four blocks around a pixel: down first, then across.
+ivec2 spread(ivec2 a, ivec2 b, ivec2 c, ivec2 d, ivec2 part, int times, int shift) {
+    ivec2 one = (a * (16 - part.y) + c * part.y) * times;
+    ivec2 next = (b * (16 - part.y) + d * part.y) * times;
+    return (one * 16 + (next - one) * part.x + (1 << (shift - 1))) >> shift;
+}
+
+uint mean(uint a, uint b) {
+    return (a | b) - (((a ^ b) >> 1) & 0x7f7f7f7fu);
+}
+
+// Where a pixel was, and what lies right of that and below.
+void whence(ivec2 at, ivec2 v, out int i, out int across_, out int below) {
+    ivec2 p = clamp(2 * at + v, ivec2(0), 2 * ivec2(w, h) - 2);
+    i = (p.y >> 1) * w + (p.x >> 1);
+    across_ = p.x & 1;
+    below = (p.y & 1) * w;
+}
+uvec4 from_left(ivec2 at, ivec2 v) {
+    int i, r, b;
+    whence(at, v, i, r, b);
+    uint c = mean(mean(left[i], left[i + r]), mean(left[i + b], left[i + b + r]));
+    return (uvec4(c) >> uvec4(0, 8, 16, 24)) & 255u;
+}
+uvec4 from_right(ivec2 at, ivec2 v) {
+    int i, r, b;
+    whence(at, v, i, r, b);
+    uint c = mean(mean(right[i], right[i + r]), mean(right[i + b], right[i + b + r]));
+    return (uvec4(c) >> uvec4(0, 8, 16, 24)) & 255u;
+}
+
+void main() {
+    ivec2 at = ivec2(gl_GlobalInvocationID.xy);
+    if (at.x >= w || at.y >= h) return;
+
+    ivec2 x = place(at.x, across), y = place(at.y, down);
+    ivec2 part = ivec2(x.y, y.y);
+    int a = y.x * across + x.x;
+    int b = a + (part.x != 0 ? 1 : 0);
+    int c = a + (part.y != 0 ? across : 0);
+    int d = b + (part.y != 0 ? across : 0);
+
+    ivec2 v[4];
+    for (int i = 0; i < 4; i++)
+        v[i] = spread(both(blocks[a].motion[i]), both(blocks[b].motion[i]),
+                      both(blocks[c].motion[i]), both(blocks[d].motion[i]), part,
+                      (i & 1) == 0 ? time : 256 - time, 16);
+    uvec2 hidden = uvec2(spread(both(blocks[a].hidden), both(blocks[b].hidden),
+                                both(blocks[c].hidden), both(blocks[d].hidden), part, 1, 8));
+
+    uvec4 l = from_left(at, v[0]), r = from_right(at, v[1]);
+    uvec4 before = from_left(at, v[2]), after = from_right(at, v[3]);
+    uvec4 least = min(l, r), most = max(l, r);
+    uvec4 one = (max(least, min(after, most)) * hidden.x + l * (256u - hidden.x) + 128u) >> 8;
+    uvec4 two = (max(least, min(before, most)) * hidden.y + r * (256u - hidden.y) + 128u) >> 8;
+    uint t = uint(time);
+    uvec4 o = (one * (256u - t) + two * t + 128u) >> 8;
+    made[at.y * w + at.x] = o.x | o.y << 8 | o.z << 16 | o.w << 24;
+}

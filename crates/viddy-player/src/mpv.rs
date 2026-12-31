@@ -234,6 +234,24 @@ pub fn rife_gpu() -> Result<Option<String>> {
     }
 }
 
+/// Whether the motion filter's pictures are drawn by a graphics chip now. (The
+/// library is the one the player has loaded.)
+pub fn motion_gpu() -> bool {
+    static LIB: OnceLock<Option<&'static libloading::Library>> = OnceLock::new();
+    let lib = LIB.get_or_init(|| unsafe {
+        #[cfg(target_os = "android")]
+        let lib = open("libviddy_motion.so", false).map(|l| &*Box::leak(Box::new(l)));
+        #[cfg(not(target_os = "android"))]
+        let lib = filter("libviddy_motion.so");
+        lib.ok()
+    });
+    let Some(lib) = lib else { return false };
+    unsafe {
+        lib.get::<unsafe extern "C" fn() -> *const c_char>(b"viddy_motion_gpu\0")
+            .is_ok_and(|f| !f().is_null())
+    }
+}
+
 /// Real-ESRGAN's filter, when it is next made (as by each seek), leaves alone
 /// what comes before this time.
 #[cfg(not(target_os = "android"))]
