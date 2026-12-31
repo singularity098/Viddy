@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 /// Plays everything as loud as its ReplayGain tags say: each track by
 /// itself, or whole albums (keeping their quiet tracks quiet).
@@ -91,6 +91,7 @@ pub struct Settings {
     #[serde(skip)]
     pub enhancements: Enhancements,
     pub download_dir: Option<PathBuf>,
+    /// Where exports go (none: beside the video).
     pub export_dir: Option<PathBuf>,
     /// (Whether to take Firefox's cookies is not kept on purpose: it is
     /// asked for each address.)
@@ -207,6 +208,10 @@ impl Settings {
         if self.version < 1 && self.theme == "Iris" {
             self.theme = "Azure".into();
         }
+        // It was the folder of the last export, which nobody had set.
+        if self.version < 2 {
+            self.export_dir = None;
+        }
         self.version = VERSION;
     }
 
@@ -223,7 +228,7 @@ impl Settings {
             .unwrap_or_else(|| "/".into())
     }
 
-    /// Where downloads (or exports) go when nothing else was chosen.
+    /// Where downloads go when nothing else was chosen.
     pub fn save_dir(&self, chosen: &Option<PathBuf>) -> PathBuf {
         chosen
             .clone()
@@ -333,6 +338,20 @@ mod tests {
         assert_eq!(read(r#"{"theme":"Moss"}"#), "Moss");
         // Chosen since.
         assert_eq!(read(r#"{"theme":"Iris","version":1}"#), "Iris");
+    }
+
+    #[test]
+    fn an_export_folder_is_one_that_was_set() {
+        let read = |t: &str| {
+            let mut s: Settings = serde_json::from_str(t).unwrap();
+            s.update();
+            s.export_dir
+        };
+        assert_eq!(read(r#"{"export_dir":"/v","version":1}"#), None);
+        assert_eq!(
+            read(r#"{"export_dir":"/v","version":2}"#),
+            Some("/v".into())
+        );
     }
 
     #[test]

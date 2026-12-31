@@ -30,6 +30,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -200,6 +201,16 @@ fun SettingsScreen(
                         if (v != null) ytdlp = v
                         store.toast(if (v != null) "yt-dlp is now version $v" else "yt-dlp could not be updated", v == null)
                     }
+                }
+            }
+
+            item { SectionTitle("Exports") }
+            item {
+                ButtonRow("Export to", s.exportDir ?: "Beside the video", "Choose…") { onPickFolder("exports") }
+            }
+            if (s.exportDir != null) item {
+                TextButton(onClick = { store.send { setExportDir(null) } }, Modifier.padding(horizontal = 8.dp)) {
+                    Text("Export beside the video again")
                 }
             }
 

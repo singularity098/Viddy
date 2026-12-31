@@ -402,22 +402,26 @@ pub fn gpu_filters_work() -> bool {
             c.args(["-v", "error", "-nostdin", "-f", "lavfi", "-i"]);
             c.args(["color=gray:s=64x64:d=0.04", "-vf", "libplacebo=w=128:h=128"]);
             c.args(["-frames:v", "1", "-f", "null", "-"]);
-            c.output().is_ok_and(|o| o.status.success())
+            process::try_out(c, TRY)
+                .inspect_err(|e| log::info!("no libplacebo in FFmpeg: {e}"))
+                .is_ok()
         })
     })
 }
 
+/// A driver may have to start first; one that hangs is not waited for.
+const TRY: std::time::Duration = std::time::Duration::from_secs(20);
+
 /// Whether the system's FFmpeg can run the RIFE filter: not every one is built
-/// with frei0r. (Where the filter is, `FREI0R_PATH` says.)
-pub fn rife_works() -> bool {
-    tools::get().ffmpeg.is_some_and(|t| {
-        let mut c = t.command();
-        c.args(["-v", "error", "-nostdin", "-f", "lavfi", "-i"]);
-        c.args(["color=gray:s=64x64:d=0.04", "-vf"]);
-        c.arg("frei0r=filter_name=viddy_rife:filter_params=2|n");
-        c.args(["-frames:v", "1", "-f", "null", "-"]);
-        c.output().is_ok_and(|o| o.status.success())
-    })
+/// with frei0r. If not, why. (Where the filter is, `FREI0R_PATH` says.)
+pub fn rife_works() -> Result<(), String> {
+    let t = tools::get().ffmpeg.ok_or("there is no FFmpeg")?;
+    let mut c = t.command();
+    c.args(["-v", "error", "-nostdin", "-f", "lavfi", "-i"]);
+    c.args(["color=gray:s=64x64:d=0.04", "-vf"]);
+    c.arg("frei0r=filter_name=viddy_rife:filter_params=2|n");
+    c.args(["-frames:v", "1", "-f", "null", "-"]);
+    process::try_out(c, TRY)
 }
 
 /// What makes of Dolby Vision without a usual picture in it (profile 5, whose
@@ -846,7 +850,6 @@ mod tests {
             caps: Caps {
                 filters: true,
                 rife: true,
-                compute: true,
                 dolby_vision: true,
             },
         }

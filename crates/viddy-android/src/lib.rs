@@ -210,6 +210,8 @@ pub struct SettingsState {
     pub replaygain: u32,
     pub theme: String,
     pub download_dir: String,
+    /// None: exports go beside the video.
+    pub export_dir: Option<String>,
     pub version: String,
     pub config_path: String,
 }
@@ -869,6 +871,11 @@ impl Engine {
         });
     }
 
+    /// None: beside the video.
+    pub fn set_export_dir(&self, dir: Option<String>) {
+        self.with(|s| s.set_export_dir(dir.map(PathBuf::from)));
+    }
+
     pub fn add_video_dir(&self, dir: String) {
         self.with(|s| {
             let d = PathBuf::from(dir);
@@ -1229,6 +1236,10 @@ impl Inner {
             background: s.play_in_background,
             theme: s.theme.clone(),
             download_dir: s.save_dir(&s.download_dir).to_string_lossy().into_owned(),
+            export_dir: s
+                .export_dir
+                .as_ref()
+                .map(|d| d.to_string_lossy().into_owned()),
             version: viddy_core::version_line(),
             config_path: viddy_core::settings::Settings::path()
                 .to_string_lossy()

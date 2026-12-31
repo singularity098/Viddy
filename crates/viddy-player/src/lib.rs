@@ -27,6 +27,18 @@ use viddy_core::settings::ReplayGain;
 use viddy_core::view::{self, View};
 use viddy_core::{enhance::Shader, lang};
 
+/// What makes a picture smaller, as after a network that doubled it. mpv's
+/// flat kernels (mitchell, hermite, ...) come with weights it never set
+/// wherever they are 6 wide: whatever was in memory there, and with it a
+/// black grid over the picture or nothing but black. The round ones have
+/// none of those. On a phone they cost too much; there the manifest has
+/// memory zeroed instead (Android 12 and later).
+const DOWNSCALER: &str = if cfg!(target_os = "android") {
+    "mitchell"
+} else {
+    "ewa_robidoux"
+};
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Track {
     pub id: i64,
@@ -309,18 +321,49 @@ pub fn prepare() {
     }
 }
 
-/// What this machine can do. Looks for a GPU: takes a moment.
+/// What this machine can do, and the GPU for RIFE, or why there is none.
+/// Takes a moment, but always ends: a driver that hangs is given up on.
 #[cfg(not(target_os = "android"))]
-pub fn find_caps() -> (Caps, Option<String>) {
-    let gpu = mpv::rife_gpu()
-        .filter(|_| !viddy_core::tools::from_system() || viddy_core::export::rife_works());
+pub fn find_caps() -> (Caps, std::result::Result<String, String>) {
+    let placebo = std::thread::spawn(viddy_core::export::gpu_filters_work);
+    let gpu = find_rife();
+    match &gpu {
+        Ok(g) => log::info!("RIFE can run on {g}"),
+        Err(e) => log::warn!("no RIFE: {e}"),
+    }
     let caps = Caps {
         filters: true,
-        rife: gpu.is_some(),
-        compute: true,
-        dolby_vision: viddy_core::export::gpu_filters_work(),
+        rife: gpu.is_ok(),
+        dolby_vision: placebo.join().unwrap_or(false),
     };
     (caps, gpu)
+}
+
+#[cfg(not(target_os = "android"))]
+fn find_rife() -> std::result::Result<String, String> {
+    if viddy_core::tools::bundle_dir().is_none() {
+        return Err("Needs a graphics card with Vulkan, and Viddy's package.".into());
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(mpv::rife_gpu());
+    });
+    let gpu = match rx.recv_timeout(std::time::Duration::from_secs(20)) {
+        Ok(Ok(Some(g))) => g,
+        Ok(Ok(None)) => return Err("No graphics card with a Vulkan driver was found.".into()),
+        Ok(Err(e)) => {
+            log::warn!("RIFE's filter: {e:#}");
+            return Err("Its filter can't be loaded: is Vulkan (vulkan-icd-loader) there?".into());
+        }
+        Err(_) => return Err("The graphics card's Vulkan driver does not answer.".into()),
+    };
+    if viddy_core::tools::from_system() {
+        viddy_core::export::rife_works().map_err(|e| {
+            log::warn!("RIFE in the system's FFmpeg: {e}");
+            format!("{gpu} is there, but your system's FFmpeg can't run RIFE (frei0r).")
+        })?;
+    }
+    Ok(gpu)
 }
 
 impl Player {
@@ -349,7 +392,7 @@ impl Player {
             ("cover-art-auto", "no"),
             ("hr-seek", "yes"),
             ("scale", "ewa_lanczossharp"),
-            ("dscale", "mitchell"),
+            ("dscale", DOWNSCALER),
             ("force-seekable", "no"),
             ("cache", "auto"),
             ("demuxer-max-bytes", "256MiB"),

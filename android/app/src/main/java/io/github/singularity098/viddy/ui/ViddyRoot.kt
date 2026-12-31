@@ -46,7 +46,7 @@ enum class Screen { Free, Wide, Tall }
 interface Host {
     fun moveToBack()
 
-    /** "video", "download" or "export". */
+    /** "video", "download", "export" (this one) or "exports" (all from now on). */
     fun pickFolder(which: String)
 
     /** "open", "subtitle" or "cookies". */

@@ -212,18 +212,16 @@ pub fn api() -> Result<&'static Api> {
 /// The name of the GPU the RIFE filter would use, if it is there and there
 /// is one.
 #[cfg(not(target_os = "android"))]
-pub fn rife_gpu() -> Option<String> {
-    let path = viddy_core::tools::bundle_dir()?.join("lib/viddy_rife.so");
+pub fn rife_gpu() -> Result<Option<String>> {
+    let dir = viddy_core::tools::bundle_dir().context("Viddy's package is missing")?;
     unsafe {
-        let lib = open(&path, false)
-            .map_err(|e| log::warn!("RIFE: {e:#}"))
-            .ok()?;
+        let lib = open(dir.join("lib/viddy_rife.so"), false)?;
         let f: libloading::Symbol<unsafe extern "C" fn() -> *const c_char> =
-            lib.get(b"viddy_rife_gpu\0").ok()?;
+            lib.get(b"viddy_rife_gpu\0")?;
         let name = f();
         let name = (!name.is_null()).then(|| text(name));
         // (A Vulkan driver does not like being unloaded.)
         std::mem::forget(lib);
-        name
+        Ok(name)
     }
 }

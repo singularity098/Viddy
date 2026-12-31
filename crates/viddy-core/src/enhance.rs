@@ -15,9 +15,6 @@ pub enum Upscaler {
     Off,
     /// AMD FidelityFX Super Resolution 1: not a network, very light.
     Fsr1,
-    /// ArtCNN, small and large: networks for film and drawn video alike.
-    ArtCnn,
-    ArtCnnHq,
     /// FSRCNNX: a network for film and TV.
     Fsrcnnx,
     /// Anime4K: a network for drawn video.
@@ -25,11 +22,9 @@ pub enum Upscaler {
 }
 
 impl Upscaler {
-    pub const ALL: [Upscaler; 6] = [
+    pub const ALL: [Upscaler; 4] = [
         Upscaler::Off,
         Upscaler::Fsr1,
-        Upscaler::ArtCnn,
-        Upscaler::ArtCnnHq,
         Upscaler::Fsrcnnx,
         Upscaler::Anime4k,
     ];
@@ -37,10 +32,15 @@ impl Upscaler {
         match self {
             Upscaler::Off => "Off",
             Upscaler::Fsr1 => "AMD FSR 1",
-            Upscaler::ArtCnn => "ArtCNN",
-            Upscaler::ArtCnnHq => "ArtCNN HQ",
             Upscaler::Fsrcnnx => "FSRCNNX",
             Upscaler::Anime4k => "Anime4K",
+        }
+    }
+    /// Beside the video's size, where there is little room.
+    pub fn short(self) -> &'static str {
+        match self {
+            Upscaler::Fsr1 => "FSR",
+            u => u.label(),
         }
     }
     pub fn detail(self) -> &'static str {
@@ -49,22 +49,14 @@ impl Upscaler {
             Upscaler::Fsr1 => {
                 "Edge-aware upscaling and sharpening. The lightest: runs on anything."
             }
-            Upscaler::ArtCnn => "A neural network for film and animation alike.",
-            Upscaler::ArtCnnHq => "The larger ArtCNN: more detail, for a fast GPU.",
             Upscaler::Fsrcnnx => "A neural network trained on photographs: film and TV.",
             Upscaler::Anime4k => "A neural network for anime and other drawn video.",
         }
-    }
-    /// It is made of compute shaders.
-    pub fn computes(self) -> bool {
-        matches!(self, Upscaler::ArtCnn | Upscaler::ArtCnnHq)
     }
     fn shader(self) -> Option<&'static str> {
         match self {
             Upscaler::Off => None,
             Upscaler::Fsr1 => Some(include_str!("../shaders/fsr1.glsl")),
-            Upscaler::ArtCnn => Some(include_str!("../shaders/ArtCNN_C4F16.glsl")),
-            Upscaler::ArtCnnHq => Some(include_str!("../shaders/ArtCNN_C4F32.glsl")),
             Upscaler::Fsrcnnx => Some(include_str!("../shaders/FSRCNNX_x2_8-0-4-1.glsl")),
             Upscaler::Anime4k => Some(include_str!("../shaders/Anime4K_Upscale_CNN_x2_M.glsl")),
         }
@@ -98,6 +90,15 @@ impl Interpolation {
             Interpolation::Rife => "RIFE (AI)",
         }
     }
+    /// Beside the frame rate, where there is little room.
+    pub fn short(self) -> &'static str {
+        match self {
+            Interpolation::Off => "",
+            Interpolation::Blend => "blended",
+            Interpolation::Motion => "Motion",
+            Interpolation::Rife => "RIFE",
+        }
+    }
     pub fn detail(self) -> &'static str {
         match self {
             Interpolation::Off => "The video's own frame rate.",
@@ -119,8 +120,6 @@ pub struct Caps {
     pub filters: bool,
     /// The RIFE filter is there, with a GPU for it.
     pub rife: bool,
-    /// Compute shaders can draw (OpenGL ES, which phones have, can't).
-    pub compute: bool,
     /// Filters can make usual colours of Dolby Vision's own (on the GPU).
     pub dolby_vision: bool,
 }
@@ -132,7 +131,7 @@ pub struct Enhancements {
     pub enabled: bool,
     /// 0..100.
     pub grain: f32,
-    /// In pixels, 1..4.
+    /// In pixels of a picture 1080 high, 1..4.
     pub grain_size: f32,
     pub sharpen: f32,
     pub deband: f32,
@@ -362,13 +361,17 @@ impl Enhancements {
                 name: format!("grain-{:.0}-{:.1}.glsl", self.grain, self.grain_size),
                 code: fill(
                     include_str!("../shaders/grain.glsl"),
-                    // Finer steps at the subtle end.
-                    0.22 * (self.grain / 100.0).powf(1.3),
+                    0.11 * self.grain / 100.0,
                     self.grain_size,
                 ),
             });
         }
         out
+    }
+
+    /// Frames are being made in between while this video plays.
+    pub fn moves(&self, v: &VideoShape, caps: Caps) -> bool {
+        self.enabled && caps.filters && !self.interpolation_filters(v, caps).is_empty()
     }
 
     /// The filters that make the frames in between; none when the frame rate
@@ -411,11 +414,7 @@ impl Enhancements {
             upscaler: Upscaler::Off,
             ..Enhancements::default()
         };
-        let mut e = if self.enabled { *self } else { off };
-        if e.upscaler.computes() && !caps.compute {
-            // (It would leave a broken picture, or none.)
-            e.upscaler = Upscaler::Off;
-        }
+        let e = if self.enabled { *self } else { off };
         let vf = if caps.filters {
             e.interpolation_filters(video, caps).join(",")
         } else {
@@ -635,7 +634,6 @@ mod tests {
     const FULL: Caps = Caps {
         filters: true,
         rife: true,
-        compute: true,
         dolby_vision: true,
     };
 
@@ -696,6 +694,7 @@ mod tests {
         );
         assert_eq!(prop(&p, "hwdec"), "auto-copy");
         assert!(e.playback(&HD, Caps::default()).vf.is_empty());
+        assert!(e.moves(&HD, FULL) && !e.moves(&HD, Caps::default()));
         assert!(e
             .playback(&VideoShape { fps: 0.0, ..HD }, FULL)
             .vf
@@ -703,17 +702,16 @@ mod tests {
     }
 
     #[test]
-    fn no_compute_shaders_where_they_cant_draw() {
+    fn upscalers_draw_everywhere() {
         for u in Upscaler::ALL {
             let e = Enhancements {
                 upscaler: u,
                 ..Default::default()
             };
-            let has = |c: Caps| !e.playback(&HD, c).shaders.is_empty();
-            assert_eq!(has(FULL), u != Upscaler::Off);
-            let compute = u.shader().is_some_and(|s| s.contains("//!COMPUTE"));
-            assert_eq!(compute, u.computes());
-            assert_eq!(has(Caps::default()), u != Upscaler::Off && !compute);
+            let shaders = e.playback(&HD, Caps::default()).shaders;
+            assert_eq!(shaders.is_empty(), u == Upscaler::Off);
+            // (Compute shaders can't draw in the OpenGL ES of phones.)
+            assert!(!shaders.iter().any(|s| s.code.contains("//!COMPUTE")));
         }
     }
 

@@ -162,6 +162,8 @@ export global Look {
 // 5 the disc.
 export global Panels {
     in-out property <int> shown;
+    // One came up (from the window, for what it shows to be brought up to date).
+    callback opened;
     public function toggle(i: int) { self.shown = self.shown == i ? 0 : i; }
 }
 
@@ -425,6 +427,18 @@ component EffectRow inherits HorizontalLayout {
             pointer-event(e) => { if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { self.go(); } }
             moved => { if self.pressed { self.go(); } }
             double-clicked => { root.reset(); }
+            // A step a notch; a touchpad's many small ones add up to it.
+            property <length> turned;
+            scroll-event(e) => {
+                if e.delta-y == 0 { return reject; }
+                if e.delta-y * self.turned / 1px < 0 { self.turned = 0; }
+                self.turned += e.delta-y;
+                if abs(self.turned) >= 30px {
+                    root.changed(max(0, min(1, root.effect.value + (self.turned > 0 ? root.effect.step : -root.effect.step))));
+                    self.turned = 0;
+                }
+                accept
+            }
         }
     }
     Rectangle {
@@ -557,8 +571,9 @@ export component EnhancePanel inherits Panel {
 
 // The picture, or a welcome where there is none.
 export component VideoArea inherits Rectangle {
-    // Clicks on the video, and a double click.
+    // Clicks on the video, a double click, and a drag that moves the window.
     callback clicked;
+    callback start-drag;
     callback double-clicked;
     callback menu(length, length);
     callback moved;
@@ -583,30 +598,33 @@ export component VideoArea inherits Rectangle {
         }
         Text { text: Now.title; font-size: Theme.font-large; color: Theme.text; horizontal-alignment: center; overflow: elide; }
     }
-    // One click pauses, unless it turns out to be a double click.
-    // Zoomed in, or in a VR video, a drag moves the picture instead.
+    // A drag moves the window (handed to the window manager only once the
+    // pointer moves, as in the title bar), or the picture when zoomed in or
+    // in a VR video.
     touch := TouchArea {
         property <bool> dragged;
         property <length> last-x;
         property <length> last-y;
         mouse-cursor: root.hide-pointer ? none : Discs.in-menu ? pointer : !Look.movable ? default : self.pressed ? grabbing : grab;
         clicked => {
+            if self.dragged { return; }
             if Discs.in-menu {
                 Discs.point(self.mouse-x / self.width, self.mouse-y / self.height, true);
-            } else if !self.dragged {
+            } else {
                 root.clicked();
             }
         }
         double-clicked => { if !self.dragged && !Discs.in-menu { root.double-clicked(); } }
         moved => {
             root.moved();
-            if self.pressed && Look.movable {
+            if self.pressed {
                 if !self.dragged && (abs(self.mouse-x - self.pressed-x) > 4px || abs(self.mouse-y - self.pressed-y) > 4px) {
                     self.dragged = true;
                     self.last-x = self.pressed-x;
                     self.last-y = self.pressed-y;
+                    if !Look.movable { root.start-drag(); }
                 }
-                if self.dragged {
+                if self.dragged && Look.movable {
                     Look.drag(self.mouse-x - self.last-x, self.mouse-y - self.last-y, self.width, self.height);
                     self.last-x = self.mouse-x;
                     self.last-y = self.mouse-y;

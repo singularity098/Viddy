@@ -112,7 +112,7 @@ enum JobNews {
     /// Subtitles converted for the video with this id.
     Subtitle(String, Subtitle, Result<PathBuf, String>),
     #[cfg_attr(target_os = "android", allow(dead_code))]
-    Caps(Caps, Option<String>),
+    Caps(Caps, std::result::Result<String, String>),
 }
 
 /// What the export dialog holds.
@@ -178,7 +178,8 @@ pub struct Session {
     /// It was said that Dolby Vision's colours are wrong.
     told_colours: bool,
     caps: Caps,
-    gpu: Option<String>,
+    /// For RIFE; or why there is none.
+    gpu: std::result::Result<String, String>,
     caps_known: bool,
     address: Address,
     estimate: Estimate,
@@ -252,7 +253,7 @@ impl Session {
             other: false,
             told_colours: false,
             caps,
-            gpu: None,
+            gpu: Err(String::new()),
             caps_known: true,
             address: Address::default(),
             estimate: Estimate::default(),
@@ -987,18 +988,10 @@ impl Session {
     pub fn upscalers(&self) -> Vec<Choice> {
         Upscaler::ALL
             .iter()
-            .map(|u| {
-                // (Known from the start, unlike a GPU for RIFE.)
-                let enabled = !u.computes() || !cfg!(target_os = "android");
-                Choice {
-                    label: u.label(),
-                    detail: if enabled {
-                        u.detail().into()
-                    } else {
-                        "Not on Android: it needs compute shaders, which can't draw there.".into()
-                    },
-                    enabled,
-                }
+            .map(|u| Choice {
+                label: u.label(),
+                detail: u.detail().into(),
+                enabled: true,
             })
             .collect()
     }
@@ -1016,12 +1009,8 @@ impl Session {
                     Interpolation::Rife if !self.caps.rife => {
                         detail = if cfg!(target_os = "android") {
                             "On the desktop only, so far.".into()
-                        } else if viddy_core::tools::bundle_dir().is_none() {
-                            "Needs a graphics card with Vulkan, and Viddy's package.".into()
-                        } else if viddy_core::tools::from_system() {
-                            "Needs a graphics card with Vulkan, and an FFmpeg with frei0r.".into()
                         } else {
-                            "Needs a graphics card with Vulkan.".into()
+                            self.gpu.as_ref().err().cloned().unwrap_or_default()
                         };
                         enabled = false;
                     }
@@ -1058,7 +1047,7 @@ impl Session {
                     fps_label(s.shape.fps),
                     fps_label(to)
                 ));
-                if let (Interpolation::Rife, Some(g)) = (e.interpolation, &self.gpu) {
+                if let (Interpolation::Rife, Ok(g)) = (e.interpolation, &self.gpu) {
                     out.push(format!("on {g}"));
                 }
                 out.push("If it stutters, choose a smaller picture".into());
@@ -1071,8 +1060,10 @@ impl Session {
         out.join(". ")
     }
 
-    pub fn gpu(&self) -> Option<&str> {
-        self.gpu.as_deref()
+    /// What RIFE runs on, or why it can't; none while that is looked into.
+    pub fn gpu(&self) -> Option<std::result::Result<&str, &str>> {
+        let known = self.caps_known;
+        known.then(|| self.gpu.as_deref().map_err(String::as_str))
     }
 
     pub fn interpolation_height_index(&self) -> usize {
@@ -1276,14 +1267,24 @@ impl Session {
             hardware: true,
             range: self.ab_range().is_some(),
             name: self.title(),
-            // Where the last one went, else beside the video.
-            dir: match (&self.settings.export_dir, self.file()) {
-                (None, Some(f)) if f.parent().is_some_and(|d| d.is_dir()) => {
-                    f.parent().unwrap().to_path_buf()
-                }
-                _ => self.settings.save_dir(&self.settings.export_dir),
-            },
+            dir: self.export_dir(),
         }
+    }
+
+    /// The folder set for exports, if it is there (a drive may not be), else
+    /// the video's own.
+    fn export_dir(&self) -> PathBuf {
+        let set = self.settings.export_dir.as_deref();
+        let beside = self.file().and_then(Path::parent);
+        set.filter(|d| d.is_dir())
+            .or(beside.filter(|d| d.is_dir()))
+            .map_or_else(|| self.settings.home_dir(), Path::to_path_buf)
+    }
+
+    /// Where exports go from now on (none: beside the video).
+    pub fn set_export_dir(&mut self, dir: Option<PathBuf>) {
+        self.settings.export_dir = dir;
+        self.changed();
     }
 
     pub fn ab_range(&self) -> Option<(f64, f64)> {
@@ -1505,10 +1506,6 @@ impl Session {
         }
         let job = self.export_job(c, output.clone())?;
         self.forget_estimate();
-        if self.settings.export_dir.as_ref() != Some(&c.dir) {
-            self.settings.export_dir = Some(c.dir.clone());
-            self.changed();
-        }
         let title = output
             .file_name()
             .unwrap_or_default()
@@ -1701,12 +1698,26 @@ impl Session {
         let s = self.player.state();
         let mut parts = Vec::new();
         if s.has_video() && s.shape.height > 0 {
-            parts.push(format!("{}×{}", s.shape.width, s.shape.height));
+            let e = &self.settings.enhancements;
+            let size = format!("{}×{}", s.shape.width, s.shape.height);
+            parts.push(if e.enabled && e.upscaler != Upscaler::Off {
+                format!("{size} {}", e.upscaler.short())
+            } else {
+                size
+            });
+            if s.shape.fps > 0.0 {
+                let fps = fps_label(s.shape.fps);
+                parts.push(if e.moves(&s.shape, self.caps) {
+                    let to = fps_label(s.shape.fps * e.factor as f64);
+                    format!("{fps}→{to} fps {}", e.interpolation.short())
+                } else if e.enabled && e.interpolation == Interpolation::Blend {
+                    format!("{fps} fps {}", e.interpolation.short())
+                } else {
+                    format!("{fps} fps")
+                });
+            }
             parts.extend(self.hdr());
             parts.push(s.video_codec.clone());
-            if s.shape.fps > 0.0 {
-                parts.push(format!("{} fps", fps_label(s.shape.fps)));
-            }
             if !matches!(s.hwdec.as_str(), "" | "no") {
                 parts.push(s.hwdec.trim_end_matches("-copy").to_uppercase());
             }
@@ -1738,6 +1749,16 @@ fn fps_label(v: f64) -> String {
 pub fn slider_at(index: usize, v: f32) -> f32 {
     let (_, _, lo, hi) = enhance::SLIDERS[index];
     (v - lo) / (hi - lo)
+}
+/// How far a notch of the mouse's wheel goes, along the way.
+pub fn slider_step(index: usize) -> f32 {
+    let (id, _, lo, hi) = enhance::SLIDERS[index];
+    let step = match id {
+        "grain-size" => 0.2,
+        id if id.starts_with("crop") => 1.0,
+        _ => 2.0,
+    };
+    step / (hi - lo)
 }
 pub fn slider_value(index: usize, at: f32) -> f32 {
     let (_, _, lo, hi) = enhance::SLIDERS[index];

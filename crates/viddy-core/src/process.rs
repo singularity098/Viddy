@@ -28,6 +28,31 @@ pub struct Finished {
     pub errors: String,
 }
 
+/// Whether `cmd` runs well within `limit`; else why not. For trying out what
+/// a driver may answer late, or never.
+pub fn try_out(cmd: Command, limit: Duration) -> Result<(), String> {
+    let cancel = Cancel::default();
+    let (over, wait) = std::sync::mpsc::channel::<()>();
+    let timer = {
+        let cancel = cancel.clone();
+        std::thread::spawn(move || {
+            use std::sync::mpsc::RecvTimeoutError::Timeout;
+            if wait.recv_timeout(limit) == Err(Timeout) {
+                cancel.cancel();
+            }
+        })
+    };
+    let r = run(cmd, &cancel, |_| {});
+    drop(over);
+    let _ = timer.join();
+    match r {
+        Ok(f) if f.ok => Ok(()),
+        Ok(_) if cancel.is_cancelled() => Err(format!("no answer in {} s", limit.as_secs())),
+        Ok(f) => Err(f.errors.trim().to_string()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 /// Runs `cmd`, handing each line of its stdout to `line`. Stopped, it is
 /// asked to end (SIGTERM, which ffmpeg and yt-dlp tidy up on), then made to.
 pub fn run(
@@ -143,6 +168,20 @@ pub fn reason(errors: &str) -> String {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trying_out_ends() {
+        let sh = |c: &str| {
+            let mut s = Command::new("sh");
+            s.args(["-c", c]);
+            try_out(s, Duration::from_secs(1))
+        };
+        assert_eq!(sh("true"), Ok(()));
+        assert_eq!(sh("echo no >&2; false"), Err("no".into()));
+        let start = std::time::Instant::now();
+        assert_eq!(sh("sleep 60"), Err("no answer in 1 s".into()));
+        assert!(start.elapsed() < Duration::from_secs(5));
+    }
 
     #[test]
     fn lines_and_errors() {

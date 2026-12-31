@@ -25,6 +25,10 @@ export global Prefs {
     in property <string> zoom;
     in property <int> theme;
     in property <string> download-dir;
+    // One is set for exports; and which, or where they go without.
+    in property <bool> exports-set;
+    in property <string> export-dir;
+    callback clear-export-dir;
     // Its version, or what its update says.
     in property <string> ytdlp;
     in property <bool> ytdlp-busy;
@@ -51,7 +55,7 @@ export global Prefs {
     callback set-choice(string, int);
     callback step-zoom(int);
     callback set-theme(int);
-    // Opens the system's folder picker: "video", "download".
+    // Opens the system's folder picker: "video", "download", "exports".
     callback choose-dir(string);
 }
 
@@ -269,6 +273,19 @@ export component SettingsPanel inherits Rectangle {
                             label: "yt-dlp";
                             detail: Prefs.ytdlp;
                             if Prefs.ytdlp-updates: BigButton { y: (parent.height - self.height) / 2; text: "Update"; enabled: !Prefs.ytdlp-busy; tip: "Sites change often: update when one stops working"; clicked => { root.interacted(); Prefs.update-ytdlp(); } }
+                        }
+                    }
+
+                    SectionTitle { text: "EXPORTS"; }
+                    Card {
+                        SettingRow {
+                            label: "Export to";
+                            detail: Prefs.export-dir;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                if Prefs.exports-set: BigButton { y: (parent.height - self.height) / 2; text: "Beside the video"; tip: "Each export goes into the folder of its video again"; clicked => { root.interacted(); Prefs.clear-export-dir(); } }
+                                BigButton { y: (parent.height - self.height) / 2; text: "Choose…"; icon-line: Icons.folder-line; clicked => { root.interacted(); Prefs.choose-dir("exports"); } }
+                            }
                         }
                     }
 

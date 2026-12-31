@@ -61,9 +61,11 @@ mpv, FFmpeg and yt-dlp are inside the other two.
 - **Enhancements**, changed while the video plays:
   - *Effects*: film grain, sharpening, hue, brightness, contrast, saturation,
     gamma, removal of colour bands, crop.
-  - *Upscaling & motion*: upscaling (the neural networks ArtCNN, FSRCNNX and
-    Anime4K, or AMD's FSR 1, which is none but very quick), and more frames a
-    second (RIFE, a neural network too, or FFmpeg's motion estimation).
+  - *Upscaling & motion*: upscaling (the neural networks FSRCNNX and Anime4K,
+    or AMD's FSR 1, which is none but very quick), and more frames a second
+    (RIFE, a neural network too, or FFmpeg's motion estimation).
+  - What makes the picture larger or smoother is told beside its size and
+    frame rate: "1920×1080 FSRCNNX · 30→60 fps RIFE · H.264".
   - All of them are off again each time Viddy starts.
 - **HDR**: beside the size of the picture Viddy says which kind a video is
   (HDR10, HDR10+, HLG, or Dolby Vision and its profile). See
@@ -97,7 +99,8 @@ mpv, FFmpeg and yt-dlp are inside the other two.
 - **Export**: re-encodes the video as it looks and sounds now, with the
   enhancements or without, or only changes the container (MKV to MP4, say)
   without re-encoding. All of it, or from A to B. The size it will come out at
-  is estimated for the settings chosen, by encoding short samples.
+  is estimated for the settings chosen, by encoding short samples. It goes
+  beside the video, or into the folder set for exports in Settings.
 - **Close at the end** of the video: in Settings, or `viddy --close-at-end`;
   always, or only if the video was opened from outside Viddy (a file manager,
   the command line, another app).
@@ -107,7 +110,7 @@ mpv, FFmpeg and yt-dlp are inside the other two.
 
 | Key | |
 | --- | --- |
-| Space, K | play, pause |
+| Space, K | play, pause (a click on the video does not) |
 | ← → (with Shift) | 5 (30) seconds back, on |
 | , . | one frame back, on |
 | L | set A, set B, end the repeat |
@@ -116,7 +119,8 @@ mpv, FFmpeg and yt-dlp are inside the other two.
 | < >, { } | speed, pitch |
 | S, E, A | subtitles, enhancements, speed and pitch |
 | Shift or Alt with the wheel, + − | zoom in, out (inside a VR video the wheel alone does) |
-| dragging the picture | moves it about when zoomed in, looks around in VR |
+| dragging the picture | moves the window; zoomed in, the picture; looks around in VR |
+| the wheel over a slider | moves it; over the video, the volume |
 | 0 | all of the picture again, or straight ahead |
 | 3 | 3D and VR |
 | F, F11, double-click | fullscreen |
@@ -216,7 +220,7 @@ The desktop and Android versions do the same, except:
 | RIFE | playing and exporting | no | the model is too slow for phones so far |
 | Motion estimation | playing and exporting | exporting | the player's FFmpeg there has no filters, and phones are too slow for it live |
 | Upscaling in exports | yes | no | the FFmpeg there can't use the graphics chip for it |
-| ArtCNN | yes | no | it is made of compute shaders, which can't draw pictures in the OpenGL ES of phones; FSRCNNX and Anime4K do much the same |
+| Dragging the video, the wheel on sliders | moves the window; moves the slider | – | no windows and no wheel there; a tap shows the controls |
 | Discs | yes | no | phones have no disc drives |
 | Exporting Dolby Vision profile 5 | with Vulkan | no | the FFmpeg there can't convert its colours |
 | A light version | yes | no | Android has no mpv, FFmpeg or yt-dlp of its own, and apps can't use each other's |

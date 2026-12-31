@@ -97,6 +97,7 @@ class ViddyActivity : ComponentActivity(), Host {
             "video" -> store.send { addVideoDir(path) }
             "download" -> store.send { setDownloadDir(path) }
             "export" -> exportFolder = path
+            "exports" -> store.send { setExportDir(path) }
         }
     }
 
@@ -358,7 +359,9 @@ class ViddyActivity : ComponentActivity(), Host {
         picking = which
         elsewhere = true
         try {
-            pickFolder.launch(Folders.documentUriFor(store.settings.value?.downloadDir))
+            val s = store.settings.value
+            val start = if (which == "exports") s?.exportDir ?: s?.downloadDir else s?.downloadDir
+            pickFolder.launch(Folders.documentUriFor(start))
         } catch (e: Exception) {
             picking = null
             toast("This device has no folder picker")

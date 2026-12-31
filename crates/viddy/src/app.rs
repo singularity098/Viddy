@@ -17,7 +17,9 @@ use viddy_core::online::{Cookies, SAVE_AS};
 use viddy_core::settings::{pitch_label, speed_label, ReplayGain, Settings};
 use viddy_core::view::{Layout, Projection};
 use viddy_core::{formats, lang, time};
-use viddy_player::session::{slider_at, slider_value, ExportChoices, JobState, Notice, Session};
+use viddy_player::session::{
+    slider_at, slider_step, slider_value, ExportChoices, JobState, Notice, Session,
+};
 
 use crate::appicon;
 use crate::files::{tilde, Files};
@@ -322,6 +324,13 @@ impl App {
             .player
             .point_on_disc(x as f64, y as f64, click));
 
+        // (While it was shut, what it shows was left as it was; and a paused
+        // video brings no news to show.)
+        on!(app, ui.global::<Panels>(), on_opened, |a| {
+            a.sync_enhance();
+            a.sync_subs()
+        });
+
         let s = ui.global::<Subs>();
         on!(app, s, on_pick, |a, i: i32| a
             .session
@@ -535,6 +544,10 @@ impl App {
             a.sync_prefs()
         });
         on!(app, p, on_step_zoom, |a, d: i32| a.zoom_by(d));
+        on!(app, p, on_clear_export_dir, |a| {
+            a.session.set_export_dir(None);
+            a.sync_prefs()
+        });
         on!(app, p, on_choose_dir, |a, which: SharedString| a
             .pick(&which));
         on!(app, p, on_set_theme, |a, i: i32| {
@@ -1008,7 +1021,7 @@ impl App {
     }
 
     /// The system's picker: "open", "subtitle", or a folder ("video",
-    /// "download", "export").
+    /// "download", "export" for this one, "exports" for all from now on).
     fn pick(&mut self, what: &str) {
         if self.picker_open {
             return;
@@ -1021,6 +1034,10 @@ impl App {
                 s.save_dir(&s.download_dir)
             }
             "export" => self.export_dir.clone(),
+            "exports" => {
+                let s = &self.session.settings;
+                s.save_dir(&s.export_dir)
+            }
             _ => self.files.dir.clone(),
         };
         std::thread::spawn(move || {
@@ -1065,6 +1082,10 @@ impl App {
             "export" => {
                 self.export_dir = p;
                 self.sync_export();
+            }
+            "exports" => {
+                self.session.set_export_dir(Some(p));
+                self.sync_prefs();
             }
             _ => {
                 self.session.settings.download_dir = Some(p);
@@ -1130,10 +1151,17 @@ impl App {
         p.set_single_instance(s.single_instance);
         p.set_theme(ui.global::<Theme>().get_index());
         p.set_download_dir(ss(tilde(&s.save_dir(&s.download_dir))));
+        p.set_exports_set(s.export_dir.is_some());
+        p.set_export_dir(ss(match &s.export_dir {
+            Some(d) if d.is_dir() => tilde(d),
+            Some(d) => format!("{} (not there now: beside the video)", tilde(d)),
+            None => "Beside the video".into(),
+        }));
         p.set_ytdlp(ss(&self.ytdlp));
         p.set_ytdlp_updates(!viddy_core::tools::from_system());
         let gpu = match self.session.gpu() {
-            Some(g) => format!("\nRIFE on: {g}"),
+            Some(Ok(g)) => format!("\nRIFE on: {g}"),
+            Some(Err(why)) => format!("\nRIFE: {why}"),
             None => String::new(),
         };
         ui.global::<About>()
@@ -1274,6 +1302,7 @@ impl App {
         if self.session.gpu().is_some() != self.shown.gpu {
             self.shown.gpu = true;
             self.sync_prefs();
+            self.sync_enhance();
         }
         let open = self.session.file().map(Path::to_path_buf);
         if open != self.shown.open {
@@ -1372,6 +1401,7 @@ impl App {
     fn enhance(&mut self, f: impl FnOnce(&mut enhance::Enhancements)) {
         self.session.enhance(f);
         self.sync_enhance();
+        self.sync_now();
         // Blending goes in step with the screen.
         if self.session.settings.enhancements.interpolation == Interpolation::Blend {
             self.tell_refresh_rate();
@@ -1414,6 +1444,7 @@ impl App {
                     value: slider_at(i, v),
                     rest: slider_at(i, rest.get(s.0)),
                     text: ss(enhance::value_label(s.0, v)),
+                    step: slider_step(i),
                     on: v != rest.get(s.0),
                 }
             })

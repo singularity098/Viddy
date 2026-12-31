@@ -413,10 +413,10 @@ export component MainWindow inherits Window {
         clicked => {
             keys.focus();
             // A click beside an open panel puts it away.
-            if Panels.shown > 0 && Panels.shown != 4 { Panels.shown = 0; } else if Now.open { Now.play-pause(); }
+            if Panels.shown > 0 && Panels.shown != 4 { Panels.shown = 0; }
         }
-        // (Its first click has paused or played: that is undone.)
-        double-clicked => { if Now.open { Now.play-pause(); } root.toggle-fullscreen(); }
+        double-clicked => { root.toggle-fullscreen(); }
+        start-drag => { if !root.fullscreen { root.start-drag(); } }
         menu(x, y) => { root.menu-x = x; root.menu-y = y + root.top-inset; video-menu.show(); }
         scrolled(d) => { root.volume-by(d); }
     }
@@ -485,6 +485,8 @@ export component MainWindow inherits Window {
     if Panels.shown == 4: ThreeDPanel { x: root.width - self.width - 12px; y: root.height - root.bottom-height - self.height - 10px; room: root.room; }
     if Panels.shown == 5 && Discs.open: DiscPanel { x: root.width - self.width - 12px; y: root.height - root.bottom-height - self.height - 10px; room: root.room; }
     in-out property <int> enhance-tab;
+    property <int> panel: Panels.shown;
+    changed panel => { if self.panel > 0 { Panels.opened(); } }
 
     if Jobs.rows.length > 0: JobCards {
         x: 12px;
