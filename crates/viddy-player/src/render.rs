@@ -4,6 +4,7 @@ use crate::{mpv, Core};
 use anyhow::{ensure, Result};
 use glow::HasContext;
 use std::ffi::{c_char, c_int, c_void, CStr};
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 /// Belongs to the OpenGL context (and thread) it was made on, which has to
@@ -42,6 +43,15 @@ impl Renderer {
         update: Box<dyn Fn() + Send + Sync>,
     ) -> Result<Renderer> {
         let gl = unsafe { glow::Context::from_loader_function_cstr(|n| get(n)) };
+        let v = gl.version();
+        let computes = !v.is_embedded && (v.major, v.minor) >= (4, 3);
+        log::info!(
+            "drawing with OpenGL{} {}.{}",
+            if v.is_embedded { " ES" } else { "" },
+            v.major,
+            v.minor
+        );
+        core.computes.store(computes, Ordering::Relaxed);
         // The GPU's own device, for frames that stay on it (VA-API).
         let drm = (128..136)
             .filter_map(|n| {

@@ -18,6 +18,7 @@ use rounds::Rounds;
 use std::collections::HashMap;
 use std::ffi::{c_char, c_int, c_void};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use viddy_core::camera::Join;
@@ -183,6 +184,8 @@ pub struct Options {
 pub(crate) struct Core {
     api: &'static mpv::Api,
     handle: mpv::Handle,
+    /// Compute shaders can draw in the OpenGL shown with.
+    computes: AtomicBool,
 }
 // libmpv's handle may be used from any thread.
 unsafe impl Send for Core {}
@@ -334,6 +337,7 @@ pub fn find_caps() -> (Caps, std::result::Result<String, String>) {
     let caps = Caps {
         filters: true,
         rife: gpu.is_ok(),
+        compute: true,
         dolby_vision: placebo.join().unwrap_or(false),
     };
     (caps, gpu)
@@ -373,7 +377,11 @@ impl Player {
         unsafe { libc::setlocale(libc::LC_NUMERIC, c"C".as_ptr()) };
         let handle = unsafe { (api.create)() };
         ensure!(!handle.is_null(), "libmpv does not start");
-        let core = Arc::new(Core { api, handle });
+        let core = Arc::new(Core {
+            api,
+            handle,
+            computes: AtomicBool::new(!cfg!(target_os = "android")),
+        });
         let mut options: Vec<(String, String)> = [
             ("config", "no"),
             ("idle", "yes"),
@@ -941,10 +949,18 @@ impl Player {
         }
     }
 
+    /// Compute shaders can draw here (not in OpenGL ES).
+    pub fn computes(&self) -> bool {
+        self.core.computes.load(Ordering::Relaxed)
+    }
+
     fn apply(&mut self) {
         let known = self.state.shape.width > 0;
-        let Playback { props, shaders, vf } =
-            self.enhancements.playback(&self.state.shape, self.caps);
+        let caps = Caps {
+            compute: self.caps.compute && self.computes(),
+            ..self.caps
+        };
+        let Playback { props, shaders, vf } = self.enhancements.playback(&self.state.shape, caps);
         let in_view = self.can_view && self.view.changed();
         // (What depends on the size waits until that is known.)
         let vf = if known || self.held.is_none() {

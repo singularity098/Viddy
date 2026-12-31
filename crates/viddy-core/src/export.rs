@@ -850,6 +850,7 @@ mod tests {
             caps: Caps {
                 filters: true,
                 rife: true,
+                compute: true,
                 dolby_vision: true,
             },
         }

@@ -988,10 +988,20 @@ impl Session {
     pub fn upscalers(&self) -> Vec<Choice> {
         Upscaler::ALL
             .iter()
-            .map(|u| Choice {
-                label: u.label(),
-                detail: u.detail().into(),
-                enabled: true,
+            .map(|u| {
+                let enabled = !u.computes() || self.player.computes();
+                Choice {
+                    label: u.label(),
+                    detail: if enabled {
+                        u.detail().into()
+                    } else if !cfg!(target_os = "android") {
+                        "Needs compute shaders (OpenGL 4.3), which the graphics driver doesn't have."
+                            .into()
+                    } else {
+                        "Not on Android: it needs compute shaders, which can't draw there.".into()
+                    },
+                    enabled,
+                }
             })
             .collect()
     }

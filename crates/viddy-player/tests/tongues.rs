@@ -66,6 +66,7 @@ fn speaks_the_language_wanted() {
         caps: Caps {
             filters: true,
             rife: false,
+            compute: true,
             dolby_vision: false,
         },
         shader_dir: dir.path().join("shaders"),

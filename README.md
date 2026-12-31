@@ -61,9 +61,9 @@ mpv, FFmpeg and yt-dlp are inside the other two.
 - **Enhancements**, changed while the video plays:
   - *Effects*: film grain, sharpening, hue, brightness, contrast, saturation,
     gamma, removal of colour bands, crop.
-  - *Upscaling & motion*: upscaling (the neural networks FSRCNNX and Anime4K,
-    or AMD's FSR 1, which is none but very quick), and more frames a second
-    (RIFE, a neural network too, or FFmpeg's motion estimation).
+  - *Upscaling & motion*: upscaling (the neural networks ArtCNN, FSRCNNX and
+    Anime4K, or AMD's FSR 1, which is none but very quick), and more frames a
+    second (RIFE, a neural network too, or FFmpeg's motion estimation).
   - What makes the picture larger or smoother is told beside its size and
     frame rate: "1920×1080 FSRCNNX · 30→60 fps RIFE · H.264".
   - All of them are off again each time Viddy starts.
@@ -220,6 +220,7 @@ The desktop and Android versions do the same, except:
 | RIFE | playing and exporting | no | the model is too slow for phones so far |
 | Motion estimation | playing and exporting | exporting | the player's FFmpeg there has no filters, and phones are too slow for it live |
 | Upscaling in exports | yes | no | the FFmpeg there can't use the graphics chip for it |
+| ArtCNN | yes | no | it is made of compute shaders, which can't draw pictures in the OpenGL ES of phones; FSRCNNX and Anime4K do much the same |
 | Dragging the video, the wheel on sliders | moves the window; moves the slider | – | no windows and no wheel there; a tap shows the controls |
 | Discs | yes | no | phones have no disc drives |
 | Exporting Dolby Vision profile 5 | with Vulkan | no | the FFmpeg there can't convert its colours |
