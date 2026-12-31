@@ -291,7 +291,7 @@ export component MainWindow inherits Window {
     // In fullscreen the bar goes when the mouse has rested on a video that
     // plays.
     property <bool> resting;
-    property <bool> bar-shown: root.docked || !root.resting || Now.state != 1 || !Now.has-video || Panels.shown > 0 || root.left-pos > 0 || root.right-pos > 0;
+    property <bool> bar-shown: root.docked || bar.seeking || !root.resting || Now.state != 1 || !Now.has-video || Panels.shown > 0 || root.left-pos > 0 || root.right-pos > 0;
     property <length> pointer-x: -1px;
     property <length> pointer-y: -1px;
     // Quarters of a second the mouse has rested: after four the pointer goes
@@ -299,7 +299,7 @@ export component MainWindow inherits Window {
     property <int> rest-ticks;
     Timer {
         interval: 250ms;
-        running: root.rest-ticks < 10;
+        running: root.rest-ticks < 10 && !bar.seeking;
         triggered => {
             root.rest-ticks = root.rest-ticks + 1;
             if root.rest-ticks >= 10 && root.fullscreen && root.pointer-y < root.height - root.bottom-height { root.resting = true; }
@@ -533,11 +533,14 @@ export component MainWindow inherits Window {
     // ------------------------------------------------------------- sidebars
     if root.left-pos > 0 || root.right-pos > 0: Rectangle {
         x: 0;
+        // The bar darkens with the video, but its buttons still work.
         y: root.side-top;
         width: root.width;
-        height: root.side-height;
+        height: root.height - root.side-top;
         background: Colors.rgba(0, 0, 0, 0.55 * max(root.left-pos, root.right-pos));
         TouchArea {
+            y: 0;
+            height: root.side-height;
             pointer-event(e) => {
                 if e.kind == PointerEventKind.up {
                     root.close-left();

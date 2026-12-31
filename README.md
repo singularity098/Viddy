@@ -99,6 +99,8 @@ mpv, FFmpeg and yt-dlp are inside the other two.
 - **A/B repeat**: the button sets A, then B, then ends it. It goes round
   without a pause, however long the clip. (Online videos, and files without an
   index, as .ts, .mts, .mpg and raw streams, still take a moment at each turn.)
+- **The timeline** runs along the top edge of the controls, from side to side:
+  click or drag anywhere on it.
 - **Frame by frame**, forwards and backwards.
 - **Online videos** (*Open an address*): shows the formats, sound tracks and
   subtitles at an address; then either streams one, with every enhancement and

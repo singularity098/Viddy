@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -68,13 +69,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerIcon
@@ -110,6 +107,9 @@ private enum class Sheet { Subtitles, Enhance, ThreeD, Speed }
 private val SMALL = 42.dp
 private val PLAY_LOW = 54.dp
 private val THUMB_WIDTH = 4.dp
+
+/** What a finger can take hold of, half of it above the line. */
+private val TIMELINE = 48.dp
 
 /**
  * The video, over the whole window, black around it. A tap brings the
@@ -272,19 +272,21 @@ fun PlayerScreen(
                 val density = LocalDensity.current
                 val direction = LocalLayoutDirection.current
                 val side = with(density) { maxOf(beneath.getLeft(this, direction), beneath.getRight(this, direction)).toDp() }
-                Column(bar.windowInsetsPadding(beneath.only(WindowInsetsSides.Bottom)).padding(horizontal = side)) {
-                    Jobs(store, jobs, onShare)
-                    if (open) Controls(
-                        store, now, full, canTurn, dim,
-                        threeD = look?.on == true,
-                        title = !low,
-                        oneRow = oneRow,
-                        onTouched = { touched++ },
-                        onDragging = { dragging = it },
-                        onSheet = { sheet = it },
-                        onExport = onExport,
-                        onFullscreen = onFullscreen,
-                    )
+                Column {
+                    if (open) Timeline(store, now, dim, bar, side, onTouched = { touched++ }, onDragging = { dragging = it })
+                    Column(bar.windowInsetsPadding(beneath.only(WindowInsetsSides.Bottom)).padding(horizontal = side)) {
+                        Jobs(store, jobs, onShare)
+                        if (open) Controls(
+                            store, now, full, canTurn, dim,
+                            threeD = look?.on == true,
+                            title = !low,
+                            oneRow = oneRow,
+                            onTouched = { touched++ },
+                            onSheet = { sheet = it },
+                            onExport = onExport,
+                            onFullscreen = onFullscreen,
+                        )
+                    }
                 }
             }
         }
@@ -408,7 +410,6 @@ private fun Controls(
     /** Wide enough for every button beside the others. */
     oneRow: Boolean,
     onTouched: () -> Unit,
-    onDragging: (Boolean) -> Unit,
     onSheet: (Sheet) -> Unit,
     onExport: () -> Unit,
     onFullscreen: () -> Unit,
@@ -418,9 +419,11 @@ private fun Controls(
         onTouched()
         store.send(f)
     }
-    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = if (title) 10.dp else 0.dp, bottom = 8.dp)) {
-        if (title) TitleLines(now, dim)
-        Timeline(store, now, dim, onTouched, onDragging)
+    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp)) {
+        if (title) {
+            TitleLines(now, dim)
+            Spacer(Modifier.height(8.dp))
+        }
 
         val transport = @Composable { modifier: Modifier ->
             Row(
@@ -501,10 +504,24 @@ private fun Tool(icon: ImageVector, label: String, on: Boolean, dim: Color, size
     IconButton(onClick = onClick, Modifier.size(size)) { Icon(icon, label, tint = if (on) LocalLook.current.accent else dim) }
 }
 
-/** The position, with A and B marked. */
+/**
+ * The position, with A and B marked: a line along the top edge of the controls,
+ * from one side of the screen to the other, the times below its ends. A finger
+ * may also land a little above it.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Timeline(store: Store, now: NowState?, dim: Color, onTouched: () -> Unit, onDragging: (Boolean) -> Unit) {
+private fun Timeline(
+    store: Store,
+    now: NowState?,
+    dim: Color,
+    /** What the controls are on. */
+    bar: Modifier,
+    /** Kept free at both sides, for a camera. */
+    side: Dp,
+    onTouched: () -> Unit,
+    onDragging: (Boolean) -> Unit,
+) {
     val look = LocalLook.current
     var dragging by remember { mutableStateOf<Float?>(null) }
     val length = now?.duration ?: 0.0
@@ -514,70 +531,64 @@ private fun Timeline(store: Store, now: NowState?, dim: Color, onTouched: () -> 
     val touches = remember { MutableInteractionSource() }
     val pressed by touches.collectIsPressedAsState()
     val gliding = glidingPosition(now)
-    Slider(
-        value = at,
-        onValueChange = {
-            dragging = it
-            onDragging(true)
-            onTouched()
-            store.send { seekRoughly(it * length) }
-        },
-        onValueChangeFinished = {
-            dragging?.let { f -> store.send { seek(f * length) } }
-            dragging = null
-            onDragging(false)
-        },
-        enabled = enabled,
-        interactionSource = touches,
-        // Drawn below instead: Material puts its thumb on whole pixels, and
-        // lays the slider out anew each time it moves.
-        thumb = { Spacer(Modifier.size(THUMB_WIDTH, 44.dp)) },
-        track = { Spacer(Modifier.fillMaxWidth().height(16.dp)) },
-        modifier = Modifier
-            .fillMaxWidth()
-            .semantics { contentDescription = "Position" }
-            .drawBehind {
-                // (The track is inset by half the thumb.)
-                val inset = THUMB_WIDTH.toPx() / 2
-                val way = size.width - 2 * inset
-                // (Read here, a new place only draws this again.)
-                val along = dragging ?: if (length > 0) (gliding.value / length).toFloat().coerceIn(0f, 1f) else 0f
-                val x = inset + along * way
-                val thumb = if (pressed || dragging != null) THUMB_WIDTH.toPx() / 2 else THUMB_WIDTH.toPx()
-                val gap = thumb / 2 + 6.dp.toPx()
-                val rest = Color.White.copy(alpha = if (enabled) 0.18f else 0.06f)
-                bar(inset, x - gap, true, if (enabled) look.paintB else Color.White.copy(alpha = 0.2f))
-                bar(x + gap, size.width - inset, false, rest)
-                val high = 44.dp.toPx()
-                drawRoundRect(
-                    if (enabled) look.accent else Color.White.copy(alpha = 0.25f),
-                    Offset(x - thumb / 2, (size.height - high) / 2),
-                    Size(thumb, high),
-                    CornerRadius(thumb / 2),
-                )
-                marks.forEach { m ->
-                    val mx = inset + m * way
-                    drawLine(look.accent, Offset(mx, size.height * 0.2f), Offset(mx, size.height * 0.8f), 3.dp.toPx())
-                }
+    Box(Modifier.fillMaxWidth().height(TIMELINE), contentAlignment = Alignment.Center) {
+        // (The controls begin at the line, half way down.)
+        Box(Modifier.align(Alignment.BottomCenter).then(bar).fillMaxWidth().height(TIMELINE / 2))
+        Row(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = side + 16.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            val style = MaterialTheme.typography.labelMedium
+            Text(dragging?.let { clock(it * length) } ?: now?.elapsed ?: "0:00", style = style, color = dim)
+            Text(now?.total ?: "0:00", style = style, color = dim)
+        }
+        Slider(
+            value = at,
+            onValueChange = {
+                dragging = it
+                onDragging(true)
+                onTouched()
+                store.send { seekRoughly(it * length) }
             },
-    )
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        val style = MaterialTheme.typography.labelMedium
-        Text(dragging?.let { clock(it * length) } ?: now?.elapsed ?: "0:00", style = style, color = dim)
-        Text(now?.total ?: "0:00", style = style, color = dim)
+            onValueChangeFinished = {
+                dragging?.let { f -> store.send { seek(f * length) } }
+                dragging = null
+                onDragging(false)
+            },
+            enabled = enabled,
+            interactionSource = touches,
+            // Drawn below instead: Material puts its thumb on whole pixels, and
+            // lays the slider out anew each time it moves.
+            thumb = { Spacer(Modifier.size(THUMB_WIDTH, 44.dp)) },
+            track = { Spacer(Modifier.fillMaxWidth().height(16.dp)) },
+            modifier = Modifier
+                .fillMaxWidth()
+                // (A drag from the very start or end is not the system's "back".)
+                .systemGestureExclusion()
+                .semantics { contentDescription = "Position" }
+                .drawBehind {
+                    // (Read here, a new place only draws this again.)
+                    val along = dragging ?: if (length > 0) (gliding.value / length).toFloat().coerceIn(0f, 1f) else 0f
+                    // (The slider counts from half its thumb to half its thumb.)
+                    val inset = THUMB_WIDTH.toPx() / 2
+                    fun place(f: Float) = inset + f * (size.width - 2 * inset)
+                    val x = place(along)
+                    val high = 6.dp.toPx()
+                    val top = (size.height - high) / 2
+                    drawRect(Color.White.copy(alpha = if (enabled) 0.18f else 0.06f), Offset(0f, top), Size(size.width, high))
+                    drawRect(if (enabled) look.paintB else Color.White.copy(alpha = 0.2f), Offset(0f, top), Size(x, high))
+                    marks.forEach { m ->
+                        val half = 9.dp.toPx()
+                        drawLine(look.accent, Offset(place(m), size.height / 2 - half), Offset(place(m), size.height / 2 + half), 3.dp.toPx())
+                    }
+                    if (enabled) {
+                        // (At the edges of the screen all of it stays in view.)
+                        val r = (if (pressed || dragging != null) 10.dp else 7.dp).toPx()
+                        drawCircle(look.accent, r, Offset(x.coerceIn(r, maxOf(r, size.width - r)), size.height / 2))
+                    }
+                },
+        )
     }
-}
-
-/** A part of the timeline's track: round at its outer end, nearly square at the thumb. */
-private fun DrawScope.bar(from: Float, to: Float, before: Boolean, color: Color) {
-    if (to <= from) return
-    val half = 8.dp.toPx()
-    val outer = CornerRadius(minOf(half, to - from))
-    val inner = CornerRadius(minOf(2.dp.toPx(), to - from))
-    val left = if (before) outer else inner
-    val right = if (before) inner else outer
-    val shape = RoundRect(from, size.height / 2 - half, to, size.height / 2 + half, left, right, right, left)
-    drawPath(Path().apply { addRoundRect(shape) }, color)
 }
 
 /**
