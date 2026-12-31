@@ -37,6 +37,10 @@ PLACEBO_TAG=v7.387.0
 RIFE_COMMIT=a7532fc3f9f8f008cd6eecd6f2ffe2a9698e0cf7
 QUICKJS_TAG=v0.19.0
 NVCODEC_TAG=n13.1.15.0
+# (The release as VideoLAN made it, kept by Ubuntu.)
+BLURAY_NAME=libbluray-1.3.4
+BLURAY_URL=http://archive.ubuntu.com/ubuntu/pool/universe/libb/libbluray/libbluray_1.3.4.orig.tar.bz2
+BLURAY_SHA=478ffd68a0f5dde8ef6ca989b7f035b5a0a22c599142e5cd3ff7b03bbebe5f2b
 
 fetch() { # url file
   curl -fsSL --retry 4 --retry-all-errors -o "$2.part" "$1" && mv "$2.part" "$2"
@@ -74,6 +78,18 @@ build_mpv() {
   fi
   clone https://github.com/FFmpeg/nv-codec-headers "$NVCODEC_TAG" "$WORK/nv-codec-headers"
   make -s -C "$WORK/nv-codec-headers" PREFIX="$WORK/prefix" install
+  # Blu-ray, without what only reads the names in its menus' metadata (libxml2,
+  # which would bring 30 MB along) and without its Java part, so without the
+  # menus that are Java programs.
+  if [ ! -f "$WORK/prefix/lib/pkgconfig/libbluray.pc" ]; then
+    fetch "$BLURAY_URL" "$WORK/libbluray.tar.bz2"
+    echo "$BLURAY_SHA  $WORK/libbluray.tar.bz2" | sha256sum -c -
+    tar -xjf "$WORK/libbluray.tar.bz2" -C "$WORK"
+    (cd "$WORK/$BLURAY_NAME" && ./configure --prefix="$WORK/prefix" --libdir="$WORK/prefix/lib" \
+      --enable-static --disable-shared --with-pic --disable-bdjava-jar --without-libxml2 \
+      --without-freetype --without-fontconfig --disable-examples --disable-doxygen-doc)
+    make -s -C "$WORK/$BLURAY_NAME" install
+  fi
   clone https://github.com/mpv-player/mpv "$MPV_TAG" "$WORK/mpv"
   # VA-API on a DRM node only needs libva-drm, not mpv's whole DRM output
   # (which needs libraries older distributions do not have).
@@ -84,6 +100,7 @@ build_mpv() {
       -Dlibmpv=true -Dcplayer=false -Dlua=disabled -Dgpl=true -Dbuild-date=false \
       -Dgl=enabled -Dplain-gl=enabled -Degl=enabled -Ddrm=auto \
       -Dvaapi=enabled -Dvaapi-drm=enabled -Dcuda-hwaccel=enabled -Dcuda-interop=enabled \
+      -Ddvdnav=enabled -Dlibbluray=enabled \
       -Dalsa=enabled -Dpulse=enabled -Diconv=enabled -Dzlib=enabled \
       -Dc_link_args="-Wl,--exclude-libs,ALL"
     ninja -C "$WORK/mpv/build" install

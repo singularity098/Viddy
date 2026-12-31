@@ -407,6 +407,11 @@ pub fn gpu_filters_work() -> bool {
     })
 }
 
+/// What makes of Dolby Vision without a usual picture in it (profile 5, whose
+/// colours are its own) one that is HDR10: libplacebo, on the GPU.
+pub const DOLBY_VISION: &str = "libplacebo=format=yuv420p10:colorspace=bt2020nc:\
+     color_primaries=bt2020:color_trc=smpte2084:range=tv";
+
 /// ffmpeg's arguments for a job, after its general ones.
 fn arguments(
     job: &Job,
@@ -455,9 +460,14 @@ fn arguments(
             Some(e) => {
                 let ten = v.ten_bit && !matches!(e.codec, VideoCodec::H264);
                 let size = output_size(e, &v.shape(), v.sar);
-                let mut f = e
-                    .enhancements
-                    .export_filters(&v.shape(), size, e.caps, gpu, ten);
+                let mut f = Vec::new();
+                if v.own_colours {
+                    f.push(DOLBY_VISION.to_string());
+                }
+                f.extend(
+                    e.enhancements
+                        .export_filters(&v.shape(), size, e.caps, gpu, ten),
+                );
                 if e.speed != 1.0 {
                     f.push(format!("setpts=PTS/{:.4}", e.speed));
                 }
@@ -627,7 +637,7 @@ impl Plan {
             shader: None,
             note: None,
         };
-        let (Some(e), Some(_)) = (
+        let (Some(e), Some(v)) = (
             &job.encode,
             p.video().filter(|_| !job.container.audio_only()),
         ) else {
@@ -639,6 +649,9 @@ impl Plan {
         }
         if job.container == Container::Mov && e.codec == VideoCodec::Vp9 {
             bail!("MOV does not hold VP9 video: choose another");
+        }
+        if v.own_colours && !gpu_filters_work() {
+            bail!("this Dolby Vision has colours of its own: making usual ones of them needs a graphics card with Vulkan");
         }
         let (hardware, software) = e.codec.encoders();
         plan.encoder = hardware
@@ -821,6 +834,7 @@ mod tests {
                 filters: true,
                 rife: true,
                 compute: true,
+                dolby_vision: true,
             },
         }
     }

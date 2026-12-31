@@ -18,8 +18,9 @@ fn main() -> anyhow::Result<()> {
             Some("--help" | "-h") => {
                 println!(
                     "Usage: viddy [OPTIONS] [FILE, FOLDER or ADDRESS]\n\n\
-                     A FILE plays at once; a FOLDER opens in the file browser; an ADDRESS (a web\n\
-                     page with a video, a stream) is looked up, to stream or save it.\n\n\
+                     A FILE plays at once, as does a disc (its drive, image or folder); any other\n\
+                     FOLDER opens in the file browser; an ADDRESS (a web page with a video, a\n\
+                     stream) is looked up, to stream or save it.\n\n\
                      Options:\n  --fullscreen, --windowed\n  \
                      --close-at-end  close when the video has played to its end (this time)\n  \
                      --version, --help\n\n\

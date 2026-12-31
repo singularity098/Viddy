@@ -16,12 +16,13 @@ pub use render::Renderer;
 use anyhow::{ensure, Result};
 use rounds::Rounds;
 use std::collections::HashMap;
-use std::ffi::c_void;
+use std::ffi::{c_char, c_int, c_void};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
+use viddy_core::camera::Join;
 use viddy_core::enhance::{Caps, Enhancements, Interpolation, Playback, VideoShape};
-use viddy_core::export::Source;
+use viddy_core::export::{Source, DOLBY_VISION};
 use viddy_core::settings::ReplayGain;
 use viddy_core::view::{self, View};
 use viddy_core::{enhance::Shader, lang};
@@ -40,6 +41,11 @@ pub struct Track {
     pub art: bool,
     /// ffprobe's number of the stream.
     pub stream: Option<u32>,
+    /// A video's, as the file tells it.
+    pub size: (u32, u32),
+    pub fps: f64,
+    /// Of Dolby Vision.
+    pub dolby_vision: Option<u32>,
 }
 
 impl Track {
@@ -80,6 +86,12 @@ pub struct State {
     pub shape: VideoShape,
     pub video_codec: String,
     pub audio_codec: String,
+    /// How its brightness is written ("pq" and "hlg" are HDR).
+    pub gamma: String,
+    /// Its numbers go from the first to the last, without room at the ends.
+    pub full_range: bool,
+    /// It tells how bright each scene is (HDR10+).
+    pub bright_scenes: bool,
     /// How it is decoded ("vaapi", "no").
     pub hwdec: String,
     /// The shape of the picture as shown.
@@ -96,6 +108,12 @@ pub struct State {
     /// What the picture leaves free of the window on its left, top, right
     /// and bottom, in pixels (below 0: it goes on past the edge).
     pub margins: [i32; 4],
+    /// The window, in the same pixels.
+    pub window: [i32; 2],
+    /// A disc's videos, by its numbers, and how long they are.
+    pub titles: Vec<(u32, f64)>,
+    /// A disc's menu waits for one to choose.
+    pub in_menu: bool,
 }
 
 impl State {
@@ -106,6 +124,12 @@ impl State {
         self.tracks
             .iter()
             .any(|t| t.kind == "video" && t.selected && !t.art)
+    }
+    /// The video shown, not a cover.
+    pub fn video(&self) -> Option<&Track> {
+        let all = || self.of("video").filter(|t| !t.art);
+        // (None is chosen yet when a file has only just been opened.)
+        all().find(|t| t.selected).or_else(|| all().next())
     }
     pub fn of<'a>(&'a self, kind: &'a str) -> impl Iterator<Item = &'a Track> {
         self.tracks.iter().filter(move |t| t.kind == kind)
@@ -182,6 +206,18 @@ pub struct Player {
     seek_then: Option<f64>,
     /// The timeline did not work with this one.
     no_rounds: bool,
+    /// Two videos of the file are shown as one picture.
+    join: Option<(Join, bool)>,
+    /// The frames have to be in memory for what is to come (a `join`).
+    keep_frames: bool,
+    /// mpv waits with the file, opened but not yet played (its hook), until
+    /// `go_on`: what is set then is so from the first picture on.
+    held: Option<u64>,
+    going: u64,
+    /// Dolby Vision's colours could not be converted.
+    no_dolby_vision: bool,
+    #[cfg(target_os = "android")]
+    surface: i64,
     /// Where the file's own clock starts (not 0 in a .ts).
     starts_at: f64,
     /// The container, as mpv calls it.
@@ -192,8 +228,13 @@ pub struct Player {
     _wake: Arc<Box<dyn Fn() + Send + Sync>>,
 }
 
+/// How the filters start, as `Enhancements::playback` writes them.
+const VF_START: &str = "@viddy:lavfi=[";
+
 /// Marks the reply to setting the filters.
 const VF: u64 = 7;
+/// The same for the end of what is set while mpv waits with a file.
+const GO_ON: u64 = 8;
 
 extern "C" fn wake(p: *mut c_void) {
     let f = unsafe { &*(p as *const Box<dyn Fn() + Send + Sync>) };
@@ -223,6 +264,11 @@ const OBSERVED: &[&str] = &[
     "video-params/rotate",
     "video-params/par",
     "osd-dimensions",
+    "video-params/gamma",
+    "video-params/colorlevels",
+    "video-params/scene-max-r",
+    "edition-list",
+    "disc-menu-active",
 ];
 
 /// Does what has to be done before any other thread runs: says where the
@@ -246,6 +292,7 @@ pub fn find_caps() -> (Caps, Option<String>) {
         filters: true,
         rife: gpu.is_some(),
         compute: true,
+        dolby_vision: viddy_core::export::gpu_filters_work(),
     };
     (caps, gpu)
 }
@@ -307,6 +354,7 @@ impl Player {
                     mpv::FORMAT_STRING,
                 );
             }
+            (api.hook_add)(handle, 0, c"on_preloaded".as_ptr(), 0);
             (api.set_wakeup_callback)(handle, Some(wake), Arc::as_ptr(&wake_fn) as *mut c_void);
         }
         std::fs::create_dir_all(&o.shader_dir)?;
@@ -339,6 +387,13 @@ impl Player {
             swapping: false,
             seek_then: None,
             no_rounds: false,
+            join: None,
+            keep_frames: false,
+            held: None,
+            going: 0,
+            no_dolby_vision: false,
+            #[cfg(target_os = "android")]
+            surface: 0,
             starts_at: 0.0,
             format: String::new(),
             sought: None,
@@ -381,10 +436,17 @@ impl Player {
     }
 
     fn command(&self, args: &[&str]) {
+        let api = &self.core.api;
+        self.run(args, |p| unsafe {
+            (api.command_async)(self.core.handle, 0, p)
+        });
+    }
+
+    fn run(&self, args: &[&str], how: impl Fn(*const *const c_char) -> c_int) {
         let owned: Vec<_> = args.iter().map(|a| mpv::c(a)).collect();
         let mut p: Vec<_> = owned.iter().map(|a| a.as_ptr()).collect();
         p.push(std::ptr::null());
-        let r = unsafe { (self.core.api.command_async)(self.core.handle, 0, p.as_ptr()) };
+        let r = how(p.as_ptr());
         if r < 0 {
             log::warn!("mpv {args:?}: {}", self.core.api.error(r));
         }
@@ -398,6 +460,8 @@ impl Player {
         // The filter is made for one frame rate: the next file has its own.
         self.set("vf", "");
         self.applied.remove("vf");
+        self.forget_join();
+        self.no_dolby_vision = false;
         for list in [
             "http-header-fields",
             "audio-files",
@@ -455,6 +519,7 @@ impl Player {
         self.set("audio-delay", "0");
         self.set("pause", if paused { "yes" } else { "no" });
         self.command(&["loadfile", &s.url, "replace"]);
+        self.go_on();
         self.source = s.clone();
         self.playing = s.url.clone();
         self.view = View::default();
@@ -463,15 +528,27 @@ impl Player {
             open: true,
             paused,
             title: title.to_string(),
-            ..State::default()
+            ..self.nothing()
         };
         self.apply();
     }
 
+    /// How it is without a file: only where the picture goes stays (mpv
+    /// tells of that when it changes).
+    fn nothing(&self) -> State {
+        State {
+            margins: self.state.margins,
+            window: self.state.window,
+            ..State::default()
+        }
+    }
+
     pub fn stop(&mut self) {
         self.command(&["stop"]);
+        self.go_on();
+        self.forget_join();
         self.forget_rounds();
-        self.state = State::default();
+        self.state = self.nothing();
     }
 
     pub fn play_pause(&mut self) {
@@ -563,6 +640,126 @@ impl Player {
         self.repeat = on;
         if self.rounds.is_none() {
             self.set("loop-file", if on { "inf" } else { "no" });
+        }
+    }
+
+    /// A chapter on (1) or back (-1).
+    pub fn step_chapter(&mut self, d: i32) {
+        self.command(&["add", "chapter", &d.to_string()]);
+    }
+
+    // --------------------------------------------------------------- discs
+
+    /// In a disc's menu: "up", "down", "left", "right" or "select"; "menu"
+    /// goes back to it.
+    pub fn press_on_disc(&self, key: &str) {
+        self.command(&["discnav", key]);
+    }
+
+    /// The mouse in a disc's menu, at `x`, `y` (0..1) of the window; with a
+    /// click or without.
+    pub fn point_on_disc(&self, x: f64, y: f64, click: bool) {
+        let s = &self.state;
+        let ([w, h], [l, t, r, b]) = (s.window.map(f64::from), s.margins.map(f64::from));
+        let (pw, ph) = (w - l - r, h - t - b);
+        if pw <= 0.0 || ph <= 0.0 {
+            return;
+        }
+        let (x, y) = ((x * w - l) / pw, (y * h - t) / ph);
+        if (0.0..1.0).contains(&x) && (0.0..1.0).contains(&y) {
+            let what = if click { "mouse-click" } else { "mouse-move" };
+            self.command(&["discnav", what, &format!("{x:.5}"), &format!("{y:.5}")]);
+        }
+    }
+
+    // ------------------------------------------ two videos as one picture
+
+    /// The file about to be opened may need a `join`: its frames are kept in
+    /// memory.
+    pub fn keep_frames(&mut self, on: bool) {
+        if self.keep_frames != on {
+            self.keep_frames = on;
+            if self.state.open {
+                self.apply();
+            }
+        }
+    }
+
+    /// Adds another file's video (and its sound, if this one has none).
+    pub fn add_video(&mut self, path: &str) {
+        let mut all = vec![["video-add", path, "auto"]];
+        if self.state.of("audio").next().is_none() {
+            all.push(["audio-add", path, "select"]);
+        }
+        for args in all {
+            if self.held.is_some() {
+                // (At once: the file is about to go on.)
+                let api = &self.core.api;
+                self.run(&args, |p| unsafe { (api.command)(self.core.handle, p) });
+            } else {
+                self.command(&args);
+            }
+        }
+        if self.held.is_some() {
+            self.look_at_tracks();
+        }
+    }
+
+    fn look_at_tracks(&mut self) {
+        let all = unsafe {
+            let api = &self.core.api;
+            let p = (api.get_property_string)(self.core.handle, c"track-list".as_ptr());
+            let all = (!p.is_null()).then(|| mpv::text(p));
+            (api.free)(p as *mut c_void);
+            all
+        };
+        self.changed("track-list", all.as_deref(), &mut Vec::new());
+    }
+
+    /// The file is opened, and waits for `go_on`: to be called after each
+    /// `poll`, once what the file needs is set.
+    pub fn held(&self) -> bool {
+        self.held.is_some()
+    }
+
+    pub fn go_on(&mut self) {
+        if let Some(id) = self.held.take() {
+            // (Once all that was set is: that is a queue of its own.)
+            self.going = id;
+            let api = &self.core.api;
+            self.run(&["ignore"], |p| unsafe {
+                (api.command_async)(self.core.handle, GO_ON, p)
+            });
+        }
+    }
+
+    /// Shows the first two videos of the file as one picture; `swapped`: the
+    /// second first.
+    pub fn join(&mut self, how: Join, swapped: bool) {
+        let mut both = self.state.of("video").filter(|t| !t.art);
+        let (Some(a), Some(b)) = (both.next(), both.next()) else {
+            return;
+        };
+        let (a, b, fps) = (a.id, b.id, a.fps);
+        drop(both);
+        // (mpv does not tell it of the two together.)
+        self.state.shape.fps = fps;
+        let (a, b) = if swapped { (b, a) } else { (a, b) };
+        self.join = Some((how, swapped));
+        self.apply();
+        self.arm_ab();
+        let graph = format!("[vid{a}][vid{b}]{}[vo]", how.filter());
+        self.set("lavfi-complex", &graph);
+        // (Without anything that makes sound, mpv would take it for a file
+        // without a picture, too.)
+        self.set("audio-fallback-to-null", "yes");
+    }
+
+    fn forget_join(&mut self) {
+        if self.join.take().is_some() {
+            self.set("lavfi-complex", "");
+            self.set("audio-fallback-to-null", "no");
+            self.set("vid", "auto");
         }
     }
 
@@ -674,6 +871,23 @@ impl Player {
         let Playback { props, shaders, vf } =
             self.enhancements.playback(&self.state.shape, self.caps);
         let in_view = self.can_view && self.view.changed();
+        // (What depends on the size waits until that is known.)
+        let vf = if known || self.held.is_none() {
+            vf
+        } else {
+            String::new()
+        };
+        // Dolby Vision's own colours first of all.
+        let vf = match (self.own_colours(), vf.strip_prefix(VF_START)) {
+            (true, _) if !self.converts() => vf,
+            (true, Some(rest)) => format!("{VF_START}{DOLBY_VISION},{rest}"),
+            (true, None) => format!("{VF_START}{DOLBY_VISION}]"),
+            _ => vf,
+        };
+        let in_memory = self.rounds.is_some()
+            || self.join.is_some()
+            || self.keep_frames
+            || vf.contains(DOLBY_VISION);
         let blend = props
             .iter()
             .any(|(n, v)| *n == "interpolation" && v == "yes");
@@ -682,8 +896,12 @@ impl Player {
                 value = "no".into();
             }
             // (Frames waiting in memory, not in the few the chip has.)
-            if name == "hwdec" && value == "auto" && self.rounds.is_some() {
+            if name == "hwdec" && value == "auto" && in_memory {
                 value = "auto-copy".into();
+            }
+            // (Phones' decoders keep to themselves what Dolby Vision says.)
+            if name == "hwdec" && cfg!(target_os = "android") && self.own_colours() {
+                value = "no".into();
             }
             // Without a file there is no size to crop.
             if name == "video-crop" && !known {
@@ -696,9 +914,11 @@ impl Player {
             }
             self.apply_one(name, value);
         }
-        if known || vf.is_empty() {
+        if known || self.held.is_some() || vf.is_empty() {
             self.apply_one("vf", vf);
         }
+        #[cfg(target_os = "android")]
+        self.apply_output();
         // mpv keeps a shader file's text by its path, so each text has its
         // own file.
         let mut shaders = shaders;
@@ -706,9 +926,10 @@ impl Player {
             // After the upscaling, before what is done at the screen's size.
             let at = shaders.iter().take_while(|s| s.name.starts_with("up-"));
             let at = at.count();
+            let code = self.view.shader();
             let shader = Shader {
-                name: "view.glsl".into(),
-                code: view::SHADER.into(),
+                name: format!("view-{:016x}.glsl", hash(&code)),
+                code,
             };
             shaders.insert(at, shader);
         }
@@ -743,6 +964,23 @@ impl Player {
         }
     }
 
+    /// Dolby Vision without a usual picture in it: without what goes with
+    /// it, it would look green and purple.
+    pub fn own_colours(&self) -> bool {
+        let s = &self.state;
+        match s.video().and_then(|t| t.dolby_vision) {
+            Some(5) => true,
+            // (With AV1 there are several kinds: only this one is written so.)
+            Some(10) => s.full_range,
+            _ => false,
+        }
+    }
+
+    /// Those colours can be made usual ones.
+    pub fn converts(&self) -> bool {
+        self.caps.dolby_vision && !self.no_dolby_vision
+    }
+
     // ---------------------------------------------------------------- view
 
     /// Whether a 3D video can be watched as one.
@@ -755,7 +993,7 @@ impl Player {
     }
 
     pub fn set_view(&mut self, v: View) {
-        let whole = self.view.changed() == v.changed();
+        let whole = self.view.changed() == v.changed() && self.view.lenses == v.lenses;
         self.view = v;
         if whole {
             self.apply_view();
@@ -846,6 +1084,13 @@ impl Player {
                         self.last_error = text.to_string();
                     }
                 }
+                mpv::EVENT_SET_PROPERTY_REPLY
+                    if e.error < 0 && e.userdata == VF && self.own_colours() && self.converts() =>
+                {
+                    // (Then the rest of the filters without it.)
+                    self.no_dolby_vision = true;
+                    self.apply();
+                }
                 mpv::EVENT_SET_PROPERTY_REPLY if e.error < 0 && e.userdata == VF => {
                     out.push(Event::Trouble(
                         "The motion interpolation could not be turned on".into(),
@@ -853,6 +1098,18 @@ impl Player {
                 }
                 mpv::EVENT_SET_PROPERTY_REPLY | mpv::EVENT_COMMAND_REPLY if e.error < 0 => {
                     log::debug!("mpv: {}", self.core.api.error(e.error));
+                }
+                mpv::EVENT_COMMAND_REPLY if e.userdata == GO_ON => {
+                    unsafe { (self.core.api.hook_continue)(self.core.handle, self.going) };
+                }
+                mpv::EVENT_HOOK => {
+                    let id = unsafe { (*(e.data as *const mpv::EventHook)).id };
+                    self.held = Some(id);
+                    if self.swapping || !self.is_playing() {
+                        self.go_on();
+                    } else {
+                        self.look_at_tracks();
+                    }
                 }
                 mpv::EVENT_FILE_LOADED if !self.is_playing() => {}
                 mpv::EVENT_FILE_LOADED if self.swapping => self.swapped(),
@@ -872,7 +1129,7 @@ impl Player {
                         if !self.last_error.is_empty() {
                             why = format!("{why} ({})", self.last_error);
                         }
-                        self.state = State::default();
+                        self.state = self.nothing();
                         out.push(Event::Failed(why));
                     }
                 }
@@ -890,7 +1147,7 @@ impl Player {
     }
 
     fn changed(&mut self, name: &str, value: Option<&str>, out: &mut Vec<Event>) {
-        if !self.state.open {
+        if !self.state.open && name != "osd-dimensions" {
             return;
         }
         let number = value.and_then(|v| v.parse::<f64>().ok());
@@ -968,8 +1225,26 @@ impl Player {
             "osd-dimensions" => {
                 let v: serde_json::Value =
                     serde_json::from_str(value.unwrap_or("")).unwrap_or_default();
-                s.margins = ["ml", "mt", "mr", "mb"].map(|k| v[k].as_i64().unwrap_or(0) as i32);
+                let number = |k: &str| v[k].as_i64().unwrap_or(0) as i32;
+                s.margins = ["ml", "mt", "mr", "mb"].map(number);
+                s.window = ["w", "h"].map(number);
             }
+            "video-params/gamma" => {
+                // (Not known of two videos that became one.)
+                if let Some(v) = value.filter(|v| *v != "auto" && *v != s.gamma) {
+                    s.gamma = v.to_string();
+                    self.apply();
+                }
+            }
+            "video-params/colorlevels" => {
+                let full = value == Some("full");
+                if value.is_some() && std::mem::replace(&mut s.full_range, full) != full {
+                    self.apply();
+                }
+            }
+            "video-params/scene-max-r" => s.bright_scenes |= number.is_some_and(|v| v > 0.0),
+            "edition-list" => s.titles = value.map(titles).unwrap_or_default(),
+            "disc-menu-active" => s.in_menu = yes,
             "estimated-vf-fps" => s.shown_fps = number.unwrap_or(0.0),
             "track-list" => {
                 let new = value.map(tracks).unwrap_or_default();
@@ -978,6 +1253,9 @@ impl Player {
                 } else {
                     new
                 };
+                if self.own_colours() {
+                    self.apply();
+                }
             }
             "container-fps" | "width" | "height" => {
                 let v = number.unwrap_or(0.0);
@@ -1003,7 +1281,7 @@ impl Player {
     /// The surface to draw on: a global JNI reference, or 0 for none.
     /// `configure` waits until the player has let go of the old one.
     #[cfg(target_os = "android")]
-    pub fn set_surface(&self, surface: i64, vo: &str) {
+    pub fn set_surface(&mut self, surface: i64, vo: &str) {
         let now = |name: &str, value: &str| {
             let v = mpv::c(value);
             let mut p = v.as_ptr();
@@ -1033,6 +1311,23 @@ impl Player {
             now("force-window", "yes");
             now("vo", vo);
         }
+        self.surface = surface;
+        self.applied.insert("vo", vo.into());
+        self.apply_output();
+    }
+
+    /// Dolby Vision's own colours only mpv's newer output knows: it draws
+    /// as long as such a video is open.
+    #[cfg(target_os = "android")]
+    fn apply_output(&mut self) {
+        if self.surface != 0 {
+            let vo = if self.own_colours() {
+                "gpu-next"
+            } else {
+                "gpu"
+            };
+            self.apply_one("vo", vo.into());
+        }
     }
 
     #[cfg(target_os = "android")]
@@ -1049,6 +1344,13 @@ impl Player {
         let by = if turn % 2 == 0 { "0.000001" } else { "0" };
         self.set("video-pan-x", by);
     }
+}
+
+fn hash(text: &str) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    text.hash(&mut h);
+    h.finish()
 }
 
 /// From 0.42 on, mpv's shaders take values while they run.
@@ -1090,13 +1392,47 @@ fn tracks(json: &str) -> Vec<Track> {
             external: t["external-filename"].as_str().map(String::from),
             art: t["albumart"].as_bool().unwrap_or(false),
             stream: t["ff-index"].as_u64().map(|i| i as u32),
+            size: (
+                t["demux-w"].as_u64().unwrap_or(0) as u32,
+                t["demux-h"].as_u64().unwrap_or(0) as u32,
+            ),
+            fps: t["demux-fps"].as_f64().unwrap_or(0.0),
+            dolby_vision: t["dolby-vision-profile"].as_u64().map(|p| p as u32),
+        })
+        .collect()
+}
+
+/// A disc's videos: mpv has them as editions, "title: 3 (01:32:05.120)"...
+fn titles(json: &str) -> Vec<(u32, f64)> {
+    let v: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|e| {
+            let of = e["title"].as_str()?.strip_prefix("title: ")?;
+            let time = of.split_once('(')?.1.split_once(')')?.0;
+            let mut seconds = 0.0;
+            for part in time.split(':') {
+                seconds = seconds * 60.0 + part.parse::<f64>().ok()?;
+            }
+            Some((e["id"].as_u64()? as u32, seconds))
         })
         .collect()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::new_enough;
+    use super::{new_enough, titles};
+
+    #[test]
+    fn a_discs_videos() {
+        let json = r#"[{"id":0,"title":"title: 1 (01:32:05.500)"},
+            {"id":4,"title":"title: 5 (00:00:06.000) (00004.mpls)"},{"id":5,"title":"Disc Menu"}]"#;
+        assert_eq!(titles(json), [(0, 5525.5), (4, 6.0)]);
+        assert!(
+            titles(r#"[{"id":0,"title":"Director's cut"}]"#).is_empty() && titles("").is_empty()
+        );
+    }
 
     #[test]
     fn versions() {

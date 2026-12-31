@@ -10,6 +10,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use viddy_core::disc::{self, Part};
 use viddy_core::enhance::{self, Interpolation, Upscaler, INTERPOLATION_HEIGHTS, SLIDERS};
 use viddy_core::export::{Container, VideoCodec, HEIGHTS, QUALITIES};
 use viddy_core::online::{Cookies, SAVE_AS};
@@ -22,8 +23,8 @@ use crate::appicon;
 use crate::files::{tilde, Files};
 use crate::window::{self, WinPhase};
 use crate::{
-    About, Address, Browser, Choice, Effect, Enhance, Export, JobRow, Jobs, Look, MainWindow, Now,
-    Panels, Prefs, Subs, Theme,
+    About, Address, Browser, Choice, Discs, Effect, Enhance, Export, JobRow, Jobs, Look,
+    MainWindow, Now, Panels, Prefs, Subs, Theme,
 };
 
 #[derive(Default)]
@@ -58,6 +59,7 @@ pub struct App {
     pub(crate) win_phase: WinPhase,
     toast_until: Option<Instant>,
     picker_open: bool,
+    looking_for_disc: bool,
     /// The window was asked to close while something was being exported.
     close_asked: bool,
     /// Opened once the player can draw.
@@ -76,6 +78,7 @@ struct Shown {
     sounds: Vec<String>,
     open: Option<PathBuf>,
     gpu: bool,
+    titles: Vec<(u32, f64)>,
 }
 
 macro_rules! on {
@@ -142,6 +145,7 @@ impl App {
             win_phase: WinPhase::Waiting,
             toast_until: None,
             picker_open: false,
+            looking_for_disc: false,
             close_asked: false,
             at_start: None,
             export_dir: PathBuf::new(),
@@ -305,6 +309,18 @@ impl App {
                 (at / duration as f64).clamp(0.0, 1.0) as f32
             });
         }
+
+        let d = ui.global::<Discs>();
+        on!(app, d, on_open_disc, |a| a.look_for_disc(None, false));
+        on!(app, d, on_pick, |a, i: i32| a.pick_title(i));
+        on!(app, d, on_press, |a, k: SharedString| a
+            .session
+            .player
+            .press_on_disc(&k));
+        on!(app, d, on_point, |a, x: f32, y: f32, click: bool| a
+            .session
+            .player
+            .point_on_disc(x as f64, y as f64, click));
 
         let s = ui.global::<Subs>();
         on!(app, s, on_pick, |a, i: i32| a
@@ -723,6 +739,86 @@ impl App {
         }
     }
 
+    /// A file, or a disc copied into a folder.
+    pub(crate) fn play_any(&mut self, path: &Path) {
+        match disc::in_folder(path) {
+            Some(d) => {
+                self.session.open_disc(d, Part::Main);
+                self.opened();
+            }
+            None => self.play(path),
+        }
+    }
+
+    // --------------------------------------------------------------- discs
+
+    /// Plays the disc in a drive: this one, or whichever has one. (It may
+    /// have to spin up first: in the background.)
+    fn look_for_disc(&mut self, drive: Option<PathBuf>, outside: bool) {
+        if self.looking_for_disc {
+            return;
+        }
+        self.looking_for_disc = true;
+        self.toast("Looking at the disc…", false);
+        std::thread::spawn(move || {
+            let r = match &drive {
+                Some(d) => disc::look(d),
+                None => disc::in_drives(),
+            };
+            with_app(move |a| {
+                a.looking_for_disc = false;
+                match r {
+                    Ok(d) => {
+                        a.ui().set_toast(ss(""));
+                        a.session.open_disc(d, Part::Main);
+                        if outside {
+                            a.session.from_outside();
+                        }
+                        a.opened();
+                    }
+                    Err(e) if drive.is_some() => a.toast(&format!("{e:#}"), true),
+                    // There may be a copy of one.
+                    Err(e) => {
+                        a.toast(&format!("{e:#}: choose a disc image instead"), false);
+                        a.pick("disc");
+                    }
+                }
+            });
+        });
+    }
+
+    /// One of the disc's videos, or its menu (-1).
+    fn pick_title(&mut self, i: i32) {
+        let part = match usize::try_from(i) {
+            Ok(i) => match self.session.player.state().titles.get(i) {
+                Some(t) => Part::Title(t.0),
+                None => return,
+            },
+            Err(_) => Part::Menu,
+        };
+        let now = self.session.disc().map(|d| d.1);
+        if (now, part) == (Some(Part::Menu), Part::Menu) {
+            self.session.player.press_on_disc("menu");
+        } else if self.session.disc_title() != Some(i) {
+            self.session.open_part(part);
+        }
+        self.opened();
+    }
+
+    fn sync_disc(&mut self) {
+        let ui = self.ui();
+        let g = ui.global::<Discs>();
+        let s = self.session.player.state();
+        g.set_open(self.session.disc().is_some());
+        g.set_in_menu(s.in_menu);
+        g.set_title(self.session.disc_title().unwrap_or(-2));
+        if s.titles != self.shown.titles {
+            let label = |t: &(u32, f64)| format!("Title {} · {}", t.0 + 1, time::clock(t.1));
+            g.set_titles(list(s.titles.iter().map(label)));
+            self.shown.titles = s.titles.clone();
+        }
+    }
+
     /// The icon in the theme's colours. (The window has it from `tick` on.)
     fn theme_icon(&mut self) {
         let ui = self.ui();
@@ -770,7 +866,14 @@ impl App {
         } else {
             path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
         };
-        if path.is_dir() {
+        if path.starts_with("/dev") {
+            self.look_for_disc(Some(path), outside);
+        } else if disc::in_folder(&path).is_some() {
+            self.play_any(&path);
+            if outside {
+                self.session.from_outside();
+            }
+        } else if path.is_dir() {
             self.navigate(&path, true);
             self.ui().invoke_open_left();
         } else {
@@ -920,6 +1023,7 @@ impl App {
             let all: Vec<&str> = formats::VIDEO
                 .iter()
                 .chain(formats::AUDIO)
+                .chain(formats::DISC)
                 .copied()
                 .collect();
             let picked = match what.as_str() {
@@ -927,6 +1031,10 @@ impl App {
                     .set_title("Open a video")
                     .add_filter("Video and sound", &all)
                     .add_filter("Everything", &["*"])
+                    .pick_file(),
+                "disc" => d
+                    .set_title("Open a disc image")
+                    .add_filter("Disc images", formats::DISC)
                     .pick_file(),
                 "subtitle" => d
                     .set_title("Open subtitles")
@@ -946,7 +1054,7 @@ impl App {
 
     fn picked(&mut self, what: &str, p: PathBuf) {
         match what {
-            "open" => self.open_external(&p),
+            "open" | "disc" => self.open_external(&p),
             "subtitle" => self.session.add_subtitle_file(&p),
             "video" => self.add_video_dir(p),
             "export" => {
@@ -1208,6 +1316,7 @@ impl App {
         n.set_speed_text(ss(speed_label(self.session.speed())));
         n.set_pitch(self.session.pitch());
         n.set_pitch_text(ss(pitch_label(self.session.pitch())));
+        self.sync_disc();
     }
 
     fn sync_look(&mut self) {

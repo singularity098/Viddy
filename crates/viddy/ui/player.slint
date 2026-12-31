@@ -66,6 +66,22 @@ export global Now {
     callback export;
 }
 
+// The DVD or Blu-ray that plays.
+export global Discs {
+    in property <bool> open;
+    // Its videos ("Title 1 · 1:32:05"), and which plays; -1: its menu.
+    in property <[string]> titles;
+    in property <int> title: -2;
+    // One of the menu's buttons is to be chosen.
+    in property <bool> in-menu;
+    callback open-disc;
+    callback pick(int);
+    // "up", "down", "left", "right", "select".
+    callback press(string);
+    // The mouse, 0..1 of the video's place; clicked or only moved.
+    callback point(float, float, bool);
+}
+
 export global Subs {
     // Every subtitle found: in the video, then beside it.
     in property <[string]> items;
@@ -142,7 +158,8 @@ export global Look {
     callback set-squeezed(bool);
 }
 
-// Which panel is up: 0 none, 1 subtitles, 2 enhancements, 3 adjustments, 4 3D.
+// Which panel is up: 0 none, 1 subtitles, 2 enhancements, 3 adjustments, 4 3D,
+// 5 the disc.
 export global Panels {
     in-out property <int> shown;
     public function toggle(i: int) { self.shown = self.shown == i ? 0 : i; }
@@ -282,6 +299,26 @@ export component AdjustPanel inherits Panel {
         Row { text: "Close Viddy at the end"; detail: "When the video has played to its end"; Toggle { checked: Now.close-at-end; toggled => { Now.toggle-close-at-end(); } } }
         Row { text: "Only if opened from outside"; detail: "Not a video picked in Viddy"; Toggle { enabled: Now.close-at-end; checked: Now.close-only-outside; toggled => { Now.toggle-close-only-outside(); } } }
         Rectangle { height: 4px; }
+    }
+}
+
+export component DiscPanel inherits Panel {
+    heading: "Disc";
+    body-height: body.preferred-height;
+    ScrollView {
+        viewport-width: self.visible-width;
+        viewport-height: body.preferred-height;
+        body := VerticalLayout {
+            width: parent.visible-width;
+            padding-right: 14px;
+            spacing: 4px;
+            alignment: start;
+            MenuItem { text: "The disc's menu"; checkable: true; checked: Discs.title == -1; clicked => { Discs.pick(-1); Panels.shown = 0; } }
+            Rectangle { height: 6px; }
+            SectionTitle { text: "VIDEOS ON IT"; }
+            if Discs.titles.length == 0: Text { text: "None found"; color: Theme.text-faint; font-size: Theme.font-small; }
+            for t[i] in Discs.titles: MenuItem { text: t; checkable: true; checked: i == Discs.title; clicked => { Discs.pick(i); } }
+        }
     }
 }
 
@@ -552,9 +589,15 @@ export component VideoArea inherits Rectangle {
         property <bool> dragged;
         property <length> last-x;
         property <length> last-y;
-        mouse-cursor: root.hide-pointer ? none : !Look.movable ? default : self.pressed ? grabbing : grab;
-        clicked => { if !self.dragged { root.clicked(); } }
-        double-clicked => { if !self.dragged { root.double-clicked(); } }
+        mouse-cursor: root.hide-pointer ? none : Discs.in-menu ? pointer : !Look.movable ? default : self.pressed ? grabbing : grab;
+        clicked => {
+            if Discs.in-menu {
+                Discs.point(self.mouse-x / self.width, self.mouse-y / self.height, true);
+            } else if !self.dragged {
+                root.clicked();
+            }
+        }
+        double-clicked => { if !self.dragged && !Discs.in-menu { root.double-clicked(); } }
         moved => {
             root.moved();
             if self.pressed && Look.movable {
@@ -572,7 +615,10 @@ export component VideoArea inherits Rectangle {
         }
         pointer-event(e) => {
             if e.kind == PointerEventKind.down { self.dragged = false; }
-            if e.kind == PointerEventKind.move { root.moved(); }
+            if e.kind == PointerEventKind.move {
+                root.moved();
+                if Discs.in-menu { Discs.point(self.mouse-x / self.width, self.mouse-y / self.height, false); }
+            }
             if e.kind == PointerEventKind.down && e.button == PointerEventButton.right { root.menu(self.mouse-x, self.mouse-y); }
         }
         scroll-event(e) => {
@@ -601,6 +647,7 @@ export component VideoArea inherits Rectangle {
             spacing: 10px;
             BigButton { text: "Open a file"; icon-line: Icons.open-line; tip: "Ctrl+O"; primary: true; clicked => { Now.open-file(); } }
             BigButton { text: "Open an address"; icon-line: Icons.globe-line; tip: "A web page or stream (Ctrl+U)"; clicked => { Now.open-address(); } }
+            BigButton { text: "Open a disc"; icon-line: Icons.disc-line; tip: "A DVD or Blu-ray (Ctrl+D)"; clicked => { Discs.open-disc(); } }
         }
     }
     // How near one is; a click goes back.
@@ -641,7 +688,7 @@ export component BottomBar inherits Rectangle {
     // shrinks: the buttons never leave the window.
     property <bool> titled: root.width >= 1060px;
     property <length> volume-width: max(70px, min(150px, 70px + (root.width - 960px) * 0.3));
-    property <length> right-width: 6 * 48px + root.volume-width;
+    property <length> right-width: (Discs.open ? 7 : 6) * 48px + root.volume-width;
     HorizontalLayout {
         padding-left: 16px;
         padding-right: 18px;
@@ -651,7 +698,7 @@ export component BottomBar inherits Rectangle {
 
         if root.titled: VerticalLayout {
             // (Fullscreen, as wide as the other side: play is in the middle.)
-            width: root.fullscreen ? root.right-width : max(190px, min(340px, root.width * 0.2));
+            width: root.fullscreen ? root.right-width : max(190px, min(340px, root.width * 0.22));
             alignment: center;
             spacing: 2px;
             Text { text: Now.open ? Now.title : "Not playing"; color: Theme.text; font-size: Theme.font + 1px; font-weight: Theme.regular; overflow: elide; }
@@ -666,11 +713,11 @@ export component BottomBar inherits Rectangle {
                 alignment: center;
                 spacing: 6px;
                 IconButton { quiet: root.quiet; y: (parent.height - self.height) / 2; icon-solid: Icons.stop-solid; icon-size: 18px; enabled: Now.open; tip: "Stop"; clicked => { Now.stop(); } }
-                IconButton { quiet: root.quiet; y: (parent.height - self.height) / 2; icon-solid: Icons.prev-solid; icon-size: 20px; enabled: Now.open; tip: "Previous file in the folder (P)"; clicked => { Now.previous(); } }
+                IconButton { quiet: root.quiet; y: (parent.height - self.height) / 2; icon-solid: Icons.prev-solid; icon-size: 20px; enabled: Now.open; tip: Discs.open ? "Previous chapter (P)" : "Previous file in the folder (P)"; clicked => { Now.previous(); } }
                 IconButton { quiet: root.quiet; y: (parent.height - self.height) / 2; icon-solid: Icons.frame-prev-solid; icon-size: 18px; enabled: Now.has-video; tip: "Back one frame (,)"; clicked => { Now.step(-1); } }
                 PlayButton { playing: Now.state == 1; size: 50px; tip: Now.state == 1 ? "Pause (Space)" : "Play (Space)"; clicked => { Now.play-pause(); } }
                 IconButton { quiet: root.quiet; y: (parent.height - self.height) / 2; icon-solid: Icons.frame-next-solid; icon-size: 18px; enabled: Now.has-video; tip: "On one frame (.)"; clicked => { Now.step(1); } }
-                IconButton { quiet: root.quiet; y: (parent.height - self.height) / 2; icon-solid: Icons.next-solid; icon-size: 20px; enabled: Now.open; tip: "Next file in the folder (N)"; clicked => { Now.next(); } }
+                IconButton { quiet: root.quiet; y: (parent.height - self.height) / 2; icon-solid: Icons.next-solid; icon-size: 20px; enabled: Now.open; tip: Discs.open ? "Next chapter (N)" : "Next file in the folder (N)"; clicked => { Now.next(); } }
                 IconButton {
                     quiet: root.quiet;
                     y: (parent.height - self.height) / 2;
@@ -723,6 +770,7 @@ export component BottomBar inherits Rectangle {
         HorizontalLayout {
             width: root.right-width;
             spacing: 8px;
+            if Discs.open: IconButton { quiet: root.quiet; y: (parent.height - self.height) / 2; icon: Icons.disc-line; icon-size: 22px; weight: 1.6; active: Panels.shown == 5; tip: "The disc: its videos and menu (D)"; clicked => { Panels.toggle(5); } }
             IconButton { quiet: root.quiet; y: (parent.height - self.height) / 2; icon: Icons.subs-line; icon-size: 22px; weight: 1.6; active: Panels.shown == 1 || Subs.current >= 0; tip: "Subtitles & sound (S)"; clicked => { Panels.toggle(1); } }
             IconButton { quiet: root.quiet; y: (parent.height - self.height) / 2; icon: Icons.enhance-line; icon-size: 22px; weight: 1.6; active: Panels.shown == 2 || Enhance.active; tip: "Video enhancements (E)"; clicked => { Panels.toggle(2); } }
             IconButton { quiet: root.quiet; y: (parent.height - self.height) / 2; icon: Icons.glasses-line; icon-size: 23px; weight: 1.6; active: Panels.shown == 4 || Look.on; tip: "3D & VR (3)"; clicked => { Panels.toggle(4); } }

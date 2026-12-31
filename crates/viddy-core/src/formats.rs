@@ -13,6 +13,13 @@ pub const VIDEO: &[&str] = &[
     "dav", "gif", "apng", "avif",
 ];
 
+/// Files that hold a whole disc: only on the desktop, as discs are.
+pub const DISC: &[&str] = if cfg!(target_os = "android") {
+    &[]
+} else {
+    &["iso"]
+};
+
 pub const AUDIO: &[&str] = &[
     "mp3", "m4a", "m4b", "aac", "flac", "ogg", "oga", "opus", "wav", "w64", "rf64", "aif", "aiff",
     "aifc", "wma", "alac", "ape", "wv", "tta", "tak", "mka", "weba", "ac3", "eac3", "dts", "dtshd",
@@ -46,7 +53,7 @@ pub fn ext(path: &Path) -> String {
 pub fn kind(path: &Path) -> Kind {
     let e = ext(path);
     let e = e.as_str();
-    if VIDEO.contains(&e) || PLAYLIST.contains(&e) {
+    if VIDEO.contains(&e) || PLAYLIST.contains(&e) || DISC.contains(&e) {
         Kind::Video
     } else if AUDIO.contains(&e) {
         Kind::Audio
@@ -83,6 +90,7 @@ mod tests {
         assert_eq!(kind(Path::new("x.flac")), Kind::Audio);
         assert_eq!(kind(Path::new("x.en.srt")), Kind::Subtitle);
         assert_eq!(kind(Path::new("x")), Kind::Other);
+        assert_eq!(kind(Path::new("Film.iso")), Kind::Video);
     }
 
     /// Every kind of video has a type and an icon on Linux, and is offered

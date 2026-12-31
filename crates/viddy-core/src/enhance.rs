@@ -121,6 +121,8 @@ pub struct Caps {
     pub rife: bool,
     /// Compute shaders can draw (OpenGL ES, which phones have, can't).
     pub compute: bool,
+    /// Filters can make usual colours of Dolby Vision's own (on the GPU).
+    pub dolby_vision: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -634,6 +636,7 @@ mod tests {
         filters: true,
         rife: true,
         compute: true,
+        dolby_vision: true,
     };
 
     fn prop(p: &Playback, name: &str) -> String {

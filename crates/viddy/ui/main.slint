@@ -17,12 +17,12 @@ import { Icon, Icons, IconArt } from "icons.slint";
 import { TooltipLayer } from "tooltip.slint";
 import { FileItem, Crumb, VideoDir, Effect, Choice, JobRow } from "types.slint";
 import { Browser, BrowserPanel } from "browser.slint";
-import { Now, Subs, Enhance, Look, Panels, Jobs, VideoArea, BottomBar, SubtitlesPanel, EnhancePanel, AdjustPanel, ThreeDPanel, JobCards } from "player.slint";
+import { Now, Discs, Subs, Enhance, Look, Panels, Jobs, VideoArea, BottomBar, SubtitlesPanel, EnhancePanel, AdjustPanel, ThreeDPanel, DiscPanel, JobCards } from "player.slint";
 import { Prefs, SettingsPanel } from "settings.slint";
 import { About, AboutDialog } from "about.slint";
 import { Address, Export, AddressDialog, ExportDialog } from "dialogs.slint";
 
-export { Theme, About, IconArt, Browser, Now, Subs, Enhance, Look, Panels, Jobs, Prefs, Address, Export, FileItem, Crumb, VideoDir, Effect, Choice, JobRow }
+export { Theme, About, IconArt, Browser, Now, Discs, Subs, Enhance, Look, Panels, Jobs, Prefs, Address, Export, FileItem, Crumb, VideoDir, Effect, Choice, JobRow }
 
 // A window edge that brings in a sidebar: follows the finger and snaps
 // open or closed, opens on a tap, and shows a tab while the mouse is over it.
@@ -205,6 +205,7 @@ component TopBar inherits Rectangle {
                 padding: 6px;
                 MenuItem { text: "Open a file…  (Ctrl+O)"; clicked => { open-menu.close(); Now.open-file(); } }
                 MenuItem { text: "Open an address…  (Ctrl+U)"; clicked => { open-menu.close(); Now.open-address(); } }
+                MenuItem { text: "Open a disc…  (Ctrl+D)"; clicked => { open-menu.close(); Discs.open-disc(); } }
             }
         }
     }
@@ -341,6 +342,7 @@ export component MainWindow inherits Window {
         if e.modifiers.control {
             if e.text == "o" || e.text == "O" { Now.open-file(); return accept; }
             if e.text == "u" || e.text == "U" { Now.open-address(); return accept; }
+            if e.text == "d" || e.text == "D" { Discs.open-disc(); return accept; }
             if e.text == "e" || e.text == "E" { Now.export(); return accept; }
             if e.text == "f" || e.text == "F" { root.open-left(); browser-panel.focus-search(); return accept; }
             if e.text == "," { root.open-right(); return accept; }
@@ -354,6 +356,13 @@ export component MainWindow inherits Window {
             if Panels.shown > 0 { Panels.shown = 0; return accept; }
             if root.fullscreen { root.toggle-fullscreen(); return accept; }
             return accept;
+        }
+        if Discs.in-menu && !e.modifiers.alt {
+            if e.text == Key.UpArrow { Discs.press("up"); return accept; }
+            if e.text == Key.DownArrow { Discs.press("down"); return accept; }
+            if e.text == Key.LeftArrow { Discs.press("left"); return accept; }
+            if e.text == Key.RightArrow { Discs.press("right"); return accept; }
+            if e.text == Key.Return { Discs.press("select"); return accept; }
         }
         if e.text == " " || e.text == "k" { Now.play-pause(); return accept; }
         if e.text == Key.LeftArrow && !e.modifiers.alt { root.seek-by(e.modifiers.shift ? -30 : -5); return accept; }
@@ -372,6 +381,7 @@ export component MainWindow inherits Window {
         if e.text == "e" { Panels.toggle(2); return accept; }
         if e.text == "a" { Panels.toggle(3); return accept; }
         if e.text == "3" { Panels.toggle(4); return accept; }
+        if e.text == "d" && Discs.open { Panels.toggle(5); return accept; }
         if e.text == "+" || e.text == "=" { if Now.has-video { Look.nearer(1.25, 0, 0, video.width, video.height); } return accept; }
         if e.text == "-" { if Now.has-video { Look.nearer(0.8, 0, 0, video.width, video.height); } return accept; }
         if e.text == "0" { Look.reset(); return accept; }
@@ -413,7 +423,7 @@ export component MainWindow inherits Window {
         x: min(root.menu-x, root.width - self.width - 6px);
         y: min(root.menu-y, root.height - self.height - 6px);
         width: 250px;
-        height: 12px + 14 * 36px;
+        height: 12px + 15 * 36px;
         Rectangle {
             background: Theme.popup;
             border-radius: 10px;
@@ -426,6 +436,7 @@ export component MainWindow inherits Window {
                 MenuItem { text: Now.state == 1 ? "Pause" : "Play"; clicked => { video-menu.close(); Now.play-pause(); } }
                 MenuItem { text: "Open a file…"; clicked => { video-menu.close(); Now.open-file(); } }
                 MenuItem { text: "Open an address…"; clicked => { video-menu.close(); Now.open-address(); } }
+                MenuItem { text: "Open a disc…"; clicked => { video-menu.close(); Discs.open-disc(); } }
                 MenuItem { text: "Files…"; clicked => { video-menu.close(); root.open-left(); } }
                 MenuItem { text: "Subtitles & sound…"; clicked => { video-menu.close(); Panels.shown = 1; } }
                 MenuItem { text: "Video enhancements…"; clicked => { video-menu.close(); Panels.shown = 2; } }
@@ -471,6 +482,7 @@ export component MainWindow inherits Window {
     if Panels.shown == 2: EnhancePanel { x: root.width - self.width - 12px; y: root.height - root.bottom-height - self.height - 10px; room: root.room; tab <=> root.enhance-tab; }
     if Panels.shown == 3: AdjustPanel { x: root.width - self.width - 12px; y: root.height - root.bottom-height - self.height - 10px; room: root.room; }
     if Panels.shown == 4: ThreeDPanel { x: root.width - self.width - 12px; y: root.height - root.bottom-height - self.height - 10px; room: root.room; }
+    if Panels.shown == 5 && Discs.open: DiscPanel { x: root.width - self.width - 12px; y: root.height - root.bottom-height - self.height - 10px; room: root.room; }
     in-out property <int> enhance-tab;
 
     if Jobs.rows.length > 0: JobCards {

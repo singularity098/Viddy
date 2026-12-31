@@ -102,6 +102,7 @@ impl Player {
         !self.no_rounds
             && !GUESSED.contains(&self.format.as_str())
             && self.source.audio.is_none()
+            && self.join.is_none()
             && is_file(&self.source.url)
             && self.sub_files().iter().all(|s| is_file(s))
             && self.state.loaded

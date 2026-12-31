@@ -35,6 +35,7 @@ fn until(p: &mut Player, what: &str, mut done: impl FnMut(&Player, &[Event]) -> 
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(8) {
         let e = p.poll();
+        p.go_on();
         if done(p, &e) {
             return;
         }
@@ -55,6 +56,7 @@ fn plays_seeks_steps_and_repeats() {
             filters: true,
             rife: false,
             compute: true,
+            dolby_vision: false,
         },
         shader_dir: dir.path().join("shaders"),
         hardware_decoding: true,

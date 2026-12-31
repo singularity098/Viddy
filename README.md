@@ -54,12 +54,23 @@ mpv, FFmpeg and yt-dlp are inside both packages.
     Anime4K, or AMD's FSR 1, which is none but very quick), and more frames a
     second (RIFE, a neural network too, or FFmpeg's motion estimation).
   - All of them are off again each time Viddy starts.
+- **HDR**: beside the size of the picture Viddy says which kind a video is
+  (HDR10, HDR10+, HLG, or Dolby Vision and its profile). See
+  [About HDR and Dolby Vision](#about-hdr-and-dolby-vision).
+- **Discs** (desktop): DVDs and Blu-rays, from a drive, an image (.iso) or a
+  folder. See [Discs](#discs).
 - **Zoom**, deep into any video, and move about in it.
 - **3D and VR** on a flat screen (the button with the glasses): shows one
   eye's picture as one would see it in a headset, and lets you look around in
   it. For VR 180° and 360°, fisheye lenses (180° to 220°), cube maps (3×2, and
   YouTube's EAC) and flat 3D films; the eyes side by side, one above the
   other, or only one. Viddy guesses which from the file; all of it can be set.
+- **360° cameras**: Insta360's .insv and GoPro's .360 open as a sphere to look
+  around in, without being stitched first. Both halves are put together while
+  it plays, also where the camera wrote them to two files (`VID_…_00_…` and
+  `VID_…_10_…`: keep them in one folder). The seam is only as good as that:
+  what is near the camera may not quite meet there, and the camera's own
+  steadying of the picture is not applied.
 - **Languages**: the one to choose for the sound, and for the subtitles (or
   none), in Settings.
 - **ReplayGain**, by track or album, for files that have its tags (mostly
@@ -89,7 +100,7 @@ mpv, FFmpeg and yt-dlp are inside both packages.
 | ← → (with Shift) | 5 (30) seconds back, on |
 | , . | one frame back, on |
 | L | set A, set B, end the repeat |
-| N, P | the next, the previous file |
+| N, P | the next, the previous file; on a disc, chapter |
 | ↑ ↓, M | volume, mute |
 | < >, { } | speed, pitch |
 | S, E, A | subtitles, enhancements, speed and pitch |
@@ -100,6 +111,9 @@ mpv, FFmpeg and yt-dlp are inside both packages.
 | F, F11, double-click | fullscreen |
 | B, Ctrl+F | file browser, its filter |
 | Ctrl+O, Ctrl+U, Ctrl+E | open a file, open an address, export |
+| Ctrl+D | open a disc |
+| D | the videos on the disc, and its menu |
+| arrows, Enter, or the mouse | in a disc's own menu |
 | Ctrl+, | settings |
 
 ### Touch (Android)
@@ -139,6 +153,33 @@ that is one more `Resolver` in `crates/viddy-core/src/online.rs`.
 
 Save only what you have the right to.
 
+## Discs
+
+On the desktop, *Open a disc* plays the DVD or Blu-ray in the drive (or asks
+for an image, if there is none). Images and copied folders (with `VIDEO_TS` or
+`BDMV` in them) also open from the file browser. The longest video starts; the
+button with the disc lists the others, and the disc's own menu.
+
+- **Copy-protected discs**, as most bought ones are, need a library that Viddy
+  does not come with: libdvdcss for DVDs; libaacs, with a file of keys, for
+  Blu-rays. Installed on the system, they are found by themselves.
+- The menus of many Blu-rays are Java programs, which Viddy can't run: choose
+  from its list of videos instead.
+- Audio CDs and DVD-Audio are not played, and a disc can't be exported.
+
+## About HDR and Dolby Vision
+
+HDR videos play on both platforms, with their brightness and colours fitted to
+an ordinary screen (tone mapping): Viddy does not switch a screen to HDR.
+
+Most **Dolby Vision** has an HDR10 or HLG picture in it (profiles 7 and 8, and
+most of 10): that is what is shown, without Dolby's changes from scene to
+scene. Profile 5, which streaming services use, has colours of its own that
+look green and purple if taken for usual ones. Viddy converts them: on the
+desktop this needs a graphics card with Vulkan (Viddy says so if there is
+none), on Android it is decoded without the phone's video chip, which takes
+more of the battery and may be too slow for 4K.
+
 ## About upscaling and motion
 
 RIFE needs a graphics card with Vulkan, and a good one: it works out whole
@@ -163,6 +204,8 @@ The desktop and Android versions do the same, except:
 | Motion estimation | playing and exporting | exporting | the player's FFmpeg there has no filters, and phones are too slow for it live |
 | Upscaling in exports | yes | no | the FFmpeg there can't use the graphics chip for it |
 | ArtCNN | yes | no | it is made of compute shaders, which can't draw pictures in the OpenGL ES of phones; FSRCNNX and Anime4K do much the same |
+| Discs | yes | no | phones have no disc drives |
+| Exporting Dolby Vision profile 5 | with Vulkan | no | the FFmpeg there can't convert its colours |
 | Icons for file types | yes | no | an Android app can only offer to open files, not give them icons |
 | The icon in the theme's colours | window, taskbar, and the menu if installed for you alone | launcher; it changes once Viddy is out of sight | |
 | Controls while playing | below the video, hidden in fullscreen | hidden until a tap | a phone's screen is small |
@@ -175,7 +218,8 @@ The desktop and Android versions do the same, except:
 | Playing on in the background, sharing files, addresses shared from other apps | – | yes | the desktop does these by itself |
 
 On both, what is exported is the whole picture as the file has it: zoom and the
-3D view are for watching only.
+3D view are for watching only. The .insv and .360 files with their halves in two
+videos can't be exported.
 
 ## How it is built
 
@@ -201,7 +245,8 @@ Desktop, on Ubuntu (see `.github/workflows/release.yml` for the packages needed)
 Without the first step the system's libmpv, FFmpeg and yt-dlp are used, and
 there is no RIFE.
 
-Android, with the SDK, the NDK, `cargo-ndk` and Gradle:
+Android, with the SDK, the NDK, `cargo-ndk`, Gradle, and make (one small part of
+FFmpeg is built as well, `android/build-avfilter.sh`):
 
     ANDROID_HOME=… ANDROID_NDK_HOME=… android/build-apk.sh debug
 

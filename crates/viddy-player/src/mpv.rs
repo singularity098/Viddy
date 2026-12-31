@@ -23,6 +23,7 @@ pub const EVENT_SET_PROPERTY_REPLY: c_int = 4;
 pub const EVENT_END_FILE: c_int = 7;
 pub const EVENT_FILE_LOADED: c_int = 8;
 pub const EVENT_PROPERTY_CHANGE: c_int = 22;
+pub const EVENT_HOOK: c_int = 25;
 
 #[repr(C)]
 pub struct Event {
@@ -41,6 +42,11 @@ pub struct EventProperty {
 pub struct EventEndFile {
     pub reason: c_int,
     pub error: c_int,
+}
+#[repr(C)]
+pub struct EventHook {
+    pub name: *const c_char,
+    pub id: u64,
 }
 #[repr(C)]
 pub struct EventLog {
@@ -108,6 +114,9 @@ api! {
     set_property: fn(Handle, *const c_char, c_int, *mut c_void) -> c_int;
     get_property_string: fn(Handle, *const c_char) -> *mut c_char;
     free: fn(*mut c_void);
+    command: fn(Handle, *const *const c_char) -> c_int;
+    hook_add: fn(Handle, u64, *const c_char, c_int) -> c_int;
+    hook_continue: fn(Handle, u64) -> c_int;
     command_async: fn(Handle, u64, *const *const c_char) -> c_int;
     observe_property: fn(Handle, u64, *const c_char, c_int) -> c_int;
     wait_event: fn(Handle, f64) -> *mut Event;

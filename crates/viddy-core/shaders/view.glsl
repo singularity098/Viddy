@@ -1,8 +1,8 @@
 //!PARAM view_kind
-//!DESC 0 flat, 1 equirectangular, 2 fisheye, 3 cube map, 4 equi-angular cube map
+//!DESC 0 flat, 1 equirectangular, 2 fisheye, 3 cube map, 4 equi-angular cube map, 5 two lenses' circles, 6 GoPro Max's cube map
 //!TYPE int
 //!MINIMUM 0
-//!MAXIMUM 4
+//!MAXIMUM 6
 0
 
 //!PARAM view_x
@@ -56,6 +56,11 @@
 //!TYPE float
 0.0
 
+//!PARAM view_twice
+//!DESC GoPro Max: how wide the strip is that its side faces have twice, in heights of a face
+//!TYPE float
+0.0
+
 //!HOOK MAIN
 //!BIND HOOKED
 //!WIDTH OUTPUT.w
@@ -67,6 +72,32 @@
 // be one eye's part of the frame (view_x, view_y, view_w, view_h).
 
 const float PI = 3.14159265;
+
+// How the two lenses of an Insta360 bend what they see, the first looking
+// back, the second ahead (`viddy_core::camera::Lens`), and which of them the
+// picture has: 0 both, 1 the first, 2 the second. Written anew for each file.
+// LENSES
+const int ONLY = 0;
+const float XI_0 = -1.0;
+const vec2 FOCAL_0 = vec2(0.28647890);
+const vec2 MIDDLE_0 = vec2(0.5);
+const vec3 RADIAL_0 = vec3(0.0);
+const vec2 TANGENTIAL_0 = vec2(0.0);
+const vec3 RIGHT_0 = vec3(-1.0, 0.0, 0.0);
+const vec3 DOWN_0 = vec3(0.0, 1.0, 0.0);
+const float XI_1 = -1.0;
+const vec2 FOCAL_1 = vec2(0.28647890);
+const vec2 MIDDLE_1 = vec2(0.5);
+const vec3 RADIAL_1 = vec3(0.0);
+const vec2 TANGENTIAL_1 = vec2(0.0);
+const vec3 RIGHT_1 = vec3(1.0, 0.0, 0.0);
+const vec3 DOWN_1 = vec3(0.0, 1.0, 0.0);
+// END
+
+// Where two of the frame's places show the same, the other one, and how much
+// of it is seen.
+vec2 other = vec2(0.0);
+float share = 0.0;
 
 // A place in the eye's picture (0..1) in pixels of the frame. Never nearer
 // to its edge than half a pixel, or the other eye would shine through.
@@ -117,6 +148,20 @@ vec2 face(float column, float row, vec2 at) {
     vec2 on = clamp(at * 0.5 + 0.5, 0.5 / px, 1.0 - 0.5 / px);
     if (view_kind == 3)
         return (vec2(column, row) + on) / vec2(3.0, 2.0);
+    if (view_kind == 6) {
+        // (All in heights of a face. The one in the middle is a square; those
+        // beside it are wider by the strip they have twice.)
+        float wide = 2.0 * all.x / all.y;
+        float side = (wide - 1.0) / 2.0;
+        float down = 0.5 * (row + on.y);
+        if (column == 1.0)
+            return vec2((side + on.x) / wide, down);
+        float from = column == 0.0 ? 0.0 : side + 1.0;
+        float along = on.x * (side - view_twice);
+        other = vec2((from + along + view_twice) / wide, down);
+        share = clamp((along - side / 2.0) / max(view_twice, 1e-6) + 1.0, 0.0, 1.0);
+        return vec2((from + along) / wide, down);
+    }
     vec2 pad = 2.0 / all;
     return vec2((column + on.x) * (1.0 - 2.0 * pad.x) / 3.0 + pad.x,
                 on.y * (0.5 - 2.0 * pad.y) + pad.y + 0.5 * row);
@@ -124,7 +169,7 @@ vec2 face(float column, float row, vec2 at) {
 
 vec2 cube(vec3 d) {
     vec3 a = abs(d);
-    bool even = view_kind == 4;
+    bool even = view_kind != 3;
     // Sideways and down on the face looked at.
     vec2 at;
     int which;
@@ -157,9 +202,45 @@ vec2 cube(vec3 d) {
     return face(0.0, 1.0, at);
 }
 
+// Where in a lens's own picture it has what lies towards `d`.
+vec2 lens(vec3 d, float xi, vec2 focal, vec2 middle, vec3 k, vec2 t) {
+    vec2 m;
+    if (xi < 0.0) {
+        float off = length(d.xy);
+        m = atan(off, d.z) * d.xy / max(off, 1e-6);
+    } else {
+        m = d.xy / max(d.z + xi, 0.05);
+    }
+    float r = dot(m, m);
+    vec2 bent = m * (1.0 + r * (k.x + r * (k.y + r * k.z)));
+    bent += vec2(2.0 * t.x * m.x * m.y + t.y * (r + 2.0 * m.x * m.x),
+                 t.x * (r + 2.0 * m.y * m.y) + 2.0 * t.y * m.x * m.y);
+    return middle + focal * bent;
+}
+
+vec2 lenses(vec3 d) {
+    d.y = -d.y;
+    vec3 d0 = vec3(dot(RIGHT_0, d), dot(DOWN_0, d), dot(cross(RIGHT_0, DOWN_0), d));
+    vec3 d1 = vec3(dot(RIGHT_1, d), dot(DOWN_1, d), dot(cross(RIGHT_1, DOWN_1), d));
+    vec2 at0 = lens(d0, XI_0, FOCAL_0, MIDDLE_0, RADIAL_0, TANGENTIAL_0);
+    vec2 at1 = lens(d1, XI_1, FOCAL_1, MIDDLE_1, RADIAL_1, TANGENTIAL_1);
+    if (ONLY > 0) {
+        // (Past 100 degrees there is only the lens's rim.)
+        float ahead = ONLY == 1 ? d0.z : d1.z;
+        return ahead < -0.1736 ? vec2(-9.0) : ONLY == 1 ? at0 : at1;
+    }
+    // Both see a little past the middle: there one goes over into the other.
+    float edge = 1.0 / (view_w * HOOKED_size.x);
+    other = vec2(clamp(at0.x * 0.5, edge, 0.5 - edge), clamp(at0.y, 0.0, 1.0));
+    share = smoothstep(-0.05, 0.05, d0.z - d1.z);
+    // (Never outside the frame: that would be black, whatever the other has.)
+    return vec2(clamp(at1.x * 0.5 + 0.5, 0.5 + edge, 1.0 - edge), clamp(at1.y, 0.0, 1.0));
+}
+
 // Where in the eye's picture what is seen at `p` of the window (-0.5..0.5)
 // is; outside 0..1 there is nothing.
 vec2 seen(vec2 p) {
+    share = 0.0;
     if (view_kind == 0) {
         vec2 fit = vec2(min(target_size.x, target_size.y * view_aspect), 0.0);
         fit.y = fit.x / view_aspect;
@@ -181,7 +262,7 @@ vec2 seen(vec2 p) {
             return vec2(-9.0);
         return 0.5 + off * vec2(d.x, -d.y) / max(length(d.xy), 1e-6);
     }
-    return cube(d);
+    return view_kind == 5 ? lenses(d) : cube(d);
 }
 
 vec3 look(vec2 p, bool near) {
@@ -189,7 +270,11 @@ vec3 look(vec2 p, bool near) {
     if (any(lessThan(at, vec2(0.0))) || any(greaterThan(at, vec2(1.0))))
         return vec3(0.0);
     // (The cube's faces are not neighbours of those beside them.)
-    return near && view_kind < 3 ? sharp(at) : pixel(at);
+    bool fine = near && (view_kind < 3 || view_kind == 5);
+    vec3 one = share < 1.0 ? (fine ? sharp(at) : pixel(at)) : vec3(0.0);
+    if (share <= 0.0)
+        return one;
+    return mix(one, fine ? sharp(other) : pixel(other), share);
 }
 
 vec4 hook() {
@@ -204,7 +289,9 @@ vec4 hook() {
         dense = size.x / (min(target_size.x, target_size.y * view_aspect) * view_zoom);
     } else {
         float across = view_kind == 1 ? size.x / view_angle
-            : view_kind == 2 ? size.x / view_angle : size.x / 3.0 * 2.0 / PI;
+            : view_kind == 2 ? size.x / view_angle
+            : view_kind == 5 ? size.x * (ONLY > 0 ? 1.0 : 0.5) * FOCAL_1.x / (1.0 + max(XI_1, 0.0))
+            : size.x / 3.0 * 2.0 / PI;
         dense = across * 2.0 * view_reach / max(target_size.x, target_size.y);
     }
     if (dense <= 1.2)

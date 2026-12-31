@@ -9,6 +9,9 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 use std::time::Instant;
+use viddy_core::camera::{self, Camera, Sphere};
+#[cfg(not(target_os = "android"))]
+use viddy_core::disc::{self, Disc, Part};
 use viddy_core::enhance::{
     self, Caps, Enhancements, Interpolation, Upscaler, INTERPOLATION_HEIGHTS,
 };
@@ -40,6 +43,8 @@ struct Current {
     title: String,
     path: Option<PathBuf>,
     online_subs: Vec<Subtitle>,
+    #[cfg(not(target_os = "android"))]
+    disc: Option<(Disc, Part)>,
     /// Opened by a file manager, another app or the command line, not in
     /// Viddy.
     outside: bool,
@@ -164,6 +169,13 @@ pub struct Session {
     audio_delay: f64,
     /// What kind of 3D the video is was found out, or chosen.
     three_d_known: bool,
+    /// The 360° camera that wrote the file, and how the sphere is in it once
+    /// that is known. `other`: the file with its other half was asked for.
+    camera: Option<Camera>,
+    sphere: Option<Sphere>,
+    other: bool,
+    /// It was said that Dolby Vision's colours are wrong.
+    told_colours: bool,
     caps: Caps,
     gpu: Option<String>,
     caps_known: bool,
@@ -233,6 +245,10 @@ impl Session {
             sub_delay: 0.0,
             audio_delay: 0.0,
             three_d_known: false,
+            camera: None,
+            sphere: None,
+            other: false,
+            told_colours: false,
             caps,
             gpu: None,
             caps_known: true,
@@ -323,7 +339,8 @@ impl Session {
     fn note_place(&mut self) {
         if let Some(c) = &self.current {
             let s = self.player.state();
-            if s.loaded {
+            // (A disc's menu has no place.)
+            if s.loaded && !c.id.is_empty() {
                 let at = if s.ended { s.duration } else { s.position };
                 self.resume.note(&c.id, at, s.duration);
                 if let Err(e) = self.resume.save() {
@@ -355,12 +372,16 @@ impl Session {
         };
         (self.sub_delay, self.audio_delay) = (0.0, 0.0);
         let was_3d = self.player.view().three_d.on;
+        let name = c.path.as_deref().map(Path::to_string_lossy);
+        self.camera = camera::look(&c.source.url, &name.unwrap_or(c.title.as_str().into()));
+        (self.sphere, self.other, self.told_colours) = (None, false, false);
+        self.player.keep_frames(self.camera.is_some());
         self.player.open(&c.source, &c.title, at, false);
         self.current = Some(c);
         self.three_d_known = false;
         // The next of a row of 3D videos is watched like the last, if it
         // says that it is one.
-        if was_3d && self.guess_3d().1 {
+        if was_3d && self.camera.is_none() && self.guess_3d().1 {
             self.set_3d(true);
         }
     }
@@ -375,6 +396,11 @@ impl Session {
             return Ok(());
         }
         anyhow::ensure!(path.exists(), "{} is not there", path.display());
+        #[cfg(not(target_os = "android"))]
+        if disc::may_be(path) {
+            self.open_disc(disc::look(path)?, Part::Main);
+            return Ok(());
+        }
         let title = path
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
@@ -387,6 +413,61 @@ impl Session {
             ..Current::default()
         });
         Ok(())
+    }
+
+    /// Plays a DVD or a Blu-ray: its film, another of its videos, its menu.
+    #[cfg(not(target_os = "android"))]
+    pub fn open_disc(&mut self, d: Disc, part: Part) {
+        let mut title = d.name.replace('_', " ");
+        match part {
+            Part::Main => {}
+            Part::Title(n) => title += &format!(" · title {}", n + 1),
+            Part::Menu => title += " · menu",
+        }
+        let outside = self
+            .current
+            .as_ref()
+            .is_some_and(|c| c.outside && c.disc.as_ref().is_some_and(|o| o.0.path == d.path));
+        self.start(Current {
+            source: Source {
+                url: d.url(part),
+                ..Source::default()
+            },
+            id: d.id(part).unwrap_or_default(),
+            title,
+            path: d.path.is_file().then(|| d.path.clone()),
+            disc: Some((d, part)),
+            outside,
+            ..Current::default()
+        });
+    }
+
+    /// The disc that plays, and what of it.
+    #[cfg(not(target_os = "android"))]
+    pub fn disc(&self) -> Option<&(Disc, Part)> {
+        self.current.as_ref()?.disc.as_ref()
+    }
+
+    /// Something else of the disc that plays.
+    #[cfg(not(target_os = "android"))]
+    pub fn open_part(&mut self, part: Part) {
+        if let Some((d, _)) = self.disc().cloned() {
+            self.open_disc(d, part);
+        }
+    }
+
+    /// Which of the disc's videos plays, of `State::titles`; -1: its menu.
+    #[cfg(not(target_os = "android"))]
+    pub fn disc_title(&self) -> Option<i32> {
+        let all = &self.player.state().titles;
+        Some(match self.disc()?.1 {
+            Part::Menu => -1,
+            Part::Title(n) => all.iter().position(|t| t.0 == n)? as i32,
+            Part::Main => {
+                let longest = all.iter().map(|t| t.1).fold(0.0, f64::max);
+                all.iter().position(|t| t.1 == longest)? as i32
+            }
+        })
     }
 
     /// As `open_path`, but asked for from outside Viddy.
@@ -432,13 +513,19 @@ impl Session {
             title: m.title.clone(),
             path: None,
             online_subs: m.subtitles.clone(),
-            outside: false,
+            ..Current::default()
         });
         Ok(())
     }
 
     /// The next file in the folder (1), or the one before (-1).
     pub fn step_file(&mut self, d: i32) -> Result<()> {
+        // On a disc, the next chapter.
+        #[cfg(not(target_os = "android"))]
+        if self.disc().is_some() {
+            self.player.step_chapter(d);
+            return Ok(());
+        }
         let path = self
             .current
             .as_ref()
@@ -449,7 +536,12 @@ impl Session {
             self.player.seek(0.0);
             return Ok(());
         }
-        match browse::neighbour(&path, d) {
+        let mut next = browse::neighbour(&path, d);
+        // (Two files of a camera are one video: the first plays both.)
+        while next.as_deref().is_some_and(camera::second_of_pair) {
+            next = next.and_then(|p| browse::neighbour(&p, d));
+        }
+        match next {
             Some(p) => self.open_path(&p),
             None => bail!(if d > 0 {
                 "This is the last one in the folder"
@@ -615,6 +707,64 @@ impl Session {
         if now.on && !self.three_d_known && self.three_d() != now {
             self.change_3d(|_| {});
         }
+    }
+
+    /// A 360° camera's file: what it holds is known now, and is watched as
+    /// such from the start.
+    fn settle_sphere(&mut self) {
+        let Some(camera) = &self.camera else { return };
+        let state = self.player.state();
+        if !(state.loaded || self.player.held()) || !self.player.can_view() {
+            return;
+        }
+        let videos: Vec<(u32, u32)> = state
+            .of("video")
+            .filter(|t| !t.art)
+            .map(|t| t.size)
+            .collect();
+        if videos.is_empty() || videos.contains(&(0, 0)) {
+            return;
+        }
+        let sphere = camera.sphere(&videos);
+        let other = camera.other.clone();
+        // Once in one piece, nothing changes any more.
+        if !sphere.is_some_and(|s| s.lacks_other) {
+            self.camera = None;
+            self.player
+                .keep_frames(sphere.is_some_and(|s| s.join.is_some()));
+        } else if !self.other {
+            self.other = true;
+            if let Some(o) = other {
+                self.player.add_video(&o.to_string_lossy());
+                if self.player.held() {
+                    return self.settle_sphere();
+                }
+            }
+        }
+        if sphere == self.sphere {
+            return;
+        }
+        let first = self.sphere.is_none();
+        self.sphere = sphere;
+        let Some(s) = sphere else { return };
+        if let Some(how) = s.join {
+            self.player.join(how, s.swapped);
+        }
+        let on = first || self.player.view().three_d.on;
+        self.change_view(|v, _| {
+            v.lenses = s.lenses;
+            v.three_d = ThreeD {
+                on,
+                layout: Layout::Mono,
+                projection: s.projection,
+                second: false,
+                squeezed: false,
+            };
+            if first {
+                v.reset();
+            }
+        });
+        self.three_d_known = true;
     }
 
     // ------------------------------------------------- subtitles and sound
@@ -1171,7 +1321,19 @@ impl Session {
                     .into(),
             );
         }
+        if ["dvd://", "bd://"]
+            .iter()
+            .any(|s| cur.source.url.starts_with(s))
+        {
+            return Some("A disc is only played, not exported".into());
+        }
         let to = c.container();
+        if self.sphere.is_some_and(|s| s.join.is_some()) && !to.audio_only() {
+            return Some(
+                "This camera's file has its picture in two halves, which an export does not join"
+                    .into(),
+            );
+        }
         if !c.encode {
             return export::remux_problem(&self.probe(), to);
         }
@@ -1367,6 +1529,18 @@ impl Session {
                 }
                 Event::Failed(why) => {
                     let what = self.title();
+                    #[cfg(not(target_os = "android"))]
+                    let why = match self.disc().map(|d| d.0.kind) {
+                        None => why,
+                        Some(disc::Kind::Dvd) => {
+                            format!("{why}. If it is copy-protected, that needs libdvdcss")
+                        }
+                        Some(disc::Kind::Bluray) => {
+                            format!(
+                                "{why}. If it is copy-protected, that needs libaacs and its keys"
+                            )
+                        }
+                    };
                     self.current = None;
                     out.push(Notice::Toast(
                         format!("{what} can't be played: {why}"),
@@ -1376,7 +1550,25 @@ impl Session {
                 Event::Trouble(why) => out.push(Notice::Toast(why, true)),
             }
         }
+        self.settle_sphere();
+        // (Whether Dolby Vision's colours can be converted may still be
+        // looked into.)
+        if self.caps_known || !self.player.own_colours() {
+            self.player.go_on();
+        }
         self.settle_3d();
+        if !self.told_colours
+            && self.caps_known
+            && !cfg!(target_os = "android")
+            && self.player.own_colours()
+            && !self.player.converts()
+        {
+            self.told_colours = true;
+            out.push(Notice::Toast(
+                "This Dolby Vision has colours of its own: without a graphics card with Vulkan they are wrong".into(),
+                true,
+            ));
+        }
         while let Ok(n) = self.news_rx.try_recv() {
             match n {
                 JobNews::Caps(caps, gpu) => {
@@ -1384,6 +1576,7 @@ impl Session {
                     self.gpu = gpu;
                     self.caps_known = true;
                     self.player.set_caps(caps);
+                    self.player.go_on();
                 }
                 JobNews::Address(n, r) if n == self.address.number => {
                     self.address.busy = false;
@@ -1466,12 +1659,28 @@ impl Session {
         }
     }
 
-    /// "1080p · H.264 · 23.976 fps · vaapi", or the sound's codec.
+    /// What kind of HDR the video is, if it is.
+    fn hdr(&self) -> Option<String> {
+        let s = self.player.state();
+        if let Some(p) = s.video().and_then(|t| t.dolby_vision) {
+            return Some(format!("Dolby Vision {p}"));
+        }
+        match s.gamma.as_str() {
+            "pq" if s.bright_scenes => Some("HDR10+".into()),
+            "pq" => Some("HDR10".into()),
+            "hlg" => Some("HDR (HLG)".into()),
+            _ => None,
+        }
+    }
+
+    /// "1920×1080 · HDR10 · H.265 · 23.976 fps · VAAPI", or the sound's
+    /// codec.
     pub fn info(&self) -> String {
         let s = self.player.state();
         let mut parts = Vec::new();
         if s.has_video() && s.shape.height > 0 {
             parts.push(format!("{}×{}", s.shape.width, s.shape.height));
+            parts.extend(self.hdr());
             parts.push(s.video_codec.clone());
             if s.shape.fps > 0.0 {
                 parts.push(format!("{} fps", fps_label(s.shape.fps)));

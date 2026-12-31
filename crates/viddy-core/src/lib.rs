@@ -3,6 +3,9 @@
 //! crate and `viddy-player`, and hold no logic of their own beyond showing it.
 
 pub mod browse;
+pub mod camera;
+#[cfg(not(target_os = "android"))]
+pub mod disc;
 pub mod enhance;
 pub mod estimate;
 pub mod export;

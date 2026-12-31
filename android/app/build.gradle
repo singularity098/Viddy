@@ -118,11 +118,23 @@ android {
 configurations {
     mpv
 }
+// The one of them that has to be made: its libavfilter is empty.
+def avfilter = layout.buildDirectory.file("avfilter/${abi}/libavfilter.so")
+def buildAvfilter = tasks.register("buildAvfilter", Exec) {
+    inputs.files(configurations.mpv, "${rootDir}/build-avfilter.sh")
+    outputs.file(avfilter)
+    doFirst {
+        commandLine "${rootDir}/build-avfilter.sh", configurations.mpv.singleFile, abi, avfilter.get().asFile
+    }
+}
 def unpackMpv = tasks.register("unpackMpv", Sync) {
     inputs.property("abi", abi)
     from({ zipTree(configurations.mpv.singleFile) }) {
         include "jni/${abi}/*.so"
-        exclude "**/libplayer.so"
+        exclude "**/libplayer.so", "**/libavfilter.so"
+    }
+    from(buildAvfilter) {
+        into "jni/${abi}"
     }
     eachFile { path = path.replaceFirst("^jni/", "") }
     includeEmptyDirs = false

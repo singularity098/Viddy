@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver};
 use std::time::{Duration, Instant};
 use viddy_core::browse::{self, Entry};
+use viddy_core::disc;
 use viddy_core::formats::Kind;
 use viddy_core::process::Cancel;
 use viddy_core::time;
@@ -139,10 +140,10 @@ impl App {
         else {
             return;
         };
-        if e.kind == Kind::Folder {
+        if e.kind == Kind::Folder && !disc::is_folder(&e.path) {
             self.navigate(&e.path, true);
         } else {
-            self.play(&e.path);
+            self.play_any(&e.path);
             let ui = self.ui();
             if ui.get_left_pos() > 0.0 {
                 ui.invoke_close_left();

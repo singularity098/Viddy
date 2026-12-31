@@ -40,6 +40,7 @@ fn watch(p: &mut Player, secs: f64, (a, b): (f64, f64)) -> Seen {
     let (mut last, mut at) = (Instant::now(), p.state().position);
     while start.elapsed().as_secs_f64() < secs {
         seen.events.extend(p.poll());
+        p.go_on();
         let now = p.state().position;
         if now != at {
             assert!(now > a && now < b + 0.1, "{now}");
@@ -61,6 +62,7 @@ fn until(p: &mut Player, what: &str, done: impl Fn(&Player) -> bool) {
             p.state()
         );
         assert_eq!(p.poll().iter().find(|e| **e != Event::Loaded), None);
+        p.go_on();
         std::thread::sleep(Duration::from_millis(5));
     }
 }

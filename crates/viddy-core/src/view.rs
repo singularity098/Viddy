@@ -3,6 +3,7 @@
 //! camera saw, to look around in. A shader (`shaders/view.glsl`) draws it;
 //! here is where one looks, and what a video's name says of its kind.
 
+use crate::camera::Lenses;
 use std::f64::consts::PI;
 
 /// Where the two eyes' pictures are in the frame.
@@ -44,10 +45,14 @@ pub enum Projection {
     Cube,
     /// YouTube's: the same with even angles.
     EvenCube,
+    /// The same as a GoPro Max writes it.
+    GoProMax,
+    /// The circles of an Insta360's two lenses, beside each other.
+    TwoFisheyes,
 }
 
 impl Projection {
-    pub const ALL: [Projection; 9] = [
+    pub const ALL: [Projection; 11] = [
         Projection::Flat,
         Projection::Half,
         Projection::Whole,
@@ -57,6 +62,8 @@ impl Projection {
         Projection::Fisheye220,
         Projection::Cube,
         Projection::EvenCube,
+        Projection::GoProMax,
+        Projection::TwoFisheyes,
     ];
     pub fn label(self) -> &'static str {
         match self {
@@ -69,6 +76,8 @@ impl Projection {
             Projection::Fisheye220 => "Fisheye 220° (MKX220, VRCA220)",
             Projection::Cube => "Cube map 360° (3×2)",
             Projection::EvenCube => "YouTube's cube map 360° (EAC)",
+            Projection::GoProMax => "GoPro Max 360° (.360)",
+            Projection::TwoFisheyes => "Insta360 360° (.insv)",
         }
     }
     /// As the shader calls it, and how far around it reaches (degrees).
@@ -83,6 +92,8 @@ impl Projection {
             Projection::Fisheye220 => (2, 220.0),
             Projection::Cube => (3, 360.0),
             Projection::EvenCube => (4, 360.0),
+            Projection::TwoFisheyes => (5, 360.0),
+            Projection::GoProMax => (6, 360.0),
         }
     }
 }
@@ -145,6 +156,8 @@ pub struct View {
     /// How far the picture is moved, in its own (zoomed) widths and heights.
     pub pan: (f64, f64),
     pub three_d: ThreeD,
+    /// Those of an Insta360's file.
+    pub lenses: Lenses,
     /// Right and up, in radians.
     pub yaw: f64,
     pub pitch: f64,
@@ -158,6 +171,7 @@ impl Default for View {
             zoom: 1.0,
             pan: (0.0, 0.0),
             three_d: ThreeD::default(),
+            lenses: Lenses::default(),
             yaw: 0.0,
             pitch: 0.0,
             angle: ANGLE,
@@ -185,6 +199,7 @@ impl View {
     pub fn reset(&mut self) {
         *self = View {
             three_d: self.three_d,
+            lenses: self.lenses,
             ..View::default()
         };
     }
@@ -264,7 +279,11 @@ impl View {
     pub fn look(&mut self, right: f64, up: f64) {
         self.pitch = (self.pitch + up).clamp(-PI / 2.0, PI / 2.0);
         self.yaw += right;
-        let (_, around) = self.three_d.projection.shader();
+        let two = self.three_d.projection == Projection::TwoFisheyes;
+        let around = match self.lenses.only {
+            Some(_) if two => 200.0,
+            _ => self.three_d.projection.shader().1,
+        };
         if around >= 360.0 {
             self.yaw = (self.yaw + PI).rem_euclid(2.0 * PI) - PI;
         } else {
@@ -338,11 +357,58 @@ impl View {
         for (name, v) in values {
             out += &format!(",view_{name}={v:.7}");
         }
+        if kind == 6 {
+            out += &format!(",view_twice={:.7}", twice(s.aspect * h / w));
+        }
         out
+    }
+
+    /// The shader, with what the lenses of this file are like. (mpv takes
+    /// only so many values while it runs; these stay the same.)
+    pub fn shader(&self) -> String {
+        let only = self.lenses.only.map_or(0, |i| i + 1);
+        let mut out = format!("const int ONLY = {only};\n");
+        let list = |v: &[f64]| {
+            let v: Vec<String> = v.iter().map(|v| format!("{v:.8}")).collect();
+            format!("vec{}({})", v.len(), v.join(", "))
+        };
+        // (Seen alone, the one that looks back is what lies ahead.)
+        let flip = if only == 1 { -1.0 } else { 1.0 };
+        let ahead = |v: [f64; 3]| list(&[v[0] * flip, v[1], v[2] * flip]);
+        for (i, l) in self.lenses.both.iter().enumerate() {
+            out += &format!("const float XI_{i} = {:.8};\n", l.xi);
+            for (name, kind, v) in [
+                ("FOCAL", 2, list(&l.focal)),
+                ("MIDDLE", 2, list(&l.center)),
+                ("RADIAL", 3, list(&l.radial)),
+                ("TANGENTIAL", 2, list(&l.tangential)),
+                ("RIGHT", 3, ahead(l.right)),
+                ("DOWN", 3, ahead(l.down)),
+            ] {
+                out += &format!("const vec{kind} {name}_{i} = {v};\n");
+            }
+        }
+        let (before, rest) = SHADER.split_once("// LENSES\n").unwrap();
+        let (_, after) = rest.split_once("// END\n").unwrap();
+        format!("{before}{out}{after}")
     }
 }
 
-pub const SHADER: &str = include_str!("../shaders/view.glsl");
+/// The side faces of a GoPro Max's picture have a strip in their middle
+/// twice, where two pieces were put together: how wide it is, in heights of
+/// a face. `aspect` is that of both of its videos, one above the other.
+fn twice(aspect: f64) -> f64 {
+    // (Each is so much wider than high: two sides, and a square between.)
+    let wide = aspect * 2.0;
+    // At 4096×1344 the sides are squeezed besides.
+    if (wide - 4096.0 / 1344.0).abs() < 0.005 {
+        64.0 / 1344.0
+    } else {
+        ((wide - 1.0) / 2.0 - 1.0).clamp(0.0, 0.2)
+    }
+}
+
+const SHADER: &str = include_str!("../shaders/view.glsl");
 
 /// What kind of 3D a video is, by its name, its frame's shape and what the
 /// file says (Matroska's stereo mode, as mpv calls it: "sbs2l"); and whether
@@ -597,9 +663,56 @@ mod tests {
     /// Every value given is one the shader has.
     #[test]
     fn the_shader_takes_the_options() {
-        for o in View::default().shader_options(&HD).split(',') {
-            let name = o.split('=').next().unwrap();
-            assert!(SHADER.contains(&format!("//!PARAM {name}\n")), "{name}");
+        for p in Projection::ALL {
+            let mut v = View::default();
+            v.three_d.on = true;
+            v.three_d.projection = p;
+            for o in v.shader_options(&HD).split(',') {
+                let name = o.split('=').next().unwrap();
+                assert!(SHADER.contains(&format!("//!PARAM {name}\n")), "{name}");
+            }
+            let most = format!(
+                "//!MAXIMUM {}\n",
+                Projection::ALL.map(|p| p.shader().0).iter().max().unwrap()
+            );
+            assert!(SHADER.contains(&most));
         }
+        // (mpv takes no more of them.)
+        assert!(SHADER.matches("//!PARAM ").count() <= 16);
+    }
+
+    #[test]
+    fn what_a_gopro_has_twice() {
+        for (w, h, strip) in [
+            (4096.0, 1344.0, 64.0),
+            (2272.0, 736.0, 32.0),
+            (5888.0, 1920.0, 64.0),
+        ] {
+            assert!((twice(w / h / 2.0) * h - strip).abs() < 1e-6, "{w}");
+        }
+    }
+
+    #[test]
+    fn half_a_sphere_ends() {
+        let mut v = View::default();
+        v.three_d.on = true;
+        v.three_d.projection = Projection::TwoFisheyes;
+        v.look(3.0, 0.0);
+        assert!((v.yaw - 3.0).abs() < 1e-9);
+        v.lenses.only = Some(0);
+        v.reset();
+        v.look(3.0, 0.0);
+        assert!((v.yaw.to_degrees() - 100.0).abs() < 1e-9);
+        let code = v.shader();
+        assert!(code.contains("const int ONLY = 1;"));
+        assert!(code.contains("const vec3 RIGHT_0 = vec3(1.00000000, 0.00000000, -0.00000000);"));
+        // As it is written in the file, but for that.
+        let words = |s: &str| {
+            let names = s.lines().filter(|l| l.starts_with("const "));
+            names
+                .map(|l| l.split(' ').take(3).collect())
+                .collect::<Vec<String>>()
+        };
+        assert_eq!(words(&code), words(SHADER));
     }
 }

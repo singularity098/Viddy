@@ -21,6 +21,8 @@ pub struct Stream {
     pub cover: bool,
     /// Bits a second, 0 when not told.
     pub bit_rate: f64,
+    /// Dolby Vision without a usual picture in it, but in its own colours.
+    pub own_colours: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -108,6 +110,14 @@ fn parse(v: &Value) -> Result<Probe> {
                 .is_some_and(|p| p.contains("10") || p.contains("12")),
             cover: s["disposition"]["attached_pic"].as_i64() == Some(1),
             bit_rate: number(&s["bit_rate"]),
+            own_colours: s["side_data_list"].as_array().is_some_and(|l| {
+                l.iter().any(|d| {
+                    d["dv_profile"].is_u64()
+                        && d["dv_bl_signal_compatibility_id"].as_u64() == Some(0)
+                        // (Of these every one has a usual picture, whatever it says.)
+                        && !matches!(d["dv_profile"].as_u64(), Some(4 | 7))
+                })
+            }),
         })
         .collect();
     Ok(Probe {

@@ -39,6 +39,7 @@ fn chosen(p: &mut Player, file: &Path) -> (String, String) {
     let mut settled = None;
     while start.elapsed() < Duration::from_secs(8) {
         p.poll();
+        p.go_on();
         if p.state().loaded && p.state().of("sub").count() == 2 {
             // (The tracks are chosen a moment after they are known.)
             let at = *settled.get_or_insert_with(Instant::now);
@@ -66,6 +67,7 @@ fn speaks_the_language_wanted() {
             filters: true,
             rife: false,
             compute: true,
+            dolby_vision: false,
         },
         shader_dir: dir.path().join("shaders"),
         hardware_decoding: false,
