@@ -658,6 +658,14 @@ impl App {
             a.session.set_volume(v);
             a.sync_now();
         });
+        let weak = ui.as_weak();
+        ui.on_show_pointer(move |show| {
+            use slint::winit_030::WinitWindowAccessor;
+            if let Some(ui) = weak.upgrade() {
+                ui.window()
+                    .with_winit_window(|w| w.set_cursor_visible(show));
+            }
+        });
         watch_window(ui);
         ui.window().on_close_requested({
             let weak = Rc::downgrade(app);
@@ -1603,6 +1611,7 @@ fn watch_window(ui: &MainWindow) {
                 CURSOR.with(|c| c.set(cursor));
                 ui.invoke_pointer_moved(cursor.0, cursor.1);
             }
+            WindowEvent::CursorLeft { .. } => ui.invoke_pointer_left(),
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
                 button,

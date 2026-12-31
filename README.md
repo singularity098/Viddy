@@ -139,6 +139,9 @@ mpv, FFmpeg and yt-dlp are inside the other two.
 | Ctrl with + − 0 | larger, smaller, usual text and controls |
 | Ctrl+, | settings |
 
+The mouse pointer goes from a playing video once it has rested on the picture
+for a second, and comes back when the mouse moves.
+
 ### Touch (Android)
 
 A video fills the screen, black around it. The controls are hidden while it
@@ -153,6 +156,7 @@ Double-tap the left or right third for 10 seconds back or on, the middle for
 fullscreen; swipe from the sides for the browser and the settings.
 Leave Viddy while a video plays, and it goes on in a small window
 (picture-in-picture); close that, and it pauses.
+With a mouse, its pointer goes from a playing video once it has rested a second.
 
 ## Online videos
 

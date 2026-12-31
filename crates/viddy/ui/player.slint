@@ -617,6 +617,8 @@ export component VideoArea inherits Rectangle {
     callback moved;
     callback scrolled(float);
     in property <bool> hide-pointer;
+    // What is drawn over the picture goes with the fullscreen bar.
+    in property <bool> hide-overlays;
     background: Now.has-frame && Now.open ? black : transparent;
     if Now.open && Now.has-frame: Image {
         width: 100%;
@@ -708,7 +710,7 @@ export component VideoArea inherits Rectangle {
         }
     }
     // How near one is; a click goes back.
-    if Look.movable && Now.has-frame && !root.hide-pointer: Rectangle {
+    if Look.movable && Now.has-frame && !root.hide-overlays: Rectangle {
         x: root.width - self.width - 30px;
         y: 14px;
         width: near.preferred-width + 28px;
