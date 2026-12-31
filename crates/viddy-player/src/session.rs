@@ -19,7 +19,7 @@ use viddy_core::probe::{Probe, Stream};
 use viddy_core::process::Cancel;
 use viddy_core::settings::{ReplayGain, Resume, Settings};
 use viddy_core::view::{self, Layout, Projection, ThreeD, View};
-use viddy_core::{browse, formats, lang, subs, time};
+use viddy_core::{browse, formats, lang, subs, time, ttml};
 
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
@@ -104,6 +104,8 @@ enum JobNews {
     /// What it says, and whether that is the last word.
     Estimate(u32, String, bool),
     Done(i32, Result<(PathBuf, Option<String>), String>),
+    /// Subtitles converted for the video with this id.
+    Subtitle(String, Subtitle, Result<PathBuf, String>),
     #[cfg_attr(target_os = "android", allow(dead_code))]
     Caps(Caps, Option<String>),
 }
@@ -695,14 +697,18 @@ impl Session {
         let Some(c) = &self.current else {
             return out;
         };
+        let is_added = |from: &str, ttml: bool| match ttml {
+            true => added.contains(&ttml::converted(from).to_string_lossy().as_ref()),
+            false => added.contains(&from),
+        };
         for f in c.path.iter().flat_map(|p| subs::find(p)) {
-            if !added.contains(&f.to_string_lossy().as_ref()) {
+            if !is_added(&f.to_string_lossy(), ttml::is_ttml(&f)) {
                 let name = f.file_name().unwrap_or_default().to_string_lossy();
                 out.push((name.into_owned(), SubItem::File(f)));
             }
         }
         for s in &c.online_subs {
-            if !added.contains(&s.url.as_str()) {
+            if !is_added(&s.url, s.ttml) {
                 let auto = if s.auto { " (automatic)" } else { "" };
                 out.push((format!("{}{auto}", s.label), SubItem::Online(s.clone())));
             }
@@ -720,8 +726,23 @@ impl Session {
             None => self.player.select("sub", None),
             Some((_, SubItem::Track(id))) => self.player.select("sub", Some(id)),
             Some((_, SubItem::File(f))) => self.add_subtitle_file(&f),
+            Some((label, SubItem::Online(s))) if s.ttml => {
+                self.convert_online(Subtitle { label, ..s });
+            }
             Some((label, SubItem::Online(s))) => self.player.add_subtitle(&s.url, &label, &s.lang),
         }
+    }
+
+    /// Fetched and converted in the background, then shown.
+    fn convert_online(&self, s: Subtitle) {
+        let Some(c) = &self.current else { return };
+        let (id, headers) = (c.id.clone(), c.source.headers.clone());
+        let (tx, wake) = (self.news_tx.clone(), self.wake.clone());
+        std::thread::spawn(move || {
+            let r = ttml::convert_url(&s.url, &headers).map_err(|e| format!("{e:#}"));
+            let _ = tx.send(JobNews::Subtitle(id, s, r));
+            wake();
+        });
     }
 
     pub fn add_subtitle_file(&mut self, path: &Path) {
@@ -729,7 +750,23 @@ impl Session {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        self.player.add_subtitle(&path.to_string_lossy(), &name, "");
+        let made = match ttml::is_ttml(path) {
+            true => ttml::convert_file(path).map_err(|e| format!("{e:#}")),
+            false => Ok(path.to_path_buf()),
+        };
+        match made {
+            Ok(p) => self.player.add_subtitle(&p.to_string_lossy(), &name, ""),
+            Err(e) => {
+                let s = Subtitle {
+                    label: name,
+                    ..Subtitle::default()
+                };
+                let id = self.current.as_ref().map(|c| c.id.clone());
+                let _ = self
+                    .news_tx
+                    .send(JobNews::Subtitle(id.unwrap_or_default(), s, Err(e)));
+            }
+        }
     }
 
     pub fn sounds(&self) -> Vec<String> {
@@ -1360,6 +1397,21 @@ impl Session {
                     }
                 }
                 JobNews::Address(..) => {}
+                JobNews::Subtitle(id, s, r) => {
+                    // (Not for a video opened since.)
+                    if self.current.as_ref().is_some_and(|c| c.id == id) {
+                        match r {
+                            Ok(p) => {
+                                let p = p.to_string_lossy();
+                                self.player.add_subtitle(&p, &s.label, &s.lang);
+                            }
+                            Err(e) => out.push(Notice::Toast(
+                                format!("{} can't be shown: {e}", s.label),
+                                true,
+                            )),
+                        }
+                    }
+                }
                 JobNews::Estimate(n, text, last) if n == self.estimate.number => {
                     self.estimate.text = text;
                     self.estimate.busy = !last;

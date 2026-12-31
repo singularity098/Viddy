@@ -2,6 +2,7 @@
 <!-- Viddy's icons for every kind of video it opens (formats::VIDEO and
      PLAYLIST): for the types the system knows, and as types of their own for
      those it does not (raw streams, say), or lumps together (M4V, MTS, VOB).
+     Not .avif: most are photos, and keep their own icon.
      A test in viddy-core's formats.rs looks that none is missing. -->
 <mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
   <mime-type type="video/x-matroska">
@@ -15,6 +16,7 @@
   <mime-type type="video/mp4">
     <icon name="viddy-mp4"/>
     <glob pattern="*.mp4" weight="50"/>
+    <glob pattern="*.lrv" weight="50"/>
   </mime-type>
   <mime-type type="video/vnd.avi">
     <icon name="viddy-avi"/>
@@ -44,10 +46,6 @@
   <mime-type type="video/x-flv">
     <icon name="viddy-flv"/>
     <glob pattern="*.flv" weight="50"/>
-  </mime-type>
-  <mime-type type="application/vnd.adobe.flash.movie">
-    <icon name="viddy-flv"/>
-    <glob pattern="*.swf" weight="50"/>
   </mime-type>
   <mime-type type="video/mpeg">
     <icon name="viddy-mpg"/>
@@ -99,6 +97,10 @@
     <glob pattern="*.mjpeg" weight="50"/>
     <glob pattern="*.mjpg" weight="50"/>
   </mime-type>
+  <mime-type type="video/mj2">
+    <icon name="viddy-mj2"/>
+    <glob pattern="*.mj2" weight="50"/>
+  </mime-type>
   <mime-type type="image/gif">
     <icon name="viddy-gif"/>
     <glob pattern="*.gif" weight="50"/>
@@ -110,7 +112,6 @@
   <mime-type type="video/vnd.radgamettools.bink">
     <icon name="viddy-bik"/>
     <glob pattern="*.bik" weight="50"/>
-    <glob pattern="*.bk2" weight="50"/>
   </mime-type>
   <mime-type type="video/vnd.radgamettools.smacker">
     <icon name="viddy-bik"/>
@@ -169,6 +170,14 @@
     <icon name="viddy-m4v"/>
     <glob pattern="*.m4v" weight="60"/>
   </mime-type>
+  <mime-type type="video/x-viddy-360">
+    <comment>360° camera video</comment>
+    <sub-class-of type="video/mp4"/>
+    <generic-icon name="video-x-generic"/>
+    <icon name="viddy-360"/>
+    <glob pattern="*.insv" weight="60"/>
+    <glob pattern="*.360" weight="60"/>
+  </mime-type>
   <mime-type type="video/x-viddy-f4v">
     <comment>Flash MP4 video</comment>
     <sub-class-of type="video/mp4"/>
@@ -192,6 +201,12 @@
     <icon name="viddy-vob"/>
     <glob pattern="*.vob" weight="60"/>
     <glob pattern="*.evo" weight="60"/>
+  </mime-type>
+  <mime-type type="video/x-viddy-dav">
+    <comment>Security camera video</comment>
+    <generic-icon name="video-x-generic"/>
+    <icon name="viddy-dav"/>
+    <glob pattern="*.dav" weight="50"/>
   </mime-type>
   <mime-type type="video/x-viddy-recorded">
     <comment>Recorded TV</comment>

@@ -16,6 +16,10 @@ app="$prefix/lib/viddy"
 refresh() {
   command -v update-mime-database >/dev/null && update-mime-database "$share/mime" || true
   command -v update-desktop-database >/dev/null && update-desktop-database "$share/applications" 2>/dev/null || true
+  # KDE's list of programs and what they open.
+  for k in kbuildsycoca6 kbuildsycoca5; do
+    command -v "$k" >/dev/null && "$k" >/dev/null 2>&1 || true
+  done
   command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q -t -f "$share/icons/hicolor" 2>/dev/null || true
 }
 

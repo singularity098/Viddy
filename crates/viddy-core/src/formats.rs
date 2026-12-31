@@ -2,13 +2,15 @@
 
 use std::path::Path;
 
-/// Everything FFmpeg plays under a name people use.
+/// Everything FFmpeg plays under a name people use. (Not .bk2, Bink 2, which
+/// it has no decoder for, nor .swf, of which it plays only videos put in it.)
 pub const VIDEO: &[&str] = &[
     "mkv", "mk3d", "mp4", "m4v", "mov", "qt", "webm", "avi", "divx", "wmv", "asf", "flv", "f4v",
     "mpg", "mpeg", "mpe", "m1v", "m2v", "mpv", "vob", "evo", "ts", "m2ts", "mts", "m2t", "tp",
     "trp", "3gp", "3g2", "ogv", "ogm", "rm", "rmvb", "h264", "264", "avc", "h265", "265", "hevc",
     "h266", "266", "vvc", "av1", "ivf", "obu", "y4m", "mxf", "gxf", "dv", "dif", "nut", "nsv",
-    "wtv", "dvr-ms", "bik", "bk2", "smk", "roq", "amv", "mjpeg", "mjpg", "swf", "gif", "apng",
+    "wtv", "dvr-ms", "bik", "smk", "roq", "amv", "mjpeg", "mjpg", "mj2", "insv", "360", "lrv",
+    "dav", "gif", "apng", "avif",
 ];
 
 pub const AUDIO: &[&str] = &[
@@ -93,8 +95,13 @@ mod tests {
         let entry = read("packaging/linux/viddy.desktop");
         let android = read("android/app/src/main/AndroidManifest.xml");
         for e in VIDEO.iter().chain(PLAYLIST) {
-            assert!(types.contains(&format!("\"*.{e}\"")), "no type: {e}");
             assert!(android.contains(&format!("\".*\\\\.{e}\"")), "Android: {e}");
+            // Most are photos: they are offered Viddy, but keep their icon.
+            if *e == "avif" {
+                assert!(entry.contains("image/avif;"));
+                continue;
+            }
+            assert!(types.contains(&format!("\"*.{e}\"")), "no type: {e}");
         }
         for t in types.split("<mime-type type=\"").skip(1) {
             let (name, rest) = t.split_once('"').unwrap();
@@ -110,6 +117,58 @@ mod tests {
                 assert!(dir.join(format!("png/{size}/{icon}.png")).exists());
             }
         }
+    }
+
+    /// What KDE's Default Applications page makes a video player the default
+    /// for (Plasma 6.6's componentchooservideoplayer.cpp). It lists programs of
+    /// the category Video, and warns of each type they do not name.
+    #[test]
+    fn can_be_the_default_in_kde() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let entry = std::fs::read_to_string(root.join("packaging/linux/viddy.desktop")).unwrap();
+        let list = |key: &str| -> Vec<&str> {
+            let line = entry.lines().find_map(|l| l.strip_prefix(key)).unwrap();
+            line.split(';').collect()
+        };
+        assert!(list("Categories=").contains(&"Video"));
+        let types = list("MimeType=");
+        for t in [
+            "3gp",
+            "3gpp",
+            "3gpp2",
+            "avi",
+            "divx",
+            "dv",
+            "fli",
+            "flv",
+            "mp2t",
+            "mp4",
+            "mp4v-es",
+            "mpeg",
+            "msvideo",
+            "ogg",
+            "quicktime",
+            "vnd.divx",
+            "vnd.mpegurl",
+            "vnd.rn-realvideo",
+            "webm",
+            "x-avi",
+            "x-flv",
+            "x-m4v",
+            "x-matroska",
+            "x-mpeg2",
+            "x-ms-asf",
+            "x-msvideo",
+            "x-ms-wmv",
+            "x-ms-wmx",
+            "x-ogm",
+            "x-ogm+ogg",
+            "x-theora",
+            "x-theora+ogg",
+        ] {
+            assert!(types.contains(&format!("video/{t}").as_str()), "{t}");
+        }
+        assert!(types.contains(&"application/x-matroska"));
     }
 
     #[test]

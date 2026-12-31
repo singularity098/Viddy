@@ -25,10 +25,13 @@ pub fn hand_over(dir: &Path, paths: &[PathBuf]) -> bool {
     let cwd = std::env::current_dir().unwrap_or_default();
     let mut msg = format!("{token}\n");
     for p in paths {
-        // (An address is whole as it is.)
-        let p = match viddy_core::formats::is_url(&p.to_string_lossy()) {
-            true => p.clone(),
-            false => cwd.join(p),
+        // (An address is whole as it is, and so are the file:// ones some
+        // desktops open files with.)
+        let text = p.to_string_lossy();
+        let p = if viddy_core::formats::is_url(&text) || text.starts_with("file://") {
+            p.clone()
+        } else {
+            cwd.join(p)
         };
         msg.push_str(&encode(&p));
         msg.push('\n');
@@ -252,11 +255,13 @@ mod tests {
             let (s, _) = listener.accept().unwrap();
             receive(s, "t0k")
         });
-        assert!(hand_over(&dir, &[PathBuf::from("/a/b.mkv")]));
-        assert_eq!(
-            server.join().unwrap(),
-            Some(vec![PathBuf::from("/a/b.mkv")])
-        );
+        // (Neither may be taken for a name in the current folder.)
+        let sent = vec![
+            PathBuf::from("/a/b.mkv"),
+            PathBuf::from("file:///a/b%20c.mkv"),
+        ];
+        assert!(hand_over(&dir, &sent));
+        assert_eq!(server.join().unwrap(), Some(sent));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

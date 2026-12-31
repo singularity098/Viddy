@@ -20,6 +20,14 @@ Files are named `Viddy-<version>-<platform>-<architecture>`:
 - **Linux** (`…-linux-x86_64.tar.gz`; glibc 2.35 or newer): unpack it and run
   `./viddy`. `./install.sh` adds the menu entry, the `viddy` command, the file
   types and their icons (`./install.sh --uninstall` takes them away again).
+  To make it the default in KDE Plasma 6: *System Settings › Default
+  Applications › Video player*. That page leaves out the rarer types; this
+  takes them as well:
+
+      xdg-mime default viddy.desktop application/mxf application/vnd.ms-asf \
+        application/vnd.rn-realmedia \
+        $(grep -o 'video/[^;]*' ~/.local/share/applications/viddy.desktop)
+
 - **Android** 8 or newer (`…-android-arm64.apk`).
 
 mpv, FFmpeg and yt-dlp are inside both packages.
@@ -27,13 +35,18 @@ mpv, FFmpeg and yt-dlp are inside both packages.
 ## What it does
 
 - **Plays** what FFmpeg does: MKV, MP4, WebM, MOV, AVI, WMV, FLV, MPEG, TS,
-  VOB, RealMedia, Ogg, MXF, Bink, GIF, raw H.264/H.265/H.266/AV1 and more (64
-  file name endings, listed in `crates/viddy-core/src/formats.rs`), and sound
-  files too. On Linux each has a type and one of 27 icons. Decoding is done by the graphics card where it can (VA-API and NVDEC, MediaCodec).
+  VOB, RealMedia, Ogg, MXF, Bink, GIF, raw H.264/H.265/H.266/AV1, the files of
+  360° and security cameras, and more (68 file name endings, listed in
+  `crates/viddy-core/src/formats.rs`), and sound files too. On Linux each kind
+  of video has a type and one of 30 icons (AVIF, mostly photos, keeps its own).
+  Decoding is done by the graphics card where it can (VA-API and NVDEC,
+  MediaCodec). Not Bink 2 (.bk2) or Flash animations (.swf), which FFmpeg
+  can't play.
 - **File browser** from the left edge: your folders, a filter, a search below
   the folder.
 - **Subtitles**: a button lists all there are (in the file, beside it, online,
   or from a file you choose), with their size and delay; also the sound tracks.
+  TTML (.ttml, .dfxp) is converted to SRT, without its colours and places.
 - **Enhancements**, changed while the video plays:
   - *Effects*: film grain, sharpening, hue, brightness, contrast, saturation,
     gamma, removal of colour bands, crop.

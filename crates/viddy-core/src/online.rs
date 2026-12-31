@@ -38,6 +38,8 @@ pub struct Subtitle {
     /// Made by a machine.
     pub auto: bool,
     pub url: String,
+    /// To be converted before the player can read it.
+    pub ttml: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -296,7 +298,7 @@ fn parse(v: &Value, url: &str, via: &str) -> Media {
             let Some(list) = list.as_array().filter(|_| lang != "live_chat") else {
                 continue;
             };
-            let best = ["vtt", "ass", "srt", "ttml"]
+            let best = ["vtt", "ass", "srt", "ttml", "dfxp"]
                 .iter()
                 .find_map(|e| list.iter().find(|s| s["ext"] == *e));
             let Some(s) = best.filter(|s| s["url"].is_string()) else {
@@ -308,6 +310,7 @@ fn parse(v: &Value, url: &str, via: &str) -> Media {
                 label: if name.is_empty() { lang.clone() } else { name },
                 auto,
                 url: text(&s["url"]),
+                ttml: matches!(s["ext"].as_str(), Some("ttml" | "dfxp")),
             });
         }
     };
