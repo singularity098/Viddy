@@ -1,6 +1,8 @@
 //! Fitting in on the desktop: which window system to use, the desktop entry
 //! that lets a Wayland compositor show Viddy's icon.
 
+use std::path::PathBuf;
+
 /// The id the window gives the window manager (Wayland app id, X11
 /// WM_CLASS); desktop entries and taskbars match it to `viddy.desktop`.
 pub const APP_ID: &str = "viddy";
@@ -46,16 +48,20 @@ fn window_attributes(
     }
 }
 
+pub fn data_home() -> Option<PathBuf> {
+    std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+}
+
 /// On Wayland a window has no icon of its own: the compositor shows the one
 /// of the desktop entry matching its app id. When no `viddy.desktop` is
 /// installed (an AppImage, or `cargo run`), one is written to the user's
 /// applications folder, with the icon beside it in the icon theme.
 fn install_desktop_entry() {
-    use std::path::PathBuf;
-    let data_home = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")));
-    let Some(data_home) = data_home else { return };
+    let Some(data_home) = data_home() else {
+        return;
+    };
     let data_dirs =
         std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".into());
     let installed = std::iter::once(data_home.clone())

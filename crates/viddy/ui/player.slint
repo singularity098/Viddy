@@ -28,6 +28,7 @@ export global Now {
     in property <bool> muted;
     in property <bool> repeat;
     in property <bool> close-at-end;
+    in property <bool> close-only-outside;
     // A/B repeat: where A and B are along the timeline (below 0: not set).
     in property <float> a: -1;
     in property <float> b: -1;
@@ -45,6 +46,7 @@ export global Now {
     callback toggle-mute;
     callback toggle-repeat;
     callback toggle-close-at-end;
+    callback toggle-close-only-outside;
     callback cycle-ab;
     // Speed (0.25 to 4, the pitch kept) and pitch (in semitones, the speed
     // kept).
@@ -241,6 +243,7 @@ export component AdjustPanel inherits Panel {
         }
         Row { text: "Repeat"; detail: "R"; Toggle { checked: Now.repeat; toggled => { Now.toggle-repeat(); } } }
         Row { text: "Close Viddy at the end"; detail: "When the video has played to its end"; Toggle { checked: Now.close-at-end; toggled => { Now.toggle-close-at-end(); } } }
+        Row { text: "Only if opened from outside"; detail: "Not a video picked in Viddy"; Toggle { enabled: Now.close-at-end; checked: Now.close-only-outside; toggled => { Now.toggle-close-only-outside(); } } }
         Rectangle { height: 4px; }
     }
 }
@@ -350,7 +353,7 @@ export component EnhancePanel inherits Panel {
         spacing: 6px;
         padding-right: 10px;
         Chip { text: "Effects"; selected: root.tab == 0; clicked => { root.tab = 0; } }
-        Chip { text: "AI"; selected: root.tab == 1; clicked => { root.tab = 1; } }
+        Chip { text: "Upscaling & motion"; selected: root.tab == 1; clicked => { root.tab = 1; } }
         Rectangle { horizontal-stretch: 1; }
         Text { text: Enhance.enabled ? "On" : "Off"; color: Theme.text-dim; font-size: Theme.font-small; vertical-alignment: center; }
         Toggle {
@@ -367,15 +370,15 @@ export component EnhancePanel inherits Panel {
             width: parent.visible-width;
             padding-right: 16px;
             alignment: start;
+            HorizontalLayout {
+                padding-bottom: 8px;
+                alignment: end;
+                BigButton { text: "Reset the effects"; clicked => { Enhance.reset-effects(); } }
+            }
             for e[i] in Enhance.effects: EffectRow {
                 effect: e;
                 changed(v) => { Enhance.set-effect(i, v); }
                 reset => { Enhance.reset-effect(i); }
-            }
-            HorizontalLayout {
-                padding-top: 8px;
-                alignment: end;
-                BigButton { text: "Reset the effects"; clicked => { Enhance.reset-effects(); } }
             }
         }
     }
@@ -414,7 +417,7 @@ export component EnhancePanel inherits Panel {
             Text { height: 40px; text: Enhance.status; color: Theme.text-dim; font-size: Theme.font-small; wrap: word-wrap; vertical-alignment: center; }
             HorizontalLayout {
                 alignment: end;
-                BigButton { text: "Turn the AI off"; clicked => { Enhance.reset-ai(); } }
+                BigButton { text: "Turn both off"; clicked => { Enhance.reset-ai(); } }
             }
         }
     }
@@ -466,7 +469,7 @@ export component VideoArea inherits Rectangle {
         spacing: 12px;
         HorizontalLayout {
             alignment: center;
-            Image { source: @image-url("../../../assets/viddy-icon.svg"); width: min(180px, root.height * 0.36); height: self.width; accessible-role: none; }
+            Image { source: Theme.icon; width: min(180px, root.height * 0.36); height: self.width; accessible-role: none; }
         }
         Text { text: "Viddy"; font-size: Theme.font-title + 6px; color: Theme.text; horizontal-alignment: center; }
         Text { text: "Open a file or an address, or drop one here"; color: Theme.text-dim; horizontal-alignment: center; }

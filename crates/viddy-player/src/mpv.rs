@@ -106,6 +106,8 @@ api! {
     set_option_string: fn(Handle, *const c_char, *const c_char) -> c_int;
     set_property_async: fn(Handle, u64, *const c_char, c_int, *mut c_void) -> c_int;
     set_property: fn(Handle, *const c_char, c_int, *mut c_void) -> c_int;
+    get_property_string: fn(Handle, *const c_char) -> *mut c_char;
+    free: fn(*mut c_void);
     command_async: fn(Handle, u64, *const *const c_char) -> c_int;
     observe_property: fn(Handle, u64, *const c_char, c_int) -> c_int;
     wait_event: fn(Handle, f64) -> *mut Event;

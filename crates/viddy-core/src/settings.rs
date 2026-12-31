@@ -6,9 +6,15 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+const VERSION: u32 = 1;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    /// Of these settings: what an older Viddy wrote is brought up to date
+    /// once (`load`). It wrote none itself.
+    #[serde(default)]
+    pub version: u32,
     /// Where the file browser starts, and the other folders it offers.
     pub video_dirs: Vec<PathBuf>,
     /// Which of them is home.
@@ -40,6 +46,9 @@ pub struct Settings {
     pub repeat: bool,
     /// Close Viddy when the video ends.
     pub close_at_end: bool,
+    /// But only one that was opened from outside Viddy: by a file manager,
+    /// another app, the command line.
+    pub close_only_outside: bool,
     pub hardware_decoding: bool,
     /// Android: a video plays on (its sound) with another app in front.
     pub play_in_background: bool,
@@ -62,6 +71,7 @@ impl Default for Settings {
                 .unwrap_or_else(|| u.home_dir().into())
         });
         Settings {
+            version: VERSION,
             video_dirs: video.into_iter().collect(),
             home: 0,
             show_all_files: false,
@@ -70,7 +80,7 @@ impl Default for Settings {
             browser_width: 480.0,
             volume: 0.8,
             muted: false,
-            theme: "Iris".into(),
+            theme: "Azure".into(),
             fullscreen: false,
             window_width: 1280,
             window_height: 800,
@@ -83,6 +93,7 @@ impl Default for Settings {
             resume: true,
             repeat: false,
             close_at_end: false,
+            close_only_outside: false,
             hardware_decoding: true,
             play_in_background: false,
             subtitle_size: 1.0,
@@ -140,6 +151,7 @@ impl Settings {
             }),
             Err(_) => Settings::default(),
         };
+        s.update();
         s.volume = if s.volume.is_finite() {
             s.volume.clamp(0.0, 1.0)
         } else {
@@ -149,6 +161,14 @@ impl Settings {
         s.window_width = s.window_width.clamp(300, 16_384);
         s.window_height = s.window_height.clamp(200, 16_384);
         s
+    }
+
+    fn update(&mut self) {
+        // Iris was the theme one had without choosing any.
+        if self.version < 1 && self.theme == "Iris" {
+            self.theme = "Azure".into();
+        }
+        self.version = VERSION;
     }
 
     pub fn save(&self) -> std::io::Result<()> {
@@ -242,9 +262,23 @@ mod tests {
     fn old_and_broken_settings_load() {
         let s: Settings = serde_json::from_str(r#"{"volume":0.5,"gone":1}"#).unwrap();
         assert_eq!(s.volume, 0.5);
-        assert_eq!(s.theme, "Iris");
+        assert_eq!(s.theme, "Azure");
         let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
         assert_eq!(back, s);
+    }
+
+    #[test]
+    fn the_old_default_theme_goes_once() {
+        let read = |t: &str| -> String {
+            let mut s: Settings = serde_json::from_str(t).unwrap();
+            s.update();
+            assert_eq!(s.version, VERSION);
+            s.theme
+        };
+        assert_eq!(read(r#"{"theme":"Iris"}"#), "Azure");
+        assert_eq!(read(r#"{"theme":"Moss"}"#), "Moss");
+        // Chosen since.
+        assert_eq!(read(r#"{"theme":"Iris","version":1}"#), "Iris");
     }
 
     #[test]

@@ -138,7 +138,7 @@ class PlaybackService : Service() {
     private fun build(): Notification {
         val playing = MediaBridge.state == PlayState.PLAYING
         val open = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java),
+            this, 0, Intent(this, ViddyActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val b = Notification.Builder(this, CHANNEL)

@@ -83,6 +83,35 @@ mod tests {
         assert_eq!(kind(Path::new("x")), Kind::Other);
     }
 
+    /// Every kind of video has a type and an icon on Linux, and is offered
+    /// Viddy on Android.
+    #[test]
+    fn none_without_type_or_icon() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let read = |p: &str| std::fs::read_to_string(root.join(p)).unwrap();
+        let types = read("packaging/linux/viddy-video.xml");
+        let entry = read("packaging/linux/viddy.desktop");
+        let android = read("android/app/src/main/AndroidManifest.xml");
+        for e in VIDEO.iter().chain(PLAYLIST) {
+            assert!(types.contains(&format!("\"*.{e}\"")), "no type: {e}");
+            assert!(android.contains(&format!("\".*\\\\.{e}\"")), "Android: {e}");
+        }
+        for t in types.split("<mime-type type=\"").skip(1) {
+            let (name, rest) = t.split_once('"').unwrap();
+            assert!(
+                entry.contains(&format!("{name};")),
+                "not in the entry: {name}"
+            );
+            let icon = rest.split_once("<icon name=\"viddy-").unwrap().1;
+            let icon = icon.split_once('"').unwrap().0;
+            let dir = root.join("assets/icons/file-icons");
+            assert!(dir.join(format!("svg/{icon}.svg")).exists(), "{icon}");
+            for size in [16, 32, 48, 64, 128, 256, 512] {
+                assert!(dir.join(format!("png/{size}/{icon}.png")).exists());
+            }
+        }
+    }
+
     #[test]
     fn urls() {
         assert!(is_url("https://example.com/watch?v=1"));

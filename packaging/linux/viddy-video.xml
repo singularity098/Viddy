@@ -1,45 +1,134 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Viddy's icons for the video types the system knows, and the types it does
-     not (raw streams), or lumps together (M4V, MTS, VOB). -->
+<!-- Viddy's icons for every kind of video it opens (formats::VIDEO and
+     PLAYLIST): for the types the system knows, and as types of their own for
+     those it does not (raw streams, say), or lumps together (M4V, MTS, VOB).
+     A test in viddy-core's formats.rs looks that none is missing. -->
 <mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
   <mime-type type="video/x-matroska">
     <icon name="viddy-mkv"/>
+    <glob pattern="*.mkv" weight="50"/>
   </mime-type>
   <mime-type type="video/x-matroska-3d">
     <icon name="viddy-mkv"/>
+    <glob pattern="*.mk3d" weight="50"/>
   </mime-type>
   <mime-type type="video/mp4">
     <icon name="viddy-mp4"/>
+    <glob pattern="*.mp4" weight="50"/>
+  </mime-type>
+  <mime-type type="video/vnd.avi">
+    <icon name="viddy-avi"/>
+    <glob pattern="*.avi" weight="50"/>
+    <glob pattern="*.divx" weight="50"/>
   </mime-type>
   <mime-type type="video/x-msvideo">
     <icon name="viddy-avi"/>
   </mime-type>
-  <mime-type type="video/vnd.avi">
-    <icon name="viddy-avi"/>
-  </mime-type>
   <mime-type type="video/quicktime">
     <icon name="viddy-mov"/>
+    <glob pattern="*.mov" weight="50"/>
+    <glob pattern="*.qt" weight="50"/>
   </mime-type>
   <mime-type type="video/webm">
     <icon name="viddy-webm"/>
+    <glob pattern="*.webm" weight="50"/>
   </mime-type>
   <mime-type type="video/x-ms-wmv">
     <icon name="viddy-wmv"/>
+    <glob pattern="*.wmv" weight="50"/>
+  </mime-type>
+  <mime-type type="application/vnd.ms-asf">
+    <icon name="viddy-wmv"/>
+    <glob pattern="*.asf" weight="50"/>
   </mime-type>
   <mime-type type="video/x-flv">
     <icon name="viddy-flv"/>
+    <glob pattern="*.flv" weight="50"/>
+  </mime-type>
+  <mime-type type="application/vnd.adobe.flash.movie">
+    <icon name="viddy-flv"/>
+    <glob pattern="*.swf" weight="50"/>
   </mime-type>
   <mime-type type="video/mpeg">
     <icon name="viddy-mpg"/>
+    <glob pattern="*.mpg" weight="50"/>
+    <glob pattern="*.mpeg" weight="50"/>
+    <glob pattern="*.mpe" weight="50"/>
+    <glob pattern="*.m1v" weight="50"/>
+    <glob pattern="*.m2v" weight="50"/>
+    <glob pattern="*.mpv" weight="50"/>
   </mime-type>
   <mime-type type="video/mp2t">
     <icon name="viddy-ts"/>
+    <glob pattern="*.ts" weight="50"/>
+    <glob pattern="*.tp" weight="50"/>
+    <glob pattern="*.trp" weight="50"/>
   </mime-type>
   <mime-type type="video/3gpp">
     <icon name="viddy-3gp"/>
+    <glob pattern="*.3gp" weight="50"/>
   </mime-type>
   <mime-type type="video/3gpp2">
     <icon name="viddy-3gp"/>
+    <glob pattern="*.3g2" weight="50"/>
+  </mime-type>
+  <mime-type type="video/ogg">
+    <icon name="viddy-ogv"/>
+    <glob pattern="*.ogv" weight="50"/>
+  </mime-type>
+  <mime-type type="video/x-ogm+ogg">
+    <icon name="viddy-ogv"/>
+    <glob pattern="*.ogm" weight="50"/>
+  </mime-type>
+  <mime-type type="application/vnd.rn-realmedia">
+    <icon name="viddy-rm"/>
+    <glob pattern="*.rm" weight="50"/>
+    <glob pattern="*.rmvb" weight="50"/>
+  </mime-type>
+  <mime-type type="application/mxf">
+    <icon name="viddy-mxf"/>
+    <glob pattern="*.mxf" weight="50"/>
+  </mime-type>
+  <mime-type type="video/dv">
+    <icon name="viddy-dv"/>
+    <glob pattern="*.dv" weight="50"/>
+    <glob pattern="*.dif" weight="50"/>
+  </mime-type>
+  <mime-type type="video/x-mjpeg">
+    <icon name="viddy-mjpg"/>
+    <glob pattern="*.mjpeg" weight="50"/>
+    <glob pattern="*.mjpg" weight="50"/>
+  </mime-type>
+  <mime-type type="image/gif">
+    <icon name="viddy-gif"/>
+    <glob pattern="*.gif" weight="50"/>
+  </mime-type>
+  <mime-type type="image/apng">
+    <icon name="viddy-gif"/>
+    <glob pattern="*.apng" weight="50"/>
+  </mime-type>
+  <mime-type type="video/vnd.radgamettools.bink">
+    <icon name="viddy-bik"/>
+    <glob pattern="*.bik" weight="50"/>
+    <glob pattern="*.bk2" weight="50"/>
+  </mime-type>
+  <mime-type type="video/vnd.radgamettools.smacker">
+    <icon name="viddy-bik"/>
+    <glob pattern="*.smk" weight="50"/>
+  </mime-type>
+  <mime-type type="video/x-nsv">
+    <icon name="viddy-video"/>
+    <glob pattern="*.nsv" weight="50"/>
+  </mime-type>
+  <mime-type type="application/vnd.apple.mpegurl">
+    <icon name="viddy-list"/>
+    <glob pattern="*.m3u8" weight="60"/>
+  </mime-type>
+  <mime-type type="application/dash+xml">
+    <comment>DASH stream</comment>
+    <generic-icon name="video-x-generic"/>
+    <icon name="viddy-list"/>
+    <glob pattern="*.mpd" weight="50"/>
   </mime-type>
   <mime-type type="video/x-viddy-h264">
     <comment>H.264 video</comment>
@@ -57,6 +146,14 @@
     <glob pattern="*.265" weight="50"/>
     <glob pattern="*.hevc" weight="50"/>
   </mime-type>
+  <mime-type type="video/x-viddy-h266">
+    <comment>H.266 video</comment>
+    <generic-icon name="video-x-generic"/>
+    <icon name="viddy-h266"/>
+    <glob pattern="*.h266" weight="50"/>
+    <glob pattern="*.266" weight="50"/>
+    <glob pattern="*.vvc" weight="50"/>
+  </mime-type>
   <mime-type type="video/x-viddy-av1">
     <comment>AV1 video</comment>
     <generic-icon name="video-x-generic"/>
@@ -71,6 +168,13 @@
     <generic-icon name="video-x-generic"/>
     <icon name="viddy-m4v"/>
     <glob pattern="*.m4v" weight="60"/>
+  </mime-type>
+  <mime-type type="video/x-viddy-f4v">
+    <comment>Flash MP4 video</comment>
+    <sub-class-of type="video/mp4"/>
+    <generic-icon name="video-x-generic"/>
+    <icon name="viddy-flv"/>
+    <glob pattern="*.f4v" weight="60"/>
   </mime-type>
   <mime-type type="video/x-viddy-mts">
     <comment>AVCHD video</comment>
@@ -87,5 +191,43 @@
     <generic-icon name="video-x-generic"/>
     <icon name="viddy-vob"/>
     <glob pattern="*.vob" weight="60"/>
+    <glob pattern="*.evo" weight="60"/>
+  </mime-type>
+  <mime-type type="video/x-viddy-recorded">
+    <comment>Recorded TV</comment>
+    <generic-icon name="video-x-generic"/>
+    <icon name="viddy-wmv"/>
+    <glob pattern="*.wtv" weight="50"/>
+    <glob pattern="*.dvr-ms" weight="50"/>
+  </mime-type>
+  <mime-type type="video/x-viddy-gxf">
+    <comment>GXF video</comment>
+    <generic-icon name="video-x-generic"/>
+    <icon name="viddy-mxf"/>
+    <glob pattern="*.gxf" weight="50"/>
+  </mime-type>
+  <mime-type type="video/x-viddy-y4m">
+    <comment>Uncompressed video</comment>
+    <generic-icon name="video-x-generic"/>
+    <icon name="viddy-y4m"/>
+    <glob pattern="*.y4m" weight="50"/>
+  </mime-type>
+  <mime-type type="video/x-viddy-roq">
+    <comment>id RoQ video</comment>
+    <generic-icon name="video-x-generic"/>
+    <icon name="viddy-bik"/>
+    <glob pattern="*.roq" weight="50"/>
+  </mime-type>
+  <mime-type type="video/x-viddy-nut">
+    <comment>NUT video</comment>
+    <generic-icon name="video-x-generic"/>
+    <icon name="viddy-video"/>
+    <glob pattern="*.nut" weight="50"/>
+  </mime-type>
+  <mime-type type="video/x-viddy-amv">
+    <comment>AMV video</comment>
+    <generic-icon name="video-x-generic"/>
+    <icon name="viddy-video"/>
+    <glob pattern="*.amv" weight="50"/>
   </mime-type>
 </mime-info>

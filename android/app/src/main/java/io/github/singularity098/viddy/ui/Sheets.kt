@@ -165,20 +165,26 @@ fun EnhanceSheet(store: Store, onClose: () -> Unit) {
         }
         TabRow(tab, containerColor = Color.Transparent) {
             Tab(tab == 0, { tab = 0 }, text = { Text("Effects") })
-            Tab(tab == 1, { tab = 1 }, text = { Text("AI") })
+            Tab(tab == 1, { tab = 1 }, text = { Text("Upscaling & motion") })
         }
         Column(
             Modifier
                 .verticalScroll(rememberScrollState())
                 .graphicsLayer(alpha = if (e.enabled) 1f else 0.5f)
                 .padding(vertical = 8.dp),
-        ) { if (tab == 0) Effects(store, e) else Ai(store, e) }
+        ) { if (tab == 0) Effects(store, e) else Scaling(store, e) }
     }
 }
 
 @Composable
 private fun Effects(store: Store, e: EnhanceState) {
     val look = LocalLook.current
+    val any = e.sliders.any { abs(it.value - it.rest) > 0.001f }
+    OutlinedButton(
+        onClick = { store.send { resetEffects() } },
+        Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+        enabled = any,
+    ) { Text("Reset the effects") }
     e.sliders.forEachIndexed { i, s ->
         val changed = abs(s.value - s.rest) > 0.001f
         // The finger's place, until the engine has caught up.
@@ -205,13 +211,10 @@ private fun Effects(store: Store, e: EnhanceState) {
             )
         }
     }
-    OutlinedButton(onClick = { store.send { resetEffects() } }, Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
-        Text("Reset the effects")
-    }
 }
 
 @Composable
-private fun Ai(store: Store, e: EnhanceState) {
+private fun Scaling(store: Store, e: EnhanceState) {
     @Composable
     fun options(all: List<OptionRow>, picked: Int, pick: (UInt) -> Unit) = all.forEachIndexed { i, o ->
         Choice(o.label, o.detail, i == picked, o.enabled) { pick(i.toUInt()) }

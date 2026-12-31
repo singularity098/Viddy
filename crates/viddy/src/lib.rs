@@ -3,6 +3,7 @@
 //! it.
 
 mod app;
+mod appicon;
 mod desktop;
 mod files;
 mod icons;
@@ -40,7 +41,7 @@ pub fn run(opts: StartOptions) -> anyhow::Result<()> {
                 return;
             };
             if let Some(p) = paths.first() {
-                a.open_external(p);
+                a.open_from_outside(p);
             }
         });
         single::listen(&dir)

@@ -17,6 +17,7 @@ use viddy_core::settings::{pitch_label, speed_label, Settings};
 use viddy_core::{formats, time};
 use viddy_player::session::{slider_at, slider_value, ExportChoices, JobState, Notice, Session};
 
+use crate::appicon;
 use crate::files::{tilde, Files};
 use crate::window::{self, WinPhase};
 use crate::{
@@ -55,6 +56,8 @@ pub struct App {
     at_start: Option<PathBuf>,
     export_dir: PathBuf,
     ytdlp: String,
+    /// The theme whose icon the window has.
+    icon_of: Option<i32>,
     /// What the panels last showed, to leave them be when nothing changed.
     shown: Shown,
 }
@@ -135,6 +138,7 @@ impl App {
             at_start: None,
             export_dir: PathBuf::new(),
             ytdlp: "Looking for its version…".into(),
+            icon_of: None,
             shown: Shown::default(),
         }));
         APP.with(|a| *a.borrow_mut() = Rc::downgrade(&app));
@@ -181,7 +185,7 @@ impl App {
     pub(crate) fn ready() {
         with_app(|a| {
             if let Some(p) = a.at_start.take() {
-                a.open_external(&p);
+                a.open_from_outside(&p);
             }
         });
     }
@@ -249,6 +253,10 @@ impl App {
             let v = !a.session.settings.close_at_end;
             a.set_flag("close-at-end", v)
         });
+        on!(app, n, on_toggle_close_only_outside, |a| {
+            let v = !a.session.settings.close_only_outside;
+            a.set_flag("close-only-outside", v)
+        });
         on!(app, n, on_cycle_ab, |a| {
             a.session.player.cycle_ab();
             a.sync_now()
@@ -266,7 +274,7 @@ impl App {
             a.toast(&t, false)
         });
         on!(app, n, on_open_file, |a| a.pick("open"));
-        on!(app, n, on_open_address, |a| a.show_address(""));
+        on!(app, n, on_open_address, |a| a.show_address("", false));
         on!(app, n, on_export, |a| a.show_export());
         {
             let weak = Rc::downgrade(app);
@@ -402,6 +410,7 @@ impl App {
 
         let x = ui.global::<Export>();
         on!(app, x, on_changed, |a| a.sync_export());
+        on!(app, x, on_closed, |a| a.session.forget_estimate());
         on!(app, x, on_choose_folder, |a| a.pick("export"));
         on!(app, x, on_start, |a| {
             let c = a.export_choices();
@@ -449,6 +458,7 @@ impl App {
                 a.session.settings.theme = n.to_string();
             }
             a.session.changed();
+            a.theme_icon();
             a.sync_prefs()
         });
         on!(app, p, on_update_ytdlp, |a| {
@@ -583,6 +593,8 @@ impl App {
         let theme = ui.global::<Theme>();
         let i = slint::Model::iter(&theme.get_names()).position(|n| n == s.theme.as_str());
         theme.set_index(i.unwrap_or(0) as i32);
+        self.theme_icon();
+        let s = &self.session.settings;
         // The window comes back as it was (its size and place, maximised or
         // fullscreen) once it is on screen: see `window_tick`. Its size is
         // set before it shows, too: otherwise Slint first sizes it to its
@@ -634,6 +646,19 @@ impl App {
         }
     }
 
+    /// The icon in the theme's colours. (The window has it from `tick` on.)
+    fn theme_icon(&mut self) {
+        let ui = self.ui();
+        let t = ui.global::<Theme>();
+        let paint = [t.get_paint_a(), t.get_paint_b(), t.get_paint_c()];
+        let name = slint::Model::row_data(&t.get_names(), t.get_index().max(0) as usize);
+        let name = name.unwrap_or_default();
+        let svg = appicon::svg(&name, paint);
+        t.set_icon(appicon::image(&svg));
+        self.icon_of = None;
+        appicon::put_in_menu(&name, &svg);
+    }
+
     fn opened(&mut self) {
         self.sync_now();
         self.sync_enhance();
@@ -646,12 +671,21 @@ impl App {
         }
     }
 
-    /// From the command line, a drop, another start: a file, a folder, an
-    /// address.
+    /// From the command line or another start: Viddy may be closed at the
+    /// end of these alone.
+    pub fn open_from_outside(&mut self, path: &Path) {
+        self.open_any(path, true);
+    }
+
+    /// From a drop or the system's picker: a file, a folder, an address.
     pub fn open_external(&mut self, path: &Path) {
+        self.open_any(path, false);
+    }
+
+    fn open_any(&mut self, path: &Path, outside: bool) {
         let text = path.to_string_lossy();
         if formats::is_url(&text) {
-            self.show_address(&text);
+            self.show_address(&text, outside);
             return;
         }
         let path = if text.starts_with("file://") {
@@ -664,14 +698,20 @@ impl App {
             self.ui().invoke_open_left();
         } else {
             self.play(&path);
+            if outside {
+                self.session.from_outside();
+            }
             self.reveal(&path);
         }
     }
 
     // ------------------------------------------------------------ dialogs
 
-    fn show_address(&mut self, url: &str) {
+    fn show_address(&mut self, url: &str, outside: bool) {
         self.session.forget_address();
+        if outside {
+            self.session.address_from_outside();
+        }
         let ui = self.ui();
         let d = ui.global::<Address>();
         d.set_url(ss(url));
@@ -741,7 +781,7 @@ impl App {
         if let Some((a, b)) = self.session.ab_range() {
             x.set_range_text(ss(format!("{} to {}", time::clock(a), time::clock(b))));
         }
-        x.set_enhancements(ss(self.session.export_summary()));
+        x.set_enhance(c.enhance);
         self.export_dir = c.dir;
         self.sync_export();
         x.set_shown(true);
@@ -753,6 +793,7 @@ impl App {
         let i = |v: i32| v.max(0) as usize;
         ExportChoices {
             encode: x.get_encode(),
+            enhance: x.get_enhance(),
             container: i(x.get_container()),
             codec: i(x.get_codec()),
             quality: i(x.get_quality()),
@@ -776,7 +817,9 @@ impl App {
         x.set_ext(ss(c.container().ext()));
         x.set_sound_only(c.container().audio_only());
         x.set_folder(ss(tilde(&c.dir)));
+        x.set_enhancements(ss(self.session.export_summary(c.enhance)));
         x.set_problem(ss(self.session.export_problem(&c).unwrap_or_default()));
+        x.set_estimate(ss(self.session.estimate(&c)));
     }
 
     /// The system's picker: "open", "subtitle", or a folder ("video",
@@ -852,6 +895,7 @@ impl App {
             "hover-opens" => s.hover_opens_browser = v,
             "resume" => s.resume = v,
             "close-at-end" => s.close_at_end = v,
+            "close-only-outside" => s.close_only_outside = v,
             "native-wayland" => s.native_wayland = v,
             "single-instance" => s.single_instance = v,
             "hardware" => {
@@ -881,6 +925,9 @@ impl App {
         p.set_resume(s.resume);
         p.set_close_at_end(s.close_at_end);
         ui.global::<Now>().set_close_at_end(s.close_at_end);
+        p.set_close_only_outside(s.close_only_outside);
+        ui.global::<Now>()
+            .set_close_only_outside(s.close_only_outside);
         p.set_hardware(s.hardware_decoding);
         p.set_fullscreen(s.fullscreen);
         p.set_native_wayland(s.native_wayland);
@@ -979,6 +1026,18 @@ impl App {
         let now = Instant::now();
         self.window_tick(now);
         self.search_tick();
+        let theme = self.ui().global::<Theme>().get_index();
+        if self.icon_of != Some(theme) {
+            let icon = self.ui().global::<Theme>().get_icon();
+            let mut done = false;
+            self.with_winit(|w| {
+                appicon::put_on(w, &icon);
+                done = true;
+            });
+            if done {
+                self.icon_of = Some(theme);
+            }
+        }
         self.session.save_if_due();
         if self.toast_until.is_some_and(|t| t <= now) {
             self.toast_until = None;
@@ -989,6 +1048,7 @@ impl App {
     fn poll(&mut self) {
         let jobs = self.session.busy();
         let looking = self.session.address().busy;
+        let sizing = self.session.estimating();
         for n in self.session.poll() {
             match n {
                 Notice::Toast(t, e) => self.toast(&t, e),
@@ -1004,6 +1064,11 @@ impl App {
         }
         if looking {
             self.sync_address();
+        }
+        if sizing {
+            self.ui()
+                .global::<Export>()
+                .set_estimate(ss(self.session.estimate_text()));
         }
         if self.ui().global::<Panels>().get_shown() == 2 {
             self.sync_enhance();

@@ -47,6 +47,7 @@ data class Look(
 }
 
 val Looks = listOf(
+    Look("Azure", Color(0xFF5468FF), Color(0xFF2B8CFF), Color(0xFF5DFFE0), Color(0xFF8CC4FF), Color(0xFFE0E8F4), Color(0xFF8290A6)),
     Look("Iris", Color(0xFF7278FE), Color(0xFFC688D6), Color(0xFFA85EEA), Color(0xFFFFFFFF), Color(0xFFE6E6EA), Color(0xFF8A8A94)),
     Look("Ember", Color(0xFFFFB36B), Color(0xFFFF6A3D), Color(0xFFE0336F), Color(0xFFFFB36B), Color(0xFFF0E2D8), Color(0xFF9C8A80)),
     Look("Abyss", Color(0xFF7FF5E0), Color(0xFF2EC8E8), Color(0xFF3A7BFF), Color(0xFF7FF5E0), Color(0xFFD8EAF0), Color(0xFF7F99A5)),

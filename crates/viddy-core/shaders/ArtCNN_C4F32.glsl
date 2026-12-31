@@ -20,6 +20,11 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+// Changed for Viddy: mpv's OpenGL renderer took none of it on strict drivers
+// (Mesa). No 16-bit floats, whose #extension may not stand in the middle of a
+// shader; signed indices; no "const" on what is not constant; and the last
+// pass gives one component, the luma.
+
 //!DESC ArtCNN C4F32 (Conv2D)
 //!COMPUTE 48 32 12 16
 //!HOOK LUMA
@@ -29,16 +34,9 @@
 //!HEIGHT LUMA.h 2.0 *
 //!COMPONENTS 4
 //!WHEN OUTPUT.w LUMA.w / 1.3 > OUTPUT.h LUMA.h / 1.3 > *
-#extension GL_EXT_shader_explicit_arithmetic_types_float16 : enable
-#ifdef GL_EXT_shader_explicit_arithmetic_types_float16
-#	define V4 f16vec4
-#	define M4 f16mat4
-#	define F float16_t
-#else
-#	define V4 vec4
-#	define M4 mat4
-#	define F float
-#endif
+#define V4 vec4
+#define M4 mat4
+#define F float
 
 const ivec2 ksize = ivec2(3, 3);
 const ivec2 offset = ksize / 2;
@@ -46,11 +44,11 @@ const ivec2 wg_size = ivec2(gl_WorkGroupSize);
 const ivec2 isize = wg_size + ksize - 1;
 shared F inp[1][isize.y][isize.x];
 void hook() {
-    const uvec2 local_xy = gl_LocalInvocationID.xy;
+    ivec2 local_xy = ivec2(gl_LocalInvocationID.xy);
     ivec2 base = ivec2(gl_WorkGroupID) * wg_size;
-    for (uint y = local_xy.y; y < isize.y; y += wg_size.y) {
-        for (uint x = local_xy.x; x < isize.x; x += wg_size.x) {
-            const ivec2 input_base = (base + ivec2(x,y) - offset) * ivec2(1, 1);
+    for (int y = local_xy.y; y < isize.y; y += wg_size.y) {
+        for (int x = local_xy.x; x < isize.x; x += wg_size.x) {
+            ivec2 input_base = (base + ivec2(x,y) - offset) * ivec2(1, 1);
             inp[0][y][x] = F(LUMA_mul * texelFetch(LUMA_raw, input_base + ivec2(0, 0), 0).x);
         }
     }
@@ -64,15 +62,15 @@ void hook() {
     V4 result5 = V4(0.00030683735, 8.590639e-05, 0.0011228231, -0.0003569378);
     V4 result6 = V4(-0.0012251337, 0.00022690487, 0.027825622, 0.03732215);
     V4 result7 = V4(-0.0012781023, -0.002477305, 0.0087070875, 0.00023633029);
-    const F inp_0_0_0 = inp[0][local_xy.y + 0][local_xy.x + 0];
-    const F inp_0_1_0 = inp[0][local_xy.y + 0][local_xy.x + 1];
-    const F inp_0_2_0 = inp[0][local_xy.y + 0][local_xy.x + 2];
-    const F inp_0_0_1 = inp[0][local_xy.y + 1][local_xy.x + 0];
-    const F inp_0_1_1 = inp[0][local_xy.y + 1][local_xy.x + 1];
-    const F inp_0_2_1 = inp[0][local_xy.y + 1][local_xy.x + 2];
-    const F inp_0_0_2 = inp[0][local_xy.y + 2][local_xy.x + 0];
-    const F inp_0_1_2 = inp[0][local_xy.y + 2][local_xy.x + 1];
-    const F inp_0_2_2 = inp[0][local_xy.y + 2][local_xy.x + 2];
+    F inp_0_0_0 = inp[0][local_xy.y + 0][local_xy.x + 0];
+    F inp_0_1_0 = inp[0][local_xy.y + 0][local_xy.x + 1];
+    F inp_0_2_0 = inp[0][local_xy.y + 0][local_xy.x + 2];
+    F inp_0_0_1 = inp[0][local_xy.y + 1][local_xy.x + 0];
+    F inp_0_1_1 = inp[0][local_xy.y + 1][local_xy.x + 1];
+    F inp_0_2_1 = inp[0][local_xy.y + 1][local_xy.x + 2];
+    F inp_0_0_2 = inp[0][local_xy.y + 2][local_xy.x + 0];
+    F inp_0_1_2 = inp[0][local_xy.y + 2][local_xy.x + 1];
+    F inp_0_2_2 = inp[0][local_xy.y + 2][local_xy.x + 2];
     result0 += V4(-0.03823595, -0.06965141, 0.057807874, -0.03770885) * inp_0_0_0;
     result0 += V4(0.018986901, 0.19749214, -0.058446474, 0.0005390018) * inp_0_1_0;
     result0 += V4(-0.013422343, -0.11547432, 0.026615717, 0.041784476) * inp_0_2_0;
@@ -145,7 +143,7 @@ void hook() {
     result7 += V4(-0.002768966, -0.040655017, -0.03014099, -0.049309503) * inp_0_0_2;
     result7 += V4(0.04679788, 0.09697247, -0.021711005, 0.0033731493) * inp_0_1_2;
     result7 += V4(-0.021387046, -0.0002126287, -0.009593423, 0.030040758) * inp_0_2_2;
-    const ivec2 output_base = ivec2(gl_GlobalInvocationID) * ivec2(4, 2);
+    ivec2 output_base = ivec2(gl_GlobalInvocationID) * ivec2(4, 2);
     imageStore(out_image, output_base + ivec2(0, 0), result0);
     imageStore(out_image, output_base + ivec2(1, 0), result1);
     imageStore(out_image, output_base + ivec2(2, 0), result2);
@@ -165,16 +163,9 @@ void hook() {
 //!HEIGHT LUMA.h 2.0 *
 //!COMPONENTS 4
 //!WHEN OUTPUT.w LUMA.w / 1.3 > OUTPUT.h LUMA.h / 1.3 > *
-#extension GL_EXT_shader_explicit_arithmetic_types_float16 : enable
-#ifdef GL_EXT_shader_explicit_arithmetic_types_float16
-#	define V4 f16vec4
-#	define M4 f16mat4
-#	define F float16_t
-#else
-#	define V4 vec4
-#	define M4 mat4
-#	define F float
-#endif
+#define V4 vec4
+#define M4 mat4
+#define F float
 
 const ivec2 ksize = ivec2(3, 3);
 const ivec2 offset = ksize / 2;
@@ -182,11 +173,11 @@ const ivec2 wg_size = ivec2(gl_WorkGroupSize);
 const ivec2 isize = wg_size + ksize - 1;
 shared V4 inp[8][isize.y][isize.x];
 void hook() {
-    const uvec2 local_xy = gl_LocalInvocationID.xy;
+    ivec2 local_xy = ivec2(gl_LocalInvocationID.xy);
     ivec2 base = ivec2(gl_WorkGroupID) * wg_size;
-    for (uint y = local_xy.y; y < isize.y; y += wg_size.y) {
-        for (uint x = local_xy.x; x < isize.x; x += wg_size.x) {
-            const ivec2 input_base = (base + ivec2(x,y) - offset) * ivec2(4, 2);
+    for (int y = local_xy.y; y < isize.y; y += wg_size.y) {
+        for (int x = local_xy.x; x < isize.x; x += wg_size.x) {
+            ivec2 input_base = (base + ivec2(x,y) - offset) * ivec2(4, 2);
             inp[0][y][x] = V4(conv2d_mul * texelFetch(conv2d_raw, input_base + ivec2(0, 0), 0));
             inp[1][y][x] = V4(conv2d_mul * texelFetch(conv2d_raw, input_base + ivec2(1, 0), 0));
             inp[2][y][x] = V4(conv2d_mul * texelFetch(conv2d_raw, input_base + ivec2(2, 0), 0));
@@ -207,15 +198,15 @@ void hook() {
     V4 result5 = V4(0.01574635, 0.011968867, 0.010605098, 0.0035551148);
     V4 result6 = V4(0.00015080205, 0.023685815, 0.0069122887, -0.034166);
     V4 result7 = V4(0.027082339, -0.009372878, -0.0019143005, 0.0038125508);
-    const V4 inp_0_0_0 = inp[0][local_xy.y + 0][local_xy.x + 0];
-    const V4 inp_0_1_0 = inp[0][local_xy.y + 0][local_xy.x + 1];
-    const V4 inp_0_2_0 = inp[0][local_xy.y + 0][local_xy.x + 2];
-    const V4 inp_0_0_1 = inp[0][local_xy.y + 1][local_xy.x + 0];
-    const V4 inp_0_1_1 = inp[0][local_xy.y + 1][local_xy.x + 1];
-    const V4 inp_0_2_1 = inp[0][local_xy.y + 1][local_xy.x + 2];
-    const V4 inp_0_0_2 = inp[0][local_xy.y + 2][local_xy.x + 0];
-    const V4 inp_0_1_2 = inp[0][local_xy.y + 2][local_xy.x + 1];
-    const V4 inp_0_2_2 = inp[0][local_xy.y + 2][local_xy.x + 2];
+    V4 inp_0_0_0 = inp[0][local_xy.y + 0][local_xy.x + 0];
+    V4 inp_0_1_0 = inp[0][local_xy.y + 0][local_xy.x + 1];
+    V4 inp_0_2_0 = inp[0][local_xy.y + 0][local_xy.x + 2];
+    V4 inp_0_0_1 = inp[0][local_xy.y + 1][local_xy.x + 0];
+    V4 inp_0_1_1 = inp[0][local_xy.y + 1][local_xy.x + 1];
+    V4 inp_0_2_1 = inp[0][local_xy.y + 1][local_xy.x + 2];
+    V4 inp_0_0_2 = inp[0][local_xy.y + 2][local_xy.x + 0];
+    V4 inp_0_1_2 = inp[0][local_xy.y + 2][local_xy.x + 1];
+    V4 inp_0_2_2 = inp[0][local_xy.y + 2][local_xy.x + 2];
     result0 += M4(0.029117657, 0.15278992, 0.035511564, -0.069105625, 0.006369743, 0.2259551, 0.12468564, 0.12450974, -0.044745825, -0.32993177, -0.06474103, 0.036587343, 0.0840745, 0.18598525, -0.11325942, -0.07834887) * inp_0_0_0;
     result0 += M4(0.050953515, -0.055971455, -0.0131513085, -0.116995975, -0.050552785, -0.061043955, -0.0145839, 0.04261618, 0.09724737, 0.14906824, 0.0017026156, 0.072779305, -0.027736824, 0.09828163, 0.079543695, 0.094024375) * inp_0_1_0;
     result0 += M4(-0.08117295, -0.036426485, -0.025784587, 0.16720803, -0.02682979, 0.007551605, 0.031716377, 0.060536437, -0.046471618, 0.05923041, 0.022100145, -0.12622148, 0.08883026, -0.067757666, 0.02177151, -0.024131637) * inp_0_2_0;
@@ -288,15 +279,15 @@ void hook() {
     result7 += M4(0.010800112, 0.093031384, 0.15084934, 0.10671804, -0.21333623, 0.36540008, -0.29476961, 0.06378276, 0.13848136, -0.39049214, -0.054321103, 0.04454577, 0.18297848, 0.09578358, 0.05502634, 0.30780932) * inp_0_0_2;
     result7 += M4(0.07675103, 0.2939467, 0.07988393, -0.11759521, 0.4470031, 0.071780264, -0.044741243, -0.26137182, -0.15051824, -0.052524306, 0.020218736, 0.10006518, 0.073924355, -0.22962269, -0.093326226, 0.12425097) * inp_0_1_2;
     result7 += M4(-0.14742742, -0.15355231, -0.032186724, 0.06428512, -0.18796642, -0.25129792, 0.17737943, 0.17182863, 0.1844518, 0.27246836, 0.008511766, -0.1048472, 0.23782457, 0.10383053, -0.16654943, -0.009263201) * inp_0_2_2;
-    const V4 inp_1_0_0 = inp[1][local_xy.y + 0][local_xy.x + 0];
-    const V4 inp_1_1_0 = inp[1][local_xy.y + 0][local_xy.x + 1];
-    const V4 inp_1_2_0 = inp[1][local_xy.y + 0][local_xy.x + 2];
-    const V4 inp_1_0_1 = inp[1][local_xy.y + 1][local_xy.x + 0];
-    const V4 inp_1_1_1 = inp[1][local_xy.y + 1][local_xy.x + 1];
-    const V4 inp_1_2_1 = inp[1][local_xy.y + 1][local_xy.x + 2];
-    const V4 inp_1_0_2 = inp[1][local_xy.y + 2][local_xy.x + 0];
-    const V4 inp_1_1_2 = inp[1][local_xy.y + 2][local_xy.x + 1];
-    const V4 inp_1_2_2 = inp[1][local_xy.y + 2][local_xy.x + 2];
+    V4 inp_1_0_0 = inp[1][local_xy.y + 0][local_xy.x + 0];
+    V4 inp_1_1_0 = inp[1][local_xy.y + 0][local_xy.x + 1];
+    V4 inp_1_2_0 = inp[1][local_xy.y + 0][local_xy.x + 2];
+    V4 inp_1_0_1 = inp[1][local_xy.y + 1][local_xy.x + 0];
+    V4 inp_1_1_1 = inp[1][local_xy.y + 1][local_xy.x + 1];
+    V4 inp_1_2_1 = inp[1][local_xy.y + 1][local_xy.x + 2];
+    V4 inp_1_0_2 = inp[1][local_xy.y + 2][local_xy.x + 0];
+    V4 inp_1_1_2 = inp[1][local_xy.y + 2][local_xy.x + 1];
+    V4 inp_1_2_2 = inp[1][local_xy.y + 2][local_xy.x + 2];
     result0 += M4(0.08096256, 0.04180209, 0.047589406, -0.016943827, 0.03833367, 0.19963205, 0.035213813, -0.01957273, 0.11472577, 0.34528744, 0.12119584, 0.029109823, -0.044831432, -0.11690301, -0.083536156, 0.049796168) * inp_1_0_0;
     result0 += M4(-0.04426302, 0.056863382, 0.035050802, 0.045331508, -0.11102261, -0.07668563, -0.057224154, 0.08757198, -0.095014684, -0.038264636, 0.07332373, 0.07241354, -0.050493304, -0.08813244, 0.07446044, 0.04940999) * inp_1_1_0;
     result0 += M4(0.0024679939, -0.0724803, -0.07159481, -0.004952453, 0.07194807, -0.047212992, -0.033114377, -0.0042991037, -0.04689992, 0.027952015, 0.04154045, -0.029711196, -0.023330396, -0.014066165, 0.110148884, -0.082868285) * inp_1_2_0;
@@ -369,15 +360,15 @@ void hook() {
     result7 += M4(-0.13013752, -0.02290075, -0.11903327, 0.118506484, 0.22230063, -0.2235159, -0.09035772, -0.13211559, -0.31459862, 0.50483006, -0.10575931, -0.13097861, -0.034176204, -0.017607445, -0.31060192, -0.19697471) * inp_1_0_2;
     result7 += M4(0.417967, 0.17435423, -0.1871131, -0.025378618, -0.2059993, 0.19169231, -0.086244896, -0.079684414, 0.19754085, 0.10475587, -0.19400364, 0.07144125, -0.6851471, -0.14565007, 0.23408301, 0.2055535) * inp_1_1_2;
     result7 += M4(-0.038166303, -0.0688925, 0.08753033, -0.07007982, 0.07910243, -0.21505354, 0.179397, 0.21214633, 0.23441713, -0.24579409, 0.034905147, -0.20713037, 0.3327321, 0.06548258, -0.028496496, -0.029076386) * inp_1_2_2;
-    const V4 inp_2_0_0 = inp[2][local_xy.y + 0][local_xy.x + 0];
-    const V4 inp_2_1_0 = inp[2][local_xy.y + 0][local_xy.x + 1];
-    const V4 inp_2_2_0 = inp[2][local_xy.y + 0][local_xy.x + 2];
-    const V4 inp_2_0_1 = inp[2][local_xy.y + 1][local_xy.x + 0];
-    const V4 inp_2_1_1 = inp[2][local_xy.y + 1][local_xy.x + 1];
-    const V4 inp_2_2_1 = inp[2][local_xy.y + 1][local_xy.x + 2];
-    const V4 inp_2_0_2 = inp[2][local_xy.y + 2][local_xy.x + 0];
-    const V4 inp_2_1_2 = inp[2][local_xy.y + 2][local_xy.x + 1];
-    const V4 inp_2_2_2 = inp[2][local_xy.y + 2][local_xy.x + 2];
+    V4 inp_2_0_0 = inp[2][local_xy.y + 0][local_xy.x + 0];
+    V4 inp_2_1_0 = inp[2][local_xy.y + 0][local_xy.x + 1];
+    V4 inp_2_2_0 = inp[2][local_xy.y + 0][local_xy.x + 2];
+    V4 inp_2_0_1 = inp[2][local_xy.y + 1][local_xy.x + 0];
+    V4 inp_2_1_1 = inp[2][local_xy.y + 1][local_xy.x + 1];
+    V4 inp_2_2_1 = inp[2][local_xy.y + 1][local_xy.x + 2];
+    V4 inp_2_0_2 = inp[2][local_xy.y + 2][local_xy.x + 0];
+    V4 inp_2_1_2 = inp[2][local_xy.y + 2][local_xy.x + 1];
+    V4 inp_2_2_2 = inp[2][local_xy.y + 2][local_xy.x + 2];
     result0 += M4(-0.03154465, -0.0956665, 0.021043727, -0.13523753, 0.0020956704, -0.5293705, 0.022018004, 0.0031561519, 0.016450865, 0.40908632, -0.035778012, 0.2125391, -0.124839514, 0.24067535, -0.03596554, 0.08007441) * inp_2_0_0;
     result0 += M4(0.043542054, -0.13744621, -0.1869014, 0.0075362334, -0.007837879, 0.10477315, 0.021154528, -0.023456967, -0.06830132, -0.07468466, 0.102145076, -0.11286336, -0.13877861, -0.05193457, 0.17462698, 0.06149841) * inp_2_1_0;
     result0 += M4(0.023535395, 0.003279996, 0.091037154, -0.023218142, 0.08110676, 0.0024908585, 0.062272243, -0.009295396, -0.10612183, -0.030469926, -0.022082211, -0.0002599381, -0.10890391, -0.08892283, -0.06806389, 0.18445902) * inp_2_2_0;
@@ -450,15 +441,15 @@ void hook() {
     result7 += M4(0.08415544, -0.2548878, -0.22510462, 0.15565392, -0.070160575, 0.13508551, 0.49545553, -0.54122627, 0.20598005, 0.016785325, 0.21973525, -0.4661196, -0.32279223, 0.10800276, -0.25062168, 0.36699867) * inp_2_0_2;
     result7 += M4(0.24789473, 0.118871965, 0.0904531, -0.14035594, -0.115976766, -0.19920519, 0.06994047, -0.22183774, -0.72244006, -0.025762808, 0.18851641, 0.27299973, 0.06818852, -0.23327433, -0.3615461, -0.06061063) * inp_2_1_2;
     result7 += M4(0.16042693, -0.118321426, 0.023491193, -0.030947248, -0.05124864, -0.29059947, 0.06613229, -0.015492412, 0.22812392, -0.058129426, 0.010744925, 0.07070031, -0.06581924, -0.20564455, -0.05265374, 0.15516257) * inp_2_2_2;
-    const V4 inp_3_0_0 = inp[3][local_xy.y + 0][local_xy.x + 0];
-    const V4 inp_3_1_0 = inp[3][local_xy.y + 0][local_xy.x + 1];
-    const V4 inp_3_2_0 = inp[3][local_xy.y + 0][local_xy.x + 2];
-    const V4 inp_3_0_1 = inp[3][local_xy.y + 1][local_xy.x + 0];
-    const V4 inp_3_1_1 = inp[3][local_xy.y + 1][local_xy.x + 1];
-    const V4 inp_3_2_1 = inp[3][local_xy.y + 1][local_xy.x + 2];
-    const V4 inp_3_0_2 = inp[3][local_xy.y + 2][local_xy.x + 0];
-    const V4 inp_3_1_2 = inp[3][local_xy.y + 2][local_xy.x + 1];
-    const V4 inp_3_2_2 = inp[3][local_xy.y + 2][local_xy.x + 2];
+    V4 inp_3_0_0 = inp[3][local_xy.y + 0][local_xy.x + 0];
+    V4 inp_3_1_0 = inp[3][local_xy.y + 0][local_xy.x + 1];
+    V4 inp_3_2_0 = inp[3][local_xy.y + 0][local_xy.x + 2];
+    V4 inp_3_0_1 = inp[3][local_xy.y + 1][local_xy.x + 0];
+    V4 inp_3_1_1 = inp[3][local_xy.y + 1][local_xy.x + 1];
+    V4 inp_3_2_1 = inp[3][local_xy.y + 1][local_xy.x + 2];
+    V4 inp_3_0_2 = inp[3][local_xy.y + 2][local_xy.x + 0];
+    V4 inp_3_1_2 = inp[3][local_xy.y + 2][local_xy.x + 1];
+    V4 inp_3_2_2 = inp[3][local_xy.y + 2][local_xy.x + 2];
     result0 += M4(-0.16674326, 0.31310734, -0.09377829, 0.059915084, -0.022170205, 0.0149844615, 0.017458765, -0.016287562, -0.046109986, -0.013650972, 0.032708067, 0.03201053, -0.013215273, 0.21652113, 0.03232205, -0.06110024) * inp_3_0_0;
     result0 += M4(-0.12967514, -0.23332447, 0.17515457, -0.028937515, -0.10997066, -0.081854984, 0.058266636, -0.12051299, 0.007868142, -0.017001681, 0.03834131, -0.05263059, -0.03967318, -0.07494821, -0.04789688, 0.009852837) * inp_3_1_0;
     result0 += M4(-0.014543991, -0.06176636, -0.0392497, 0.12610306, 0.0134866955, 0.048487816, -0.023593618, -0.024513502, 0.044688504, -0.009900089, -0.035166573, -0.011512162, 0.043029126, -0.047882434, -0.0060339677, 0.08326458) * inp_3_2_0;
@@ -531,15 +522,15 @@ void hook() {
     result7 += M4(-0.0017631656, -0.4543986, -0.29492322, 0.44642022, -0.19217049, 0.04556584, -0.01609418, -0.03876169, 0.042237416, 0.08162179, -0.054079905, -0.015715664, -0.0031343128, 0.2221074, 0.07501074, -0.0026645882) * inp_3_0_2;
     result7 += M4(0.09046477, 0.1834209, -0.083579764, 0.05930323, -0.1576473, 0.09518199, 0.07004761, -0.087234534, 0.0138550205, -0.14549415, 0.051526602, -0.008259083, -0.04476655, -0.018518697, 0.10098174, -0.20662482) * inp_3_1_2;
     result7 += M4(-0.039497297, 0.016961325, 0.14998345, -0.2231364, -0.10912724, -0.11069781, -0.10077799, -0.043310083, 0.035292868, -0.017371511, 0.01608222, 0.039854683, -0.12546326, -0.24909157, 0.017085021, 0.15744463) * inp_3_2_2;
-    const V4 inp_4_0_0 = inp[4][local_xy.y + 0][local_xy.x + 0];
-    const V4 inp_4_1_0 = inp[4][local_xy.y + 0][local_xy.x + 1];
-    const V4 inp_4_2_0 = inp[4][local_xy.y + 0][local_xy.x + 2];
-    const V4 inp_4_0_1 = inp[4][local_xy.y + 1][local_xy.x + 0];
-    const V4 inp_4_1_1 = inp[4][local_xy.y + 1][local_xy.x + 1];
-    const V4 inp_4_2_1 = inp[4][local_xy.y + 1][local_xy.x + 2];
-    const V4 inp_4_0_2 = inp[4][local_xy.y + 2][local_xy.x + 0];
-    const V4 inp_4_1_2 = inp[4][local_xy.y + 2][local_xy.x + 1];
-    const V4 inp_4_2_2 = inp[4][local_xy.y + 2][local_xy.x + 2];
+    V4 inp_4_0_0 = inp[4][local_xy.y + 0][local_xy.x + 0];
+    V4 inp_4_1_0 = inp[4][local_xy.y + 0][local_xy.x + 1];
+    V4 inp_4_2_0 = inp[4][local_xy.y + 0][local_xy.x + 2];
+    V4 inp_4_0_1 = inp[4][local_xy.y + 1][local_xy.x + 0];
+    V4 inp_4_1_1 = inp[4][local_xy.y + 1][local_xy.x + 1];
+    V4 inp_4_2_1 = inp[4][local_xy.y + 1][local_xy.x + 2];
+    V4 inp_4_0_2 = inp[4][local_xy.y + 2][local_xy.x + 0];
+    V4 inp_4_1_2 = inp[4][local_xy.y + 2][local_xy.x + 1];
+    V4 inp_4_2_2 = inp[4][local_xy.y + 2][local_xy.x + 2];
     result0 += M4(0.0056560133, -0.04298683, 0.02908299, -0.09395281, -0.070639305, -0.14869322, -0.013401416, 0.10113064, 0.096419886, -0.024673993, -0.15020788, 0.10173121, 0.024479177, -0.10026592, 0.008690981, -0.058597274) * inp_4_0_0;
     result0 += M4(-0.010814033, -0.030294184, -0.00666517, 0.07078508, -0.09022229, 0.09171898, -0.0042071715, -0.06293064, -0.08195429, 0.03096533, 0.03146164, -0.044594202, -0.009700399, 0.008157711, 0.013620116, 0.12120534) * inp_4_1_0;
     result0 += M4(0.013765888, 0.0076117874, -0.0331143, 0.011161413, 0.16835158, 0.04973227, 0.013319061, -0.09550143, -0.057173394, 0.049443904, 0.082740776, -0.04831704, -0.01188714, -0.0005861371, 0.012353055, -0.102823794) * inp_4_2_0;
@@ -612,15 +603,15 @@ void hook() {
     result7 += M4(-0.03366217, -0.0974378, 0.025939547, -0.047567982, -0.12572405, 0.25225767, -0.26331222, -0.08779757, 0.23746222, -0.43887892, -0.049046658, -0.17171694, 0.09011503, -0.3227351, 0.015421781, -0.0031851523) * inp_4_0_2;
     result7 += M4(0.06450087, 0.055835392, -0.11159074, -0.06062758, -0.2047267, -0.3726855, 0.2099878, 0.25696737, -0.23837522, 0.20669767, -0.027362252, -0.053709537, 0.030510107, 0.10418641, -0.11958935, -0.040552597) * inp_4_1_2;
     result7 += M4(0.014593578, -0.033638243, 0.060211588, 0.06594355, 0.2603595, 0.06203487, -0.076146714, -0.13112289, -0.06309668, -0.050723862, 0.22793618, 0.14452495, -0.07672901, 0.019369863, 0.027004028, -0.046256606) * inp_4_2_2;
-    const V4 inp_5_0_0 = inp[5][local_xy.y + 0][local_xy.x + 0];
-    const V4 inp_5_1_0 = inp[5][local_xy.y + 0][local_xy.x + 1];
-    const V4 inp_5_2_0 = inp[5][local_xy.y + 0][local_xy.x + 2];
-    const V4 inp_5_0_1 = inp[5][local_xy.y + 1][local_xy.x + 0];
-    const V4 inp_5_1_1 = inp[5][local_xy.y + 1][local_xy.x + 1];
-    const V4 inp_5_2_1 = inp[5][local_xy.y + 1][local_xy.x + 2];
-    const V4 inp_5_0_2 = inp[5][local_xy.y + 2][local_xy.x + 0];
-    const V4 inp_5_1_2 = inp[5][local_xy.y + 2][local_xy.x + 1];
-    const V4 inp_5_2_2 = inp[5][local_xy.y + 2][local_xy.x + 2];
+    V4 inp_5_0_0 = inp[5][local_xy.y + 0][local_xy.x + 0];
+    V4 inp_5_1_0 = inp[5][local_xy.y + 0][local_xy.x + 1];
+    V4 inp_5_2_0 = inp[5][local_xy.y + 0][local_xy.x + 2];
+    V4 inp_5_0_1 = inp[5][local_xy.y + 1][local_xy.x + 0];
+    V4 inp_5_1_1 = inp[5][local_xy.y + 1][local_xy.x + 1];
+    V4 inp_5_2_1 = inp[5][local_xy.y + 1][local_xy.x + 2];
+    V4 inp_5_0_2 = inp[5][local_xy.y + 2][local_xy.x + 0];
+    V4 inp_5_1_2 = inp[5][local_xy.y + 2][local_xy.x + 1];
+    V4 inp_5_2_2 = inp[5][local_xy.y + 2][local_xy.x + 2];
     result0 += M4(-0.12538795, -0.17706737, 0.033370897, 0.09464653, -0.05764137, -0.0063253776, -0.03580037, 0.11123787, 0.0038914338, 0.04481374, 0.03775417, -0.11173051, -0.079021424, -0.14563695, 0.106015705, -0.061071947) * inp_5_0_0;
     result0 += M4(0.06758217, 0.047142018, -0.036441542, 0.057116628, -0.01320497, -0.030413777, 0.006656349, -0.13534944, -0.0040195393, -0.024321666, -0.044406462, 0.09496461, 0.09121636, -0.053142495, -0.026292864, 0.029509839) * inp_5_1_0;
     result0 += M4(0.0072088335, 0.021367133, 0.0073866486, -0.11809892, 0.03631612, 0.019892165, 0.070479855, 0.014419074, 0.016187102, -0.019440925, -0.021039497, 0.07567032, 0.08715442, -0.002510397, 0.008328683, -0.08357671) * inp_5_2_0;
@@ -693,15 +684,15 @@ void hook() {
     result7 += M4(-0.050599445, -0.03487859, 0.03513395, -0.058074694, 0.075107016, -0.0904874, -0.013271139, -0.1877873, -0.13608843, 0.11128804, 0.24571428, 0.11673454, -0.3254348, 0.53977436, -0.28361246, 0.020937078) * inp_5_0_2;
     result7 += M4(-0.02630545, 0.0070058065, 0.01148968, -0.053447608, -0.22996545, 0.04018201, 0.038495317, 0.03716421, 0.1865532, 0.10125895, -0.20279185, -0.17076509, -0.047426227, -0.30395317, 0.14271244, 0.16955411) * inp_5_1_2;
     result7 += M4(-0.08777389, -0.04563901, 0.092205815, 0.0770433, -0.009193931, -0.12269911, 0.04667751, 0.054749895, -0.08527041, -0.18231963, -0.08446207, -0.0031362448, 0.29093665, -0.05320954, -0.13839446, -0.13489588) * inp_5_2_2;
-    const V4 inp_6_0_0 = inp[6][local_xy.y + 0][local_xy.x + 0];
-    const V4 inp_6_1_0 = inp[6][local_xy.y + 0][local_xy.x + 1];
-    const V4 inp_6_2_0 = inp[6][local_xy.y + 0][local_xy.x + 2];
-    const V4 inp_6_0_1 = inp[6][local_xy.y + 1][local_xy.x + 0];
-    const V4 inp_6_1_1 = inp[6][local_xy.y + 1][local_xy.x + 1];
-    const V4 inp_6_2_1 = inp[6][local_xy.y + 1][local_xy.x + 2];
-    const V4 inp_6_0_2 = inp[6][local_xy.y + 2][local_xy.x + 0];
-    const V4 inp_6_1_2 = inp[6][local_xy.y + 2][local_xy.x + 1];
-    const V4 inp_6_2_2 = inp[6][local_xy.y + 2][local_xy.x + 2];
+    V4 inp_6_0_0 = inp[6][local_xy.y + 0][local_xy.x + 0];
+    V4 inp_6_1_0 = inp[6][local_xy.y + 0][local_xy.x + 1];
+    V4 inp_6_2_0 = inp[6][local_xy.y + 0][local_xy.x + 2];
+    V4 inp_6_0_1 = inp[6][local_xy.y + 1][local_xy.x + 0];
+    V4 inp_6_1_1 = inp[6][local_xy.y + 1][local_xy.x + 1];
+    V4 inp_6_2_1 = inp[6][local_xy.y + 1][local_xy.x + 2];
+    V4 inp_6_0_2 = inp[6][local_xy.y + 2][local_xy.x + 0];
+    V4 inp_6_1_2 = inp[6][local_xy.y + 2][local_xy.x + 1];
+    V4 inp_6_2_2 = inp[6][local_xy.y + 2][local_xy.x + 2];
     result0 += M4(0.003885865, -0.17367846, -0.115702316, 0.16005467, 0.0054171863, -0.006517093, 0.01881867, 0.04067007, -0.05435817, 0.20987517, -0.01849731, -0.03217238, 0.039768774, 0.11673745, 0.037540156, -0.012170512) * inp_6_0_0;
     result0 += M4(-0.04915565, -0.1576375, 0.06850784, -0.01426467, -0.07146627, -0.010806282, -0.0039841826, -0.015949907, 0.008444401, 0.08969168, -0.03372666, 0.12811632, -0.03974165, -0.04397589, -0.18107662, 0.08669143) * inp_6_1_0;
     result0 += M4(-0.00093427766, -0.037692107, 0.073429525, 0.04759371, 0.072586775, 0.01575273, -0.027800428, -0.045728527, -0.0018874968, 0.011111937, 0.0021887152, -0.0017890491, 0.057684638, 0.19891563, 0.031319413, -0.107387446) * inp_6_2_0;
@@ -774,15 +765,15 @@ void hook() {
     result7 += M4(0.13990402, -0.24685353, -0.8839939, -0.22645675, -0.041664973, 0.30335814, 0.001892476, -0.15932228, -0.021286676, -0.18339342, -0.53761214, 0.47317615, -0.085401, -0.3339414, -0.09818974, 0.112843245) * inp_6_0_2;
     result7 += M4(-0.26522735, 0.30025405, 0.2628932, 0.018277753, -0.10889261, -0.24591005, 0.02738453, 0.09904436, 0.97425, 0.052042857, -0.22757183, 0.09021978, -0.35591847, 0.21629998, 0.10042988, -0.019433118) * inp_6_1_2;
     result7 += M4(-0.078344174, -0.39550453, 0.403508, 0.37464714, 0.078971595, -0.084268756, -0.11428448, 0.013725482, 0.27367628, -0.028428042, 0.0398724, 0.02878444, -0.13248467, 0.10825841, 0.13461894, 0.047664493) * inp_6_2_2;
-    const V4 inp_7_0_0 = inp[7][local_xy.y + 0][local_xy.x + 0];
-    const V4 inp_7_1_0 = inp[7][local_xy.y + 0][local_xy.x + 1];
-    const V4 inp_7_2_0 = inp[7][local_xy.y + 0][local_xy.x + 2];
-    const V4 inp_7_0_1 = inp[7][local_xy.y + 1][local_xy.x + 0];
-    const V4 inp_7_1_1 = inp[7][local_xy.y + 1][local_xy.x + 1];
-    const V4 inp_7_2_1 = inp[7][local_xy.y + 1][local_xy.x + 2];
-    const V4 inp_7_0_2 = inp[7][local_xy.y + 2][local_xy.x + 0];
-    const V4 inp_7_1_2 = inp[7][local_xy.y + 2][local_xy.x + 1];
-    const V4 inp_7_2_2 = inp[7][local_xy.y + 2][local_xy.x + 2];
+    V4 inp_7_0_0 = inp[7][local_xy.y + 0][local_xy.x + 0];
+    V4 inp_7_1_0 = inp[7][local_xy.y + 0][local_xy.x + 1];
+    V4 inp_7_2_0 = inp[7][local_xy.y + 0][local_xy.x + 2];
+    V4 inp_7_0_1 = inp[7][local_xy.y + 1][local_xy.x + 0];
+    V4 inp_7_1_1 = inp[7][local_xy.y + 1][local_xy.x + 1];
+    V4 inp_7_2_1 = inp[7][local_xy.y + 1][local_xy.x + 2];
+    V4 inp_7_0_2 = inp[7][local_xy.y + 2][local_xy.x + 0];
+    V4 inp_7_1_2 = inp[7][local_xy.y + 2][local_xy.x + 1];
+    V4 inp_7_2_2 = inp[7][local_xy.y + 2][local_xy.x + 2];
     result0 += M4(-0.018667128, -0.09891589, 0.012543494, 0.0460564, -0.031662624, -0.02974168, 0.040079873, -0.048156276, -0.07288146, -0.12294533, 0.12041218, -0.039921805, 0.02538562, 0.051343992, 0.08729383, 0.0078939125) * inp_7_0_0;
     result0 += M4(0.066348106, 0.034063503, 0.033772025, 0.029179094, -0.0420678, 0.12486059, 0.002692002, 0.05460005, 0.16452648, 0.14919713, 0.024351351, -0.15407394, -0.045284253, -0.004729923, -0.081120715, -0.019673815) * inp_7_1_0;
     result0 += M4(-0.029210323, -0.018975813, -0.018398229, -0.11200306, -0.004407049, 0.02504821, -0.06589292, 0.08402983, 0.002708473, -0.04022959, 0.018301237, -0.24887764, 0.024713425, 0.0064917644, -0.04125147, 0.054746542) * inp_7_2_0;
@@ -855,7 +846,7 @@ void hook() {
     result7 += M4(-0.004589284, -0.046846163, -0.09985564, -0.0066485633, -0.24423689, 0.13213234, 0.31856805, -0.073499456, -0.06646334, 0.28624356, 0.46419278, -0.2137186, -0.10856467, 0.0394867, 0.2730321, 0.09978396) * inp_7_0_2;
     result7 += M4(0.08012239, -0.04743213, 0.110889934, 0.06397174, -1.0359885, -0.29710242, -0.00058909203, -0.08402048, -0.37440798, -0.33130822, -0.05394311, 0.34912083, 0.23924185, 0.08216658, -0.2020824, -0.15094137) * inp_7_1_2;
     result7 += M4(0.14957097, 0.026759256, -0.021680746, -0.0038145452, -0.23069958, -0.07665005, 0.028762886, 0.10251065, 0.06138239, 0.34501153, -0.2681542, -0.040964924, -0.10038086, -0.060250465, -0.026716117, -0.0145205315) * inp_7_2_2;
-    const ivec2 output_base = ivec2(gl_GlobalInvocationID) * ivec2(4, 2);
+    ivec2 output_base = ivec2(gl_GlobalInvocationID) * ivec2(4, 2);
     imageStore(out_image, output_base + ivec2(0, 0), max(result0, V4(0.0)));
     imageStore(out_image, output_base + ivec2(1, 0), max(result1, V4(0.0)));
     imageStore(out_image, output_base + ivec2(2, 0), max(result2, V4(0.0)));
@@ -875,16 +866,9 @@ void hook() {
 //!HEIGHT LUMA.h 2.0 *
 //!COMPONENTS 4
 //!WHEN OUTPUT.w LUMA.w / 1.3 > OUTPUT.h LUMA.h / 1.3 > *
-#extension GL_EXT_shader_explicit_arithmetic_types_float16 : enable
-#ifdef GL_EXT_shader_explicit_arithmetic_types_float16
-#	define V4 f16vec4
-#	define M4 f16mat4
-#	define F float16_t
-#else
-#	define V4 vec4
-#	define M4 mat4
-#	define F float
-#endif
+#define V4 vec4
+#define M4 mat4
+#define F float
 
 const ivec2 ksize = ivec2(3, 3);
 const ivec2 offset = ksize / 2;
@@ -892,11 +876,11 @@ const ivec2 wg_size = ivec2(gl_WorkGroupSize);
 const ivec2 isize = wg_size + ksize - 1;
 shared V4 inp[8][isize.y][isize.x];
 void hook() {
-    const uvec2 local_xy = gl_LocalInvocationID.xy;
+    ivec2 local_xy = ivec2(gl_LocalInvocationID.xy);
     ivec2 base = ivec2(gl_WorkGroupID) * wg_size;
-    for (uint y = local_xy.y; y < isize.y; y += wg_size.y) {
-        for (uint x = local_xy.x; x < isize.x; x += wg_size.x) {
-            const ivec2 input_base = (base + ivec2(x,y) - offset) * ivec2(4, 2);
+    for (int y = local_xy.y; y < isize.y; y += wg_size.y) {
+        for (int x = local_xy.x; x < isize.x; x += wg_size.x) {
+            ivec2 input_base = (base + ivec2(x,y) - offset) * ivec2(4, 2);
             inp[0][y][x] = V4(conv2d_1_mul * texelFetch(conv2d_1_raw, input_base + ivec2(0, 0), 0));
             inp[1][y][x] = V4(conv2d_1_mul * texelFetch(conv2d_1_raw, input_base + ivec2(1, 0), 0));
             inp[2][y][x] = V4(conv2d_1_mul * texelFetch(conv2d_1_raw, input_base + ivec2(2, 0), 0));
@@ -917,15 +901,15 @@ void hook() {
     V4 result5 = V4(-0.003479911, -0.0030607078, -0.020389289, -0.0030999135);
     V4 result6 = V4(-0.0075409655, 0.011567325, 0.016808135, 0.0043578);
     V4 result7 = V4(-0.004008702, 0.010407518, 0.011387981, 0.00903174);
-    const V4 inp_0_0_0 = inp[0][local_xy.y + 0][local_xy.x + 0];
-    const V4 inp_0_1_0 = inp[0][local_xy.y + 0][local_xy.x + 1];
-    const V4 inp_0_2_0 = inp[0][local_xy.y + 0][local_xy.x + 2];
-    const V4 inp_0_0_1 = inp[0][local_xy.y + 1][local_xy.x + 0];
-    const V4 inp_0_1_1 = inp[0][local_xy.y + 1][local_xy.x + 1];
-    const V4 inp_0_2_1 = inp[0][local_xy.y + 1][local_xy.x + 2];
-    const V4 inp_0_0_2 = inp[0][local_xy.y + 2][local_xy.x + 0];
-    const V4 inp_0_1_2 = inp[0][local_xy.y + 2][local_xy.x + 1];
-    const V4 inp_0_2_2 = inp[0][local_xy.y + 2][local_xy.x + 2];
+    V4 inp_0_0_0 = inp[0][local_xy.y + 0][local_xy.x + 0];
+    V4 inp_0_1_0 = inp[0][local_xy.y + 0][local_xy.x + 1];
+    V4 inp_0_2_0 = inp[0][local_xy.y + 0][local_xy.x + 2];
+    V4 inp_0_0_1 = inp[0][local_xy.y + 1][local_xy.x + 0];
+    V4 inp_0_1_1 = inp[0][local_xy.y + 1][local_xy.x + 1];
+    V4 inp_0_2_1 = inp[0][local_xy.y + 1][local_xy.x + 2];
+    V4 inp_0_0_2 = inp[0][local_xy.y + 2][local_xy.x + 0];
+    V4 inp_0_1_2 = inp[0][local_xy.y + 2][local_xy.x + 1];
+    V4 inp_0_2_2 = inp[0][local_xy.y + 2][local_xy.x + 2];
     result0 += M4(0.050735287, -0.30538884, 0.1831686, 0.057733826, 0.004552284, 0.0024610984, 0.13304444, -0.21122898, 0.06960709, -0.022257643, -0.030922977, -0.1837757, -0.011922753, -0.08626216, 0.053291567, -0.2770252) * inp_0_0_0;
     result0 += M4(0.16399099, 0.73081297, 0.5770583, 0.16137508, -0.09048013, 0.035090175, -0.48287442, -0.2386542, 0.2815149, 0.16021761, 0.085519284, -0.2736319, 0.010448522, 0.038342148, 0.40982005, 0.062355883) * inp_0_1_0;
     result0 += M4(-0.021056699, 0.05376499, -0.3073496, -0.22571953, -0.053180862, -0.4535291, -0.4052798, -0.17499661, -0.082095504, 0.048322022, -0.048752572, -0.029839838, 0.07457003, -0.028878167, 0.336762, 0.17608546) * inp_0_2_0;
@@ -998,15 +982,15 @@ void hook() {
     result7 += M4(0.031252205, 0.22805358, -0.020573935, -0.01399076, 0.020338405, -0.043535527, -0.13691017, -0.03060044, 0.017813915, 0.107130446, 0.13749062, 0.03171185, 0.07668109, 0.3048642, 0.26950306, 0.023514876) * inp_0_0_2;
     result7 += M4(0.007856953, 0.1420717, -0.11768835, 0.034950133, 0.015200682, 0.09333547, -0.043235924, 0.004289593, 0.083554864, -0.19255067, -0.19565953, 0.10711127, -0.12327416, -0.24626565, 0.38867554, -0.16210833) * inp_0_1_2;
     result7 += M4(0.06071163, 0.21714094, 0.10716088, 0.038724173, -0.010080186, -0.11638838, 0.034845438, -0.0038457972, 0.12100811, 0.090111, -0.16288212, 0.073505, 0.05461907, 0.10078771, -0.26098064, 0.01219484) * inp_0_2_2;
-    const V4 inp_1_0_0 = inp[1][local_xy.y + 0][local_xy.x + 0];
-    const V4 inp_1_1_0 = inp[1][local_xy.y + 0][local_xy.x + 1];
-    const V4 inp_1_2_0 = inp[1][local_xy.y + 0][local_xy.x + 2];
-    const V4 inp_1_0_1 = inp[1][local_xy.y + 1][local_xy.x + 0];
-    const V4 inp_1_1_1 = inp[1][local_xy.y + 1][local_xy.x + 1];
-    const V4 inp_1_2_1 = inp[1][local_xy.y + 1][local_xy.x + 2];
-    const V4 inp_1_0_2 = inp[1][local_xy.y + 2][local_xy.x + 0];
-    const V4 inp_1_1_2 = inp[1][local_xy.y + 2][local_xy.x + 1];
-    const V4 inp_1_2_2 = inp[1][local_xy.y + 2][local_xy.x + 2];
+    V4 inp_1_0_0 = inp[1][local_xy.y + 0][local_xy.x + 0];
+    V4 inp_1_1_0 = inp[1][local_xy.y + 0][local_xy.x + 1];
+    V4 inp_1_2_0 = inp[1][local_xy.y + 0][local_xy.x + 2];
+    V4 inp_1_0_1 = inp[1][local_xy.y + 1][local_xy.x + 0];
+    V4 inp_1_1_1 = inp[1][local_xy.y + 1][local_xy.x + 1];
+    V4 inp_1_2_1 = inp[1][local_xy.y + 1][local_xy.x + 2];
+    V4 inp_1_0_2 = inp[1][local_xy.y + 2][local_xy.x + 0];
+    V4 inp_1_1_2 = inp[1][local_xy.y + 2][local_xy.x + 1];
+    V4 inp_1_2_2 = inp[1][local_xy.y + 2][local_xy.x + 2];
     result0 += M4(-0.0032923422, -0.110597715, -0.076385096, -0.06733977, -0.056400128, 0.0001873281, -0.0648321, -0.08882714, 0.032599505, 0.04133898, 0.008572376, 0.08358454, 0.0906735, 0.04318595, -0.41482934, -0.1556601) * inp_1_0_0;
     result0 += M4(0.04911673, 0.016566554, -0.12766586, 0.022606624, -0.025012037, -0.34101418, -0.1803049, 0.16843665, -0.06252521, -0.17153594, -0.049066328, -0.0699178, 0.089073956, -0.91323996, -0.3456486, -0.67306703) * inp_1_1_0;
     result0 += M4(0.0023158488, -0.013641539, -0.08391577, -0.022344695, 0.06489063, -0.118479446, 0.30254263, -0.04974189, -0.02793013, -0.10436318, -0.07214025, 0.11314202, -0.047524095, 0.0007804401, 0.12787329, -0.042181738) * inp_1_2_0;
@@ -1079,15 +1063,15 @@ void hook() {
     result7 += M4(0.08098732, -0.09602101, 0.26941758, 0.09430476, -0.0513606, -0.008258814, 0.09580025, 0.031146869, -0.003720022, 0.1471651, -0.002681013, -0.02553327, -0.012447399, 0.02872716, -0.116837345, 0.009039833) * inp_1_0_2;
     result7 += M4(-0.038691156, 0.111534275, 0.37790453, 0.09402965, 0.038703017, -0.15435196, -0.08866245, -0.01766971, 0.25723973, -0.052448276, -0.16545424, -0.1325407, -0.024193598, 0.11364134, 0.20570332, 0.017127696) * inp_1_1_2;
     result7 += M4(-0.050524876, 0.030348392, 0.084142946, -0.0016087353, -0.03317383, -0.052530997, 0.14274041, -0.010599135, 0.058894664, 0.02279969, -0.22444096, -0.108748786, -0.009614207, 0.06564162, -0.02021995, 0.024029437) * inp_1_2_2;
-    const V4 inp_2_0_0 = inp[2][local_xy.y + 0][local_xy.x + 0];
-    const V4 inp_2_1_0 = inp[2][local_xy.y + 0][local_xy.x + 1];
-    const V4 inp_2_2_0 = inp[2][local_xy.y + 0][local_xy.x + 2];
-    const V4 inp_2_0_1 = inp[2][local_xy.y + 1][local_xy.x + 0];
-    const V4 inp_2_1_1 = inp[2][local_xy.y + 1][local_xy.x + 1];
-    const V4 inp_2_2_1 = inp[2][local_xy.y + 1][local_xy.x + 2];
-    const V4 inp_2_0_2 = inp[2][local_xy.y + 2][local_xy.x + 0];
-    const V4 inp_2_1_2 = inp[2][local_xy.y + 2][local_xy.x + 1];
-    const V4 inp_2_2_2 = inp[2][local_xy.y + 2][local_xy.x + 2];
+    V4 inp_2_0_0 = inp[2][local_xy.y + 0][local_xy.x + 0];
+    V4 inp_2_1_0 = inp[2][local_xy.y + 0][local_xy.x + 1];
+    V4 inp_2_2_0 = inp[2][local_xy.y + 0][local_xy.x + 2];
+    V4 inp_2_0_1 = inp[2][local_xy.y + 1][local_xy.x + 0];
+    V4 inp_2_1_1 = inp[2][local_xy.y + 1][local_xy.x + 1];
+    V4 inp_2_2_1 = inp[2][local_xy.y + 1][local_xy.x + 2];
+    V4 inp_2_0_2 = inp[2][local_xy.y + 2][local_xy.x + 0];
+    V4 inp_2_1_2 = inp[2][local_xy.y + 2][local_xy.x + 1];
+    V4 inp_2_2_2 = inp[2][local_xy.y + 2][local_xy.x + 2];
     result0 += M4(0.10752723, 0.3443844, 0.3981863, -0.029809702, -0.0293793, 0.006705033, -0.097262904, 0.19494955, 0.17320384, 0.1299356, 0.35816535, -0.20353627, 0.013636854, 0.070375495, -0.036161147, 0.16042067) * inp_2_0_0;
     result0 += M4(-0.002374809, -0.1574178, 0.26638144, 0.25163847, -0.09216006, 0.10052911, 0.10202587, 0.18265562, 0.0060490984, 0.34028044, 0.257649, 0.11344733, -0.07650952, 0.057117555, -0.15117969, -0.3114883) * inp_2_1_0;
     result0 += M4(0.033310134, 0.06160632, 0.15765539, 0.20170712, 0.06943786, 0.1717603, 0.16594987, 0.31950688, 0.005822434, -0.027889367, 0.06408904, 0.09799809, 0.10393606, 0.08131958, -0.29572824, -0.048960432) * inp_2_2_0;
@@ -1160,15 +1144,15 @@ void hook() {
     result7 += M4(-0.0447635, 0.2706803, 0.045532394, 0.053682335, 0.0074390187, -0.0024997066, 0.03460666, -0.0299541, -0.03833312, 0.046010766, 0.23283716, 0.0020204836, -0.020058671, 0.04210086, -0.096002094, 0.031440318) * inp_2_0_2;
     result7 += M4(0.17191777, -0.18700376, 0.16222559, 0.098759085, -0.028579071, 0.045521963, -0.08730599, -0.02353861, -0.005669953, 0.013646575, 0.303377, -0.020591909, -0.010994043, 0.19271602, 0.14249931, 0.09549053) * inp_2_1_2;
     result7 += M4(-0.039367557, 0.09201602, 0.062410243, 0.01123599, 0.022837764, -0.046663057, -0.10200335, -0.100693144, 0.03853509, -0.10963967, -0.0068727364, -0.03151455, -0.034203973, 0.21623296, -0.19321671, 0.17929366) * inp_2_2_2;
-    const V4 inp_3_0_0 = inp[3][local_xy.y + 0][local_xy.x + 0];
-    const V4 inp_3_1_0 = inp[3][local_xy.y + 0][local_xy.x + 1];
-    const V4 inp_3_2_0 = inp[3][local_xy.y + 0][local_xy.x + 2];
-    const V4 inp_3_0_1 = inp[3][local_xy.y + 1][local_xy.x + 0];
-    const V4 inp_3_1_1 = inp[3][local_xy.y + 1][local_xy.x + 1];
-    const V4 inp_3_2_1 = inp[3][local_xy.y + 1][local_xy.x + 2];
-    const V4 inp_3_0_2 = inp[3][local_xy.y + 2][local_xy.x + 0];
-    const V4 inp_3_1_2 = inp[3][local_xy.y + 2][local_xy.x + 1];
-    const V4 inp_3_2_2 = inp[3][local_xy.y + 2][local_xy.x + 2];
+    V4 inp_3_0_0 = inp[3][local_xy.y + 0][local_xy.x + 0];
+    V4 inp_3_1_0 = inp[3][local_xy.y + 0][local_xy.x + 1];
+    V4 inp_3_2_0 = inp[3][local_xy.y + 0][local_xy.x + 2];
+    V4 inp_3_0_1 = inp[3][local_xy.y + 1][local_xy.x + 0];
+    V4 inp_3_1_1 = inp[3][local_xy.y + 1][local_xy.x + 1];
+    V4 inp_3_2_1 = inp[3][local_xy.y + 1][local_xy.x + 2];
+    V4 inp_3_0_2 = inp[3][local_xy.y + 2][local_xy.x + 0];
+    V4 inp_3_1_2 = inp[3][local_xy.y + 2][local_xy.x + 1];
+    V4 inp_3_2_2 = inp[3][local_xy.y + 2][local_xy.x + 2];
     result0 += M4(0.04605135, -0.080974855, -0.14770524, 0.2078806, 0.04239285, -0.0024623105, 0.18079478, -0.108587936, -0.01931886, 0.105388075, -0.27181867, 0.22437932, 0.17609589, -0.177878, 0.07221977, -0.1746827) * inp_3_0_0;
     result0 += M4(0.018464757, -0.23561439, 0.04960931, 0.28431258, 0.12950683, 0.13260159, 0.042814475, -0.008513342, -0.10886742, -0.06699084, -0.03740124, 0.15952557, 0.168636, 0.20721288, 0.40196863, -0.3019998) * inp_3_1_0;
     result0 += M4(-0.051391855, -0.0042824503, 0.06831335, -0.012057421, 0.002988401, 0.15158229, -0.01918685, 0.005151734, 0.0033505254, -0.079571195, -0.18560326, 0.14831944, 0.1879655, -0.057016805, 0.065388344, -0.051963795) * inp_3_2_0;
@@ -1241,15 +1225,15 @@ void hook() {
     result7 += M4(0.0047700955, -0.20019549, -0.09474941, 0.0059617083, -0.14127806, 0.054258976, 0.13210048, -0.11462701, -0.052308206, 0.013857267, 0.35287967, 0.10111767, 0.05864213, -0.16011465, 0.03517866, -0.04118698) * inp_3_0_2;
     result7 += M4(-0.006755949, -0.08598698, -0.0969316, -0.019678462, -0.1485965, -0.6410416, -0.14602426, 0.114290096, -0.06485307, -0.17145531, 0.45939043, 0.040029217, 0.019341905, -0.027362224, -0.43237025, 0.007962174) * inp_3_1_2;
     result7 += M4(0.012933513, -0.002370105, 0.04151422, 0.0062560984, -0.07096859, -0.18996301, 0.02074028, -0.023468222, -0.08030726, -0.11030997, 0.013433407, 0.062006313, 0.036660332, 0.07629858, 0.0075185457, -0.0062851734) * inp_3_2_2;
-    const V4 inp_4_0_0 = inp[4][local_xy.y + 0][local_xy.x + 0];
-    const V4 inp_4_1_0 = inp[4][local_xy.y + 0][local_xy.x + 1];
-    const V4 inp_4_2_0 = inp[4][local_xy.y + 0][local_xy.x + 2];
-    const V4 inp_4_0_1 = inp[4][local_xy.y + 1][local_xy.x + 0];
-    const V4 inp_4_1_1 = inp[4][local_xy.y + 1][local_xy.x + 1];
-    const V4 inp_4_2_1 = inp[4][local_xy.y + 1][local_xy.x + 2];
-    const V4 inp_4_0_2 = inp[4][local_xy.y + 2][local_xy.x + 0];
-    const V4 inp_4_1_2 = inp[4][local_xy.y + 2][local_xy.x + 1];
-    const V4 inp_4_2_2 = inp[4][local_xy.y + 2][local_xy.x + 2];
+    V4 inp_4_0_0 = inp[4][local_xy.y + 0][local_xy.x + 0];
+    V4 inp_4_1_0 = inp[4][local_xy.y + 0][local_xy.x + 1];
+    V4 inp_4_2_0 = inp[4][local_xy.y + 0][local_xy.x + 2];
+    V4 inp_4_0_1 = inp[4][local_xy.y + 1][local_xy.x + 0];
+    V4 inp_4_1_1 = inp[4][local_xy.y + 1][local_xy.x + 1];
+    V4 inp_4_2_1 = inp[4][local_xy.y + 1][local_xy.x + 2];
+    V4 inp_4_0_2 = inp[4][local_xy.y + 2][local_xy.x + 0];
+    V4 inp_4_1_2 = inp[4][local_xy.y + 2][local_xy.x + 1];
+    V4 inp_4_2_2 = inp[4][local_xy.y + 2][local_xy.x + 2];
     result0 += M4(-0.043933835, 0.12706038, 0.10575533, -0.0033328787, -0.0155722825, -0.0064422, -0.22235104, 0.0021871126, 0.044962022, -0.2084915, 0.047017507, 0.094862305, -0.047800273, 0.45032048, -0.010650127, 1.3485373) * inp_4_0_0;
     result0 += M4(-0.06500591, 0.17128548, 0.087880425, 0.030083595, -0.19567467, -0.044240076, -0.39192855, -0.088764206, 0.059117388, 0.21363047, 0.5866385, -0.10034119, -0.34414822, 0.2816878, -0.22936393, -0.026862172) * inp_4_1_0;
     result0 += M4(-0.017450435, -0.008009714, 0.24703434, -0.009368439, -0.011507157, -0.09753918, -0.2169605, -0.14993855, 0.011848745, 0.068915926, -0.0033733172, 0.07566037, -0.07841365, -0.5787549, 0.039935626, -0.5071789) * inp_4_2_0;
@@ -1322,15 +1306,15 @@ void hook() {
     result7 += M4(-0.0369852, 0.3014071, 0.008517164, 0.032649826, -0.0034535215, 0.0993149, -0.17559941, -0.11803248, -0.015780225, -0.34161067, -0.048241746, -0.03857864, 0.091001526, 0.32788923, -1.3452559, 0.065274894) * inp_4_0_2;
     result7 += M4(-0.18685557, 0.5552962, 0.18548086, 0.11738402, 0.026667565, 0.1991448, -0.11865331, -0.10834472, -0.051948383, -0.1237092, -0.04858137, 0.036950763, -0.177877, -0.18528458, 0.0937208, 0.11938466) * inp_4_1_2;
     result7 += M4(-0.03491692, 0.15620849, 0.12244591, 0.075934336, 0.16449572, 0.65514255, -0.22271386, -0.1365949, -0.0913708, 0.055683654, 0.14616726, -0.026258292, 0.056808896, 0.24587765, -0.58250946, -0.050311152) * inp_4_2_2;
-    const V4 inp_5_0_0 = inp[5][local_xy.y + 0][local_xy.x + 0];
-    const V4 inp_5_1_0 = inp[5][local_xy.y + 0][local_xy.x + 1];
-    const V4 inp_5_2_0 = inp[5][local_xy.y + 0][local_xy.x + 2];
-    const V4 inp_5_0_1 = inp[5][local_xy.y + 1][local_xy.x + 0];
-    const V4 inp_5_1_1 = inp[5][local_xy.y + 1][local_xy.x + 1];
-    const V4 inp_5_2_1 = inp[5][local_xy.y + 1][local_xy.x + 2];
-    const V4 inp_5_0_2 = inp[5][local_xy.y + 2][local_xy.x + 0];
-    const V4 inp_5_1_2 = inp[5][local_xy.y + 2][local_xy.x + 1];
-    const V4 inp_5_2_2 = inp[5][local_xy.y + 2][local_xy.x + 2];
+    V4 inp_5_0_0 = inp[5][local_xy.y + 0][local_xy.x + 0];
+    V4 inp_5_1_0 = inp[5][local_xy.y + 0][local_xy.x + 1];
+    V4 inp_5_2_0 = inp[5][local_xy.y + 0][local_xy.x + 2];
+    V4 inp_5_0_1 = inp[5][local_xy.y + 1][local_xy.x + 0];
+    V4 inp_5_1_1 = inp[5][local_xy.y + 1][local_xy.x + 1];
+    V4 inp_5_2_1 = inp[5][local_xy.y + 1][local_xy.x + 2];
+    V4 inp_5_0_2 = inp[5][local_xy.y + 2][local_xy.x + 0];
+    V4 inp_5_1_2 = inp[5][local_xy.y + 2][local_xy.x + 1];
+    V4 inp_5_2_2 = inp[5][local_xy.y + 2][local_xy.x + 2];
     result0 += M4(-0.0051450958, -0.15760042, 0.4231499, 0.18060577, -0.056309167, 0.14636351, 0.118280545, 0.12054733, 0.023568582, 0.009474138, -0.06755038, 0.06620043, -0.033185657, -0.04800841, -0.11323891, -0.008924259) * inp_5_0_0;
     result0 += M4(-0.06419975, 0.44804958, -0.020719472, -0.04972149, 0.03628369, 0.019943887, -0.02505207, 0.12998594, 0.006989791, 0.24113663, -0.14214529, 0.1999471, -0.039955325, -0.049669247, -0.4479814, 0.33965677) * inp_5_1_0;
     result0 += M4(0.07881262, -0.10573373, -0.0626451, -0.09977468, -0.037368026, 0.054085866, -0.31893846, 0.046081837, -0.12702462, 0.03462566, -0.19970353, 0.01761308, -0.02324446, -0.09832516, 0.052062348, -0.07844883) * inp_5_2_0;
@@ -1403,15 +1387,15 @@ void hook() {
     result7 += M4(-0.0005914398, 0.14794466, -0.38547063, 0.11865169, -0.033808764, 0.07850711, 0.050626025, 0.009476621, -0.033932608, 0.14852725, -0.120277174, -0.023619277, 0.033382583, 0.0028116384, -0.0128159905, 0.05654289) * inp_5_0_2;
     result7 += M4(0.10808728, 0.24521255, -0.3742114, 0.15608147, -0.062978044, 0.16536887, 0.117208056, 0.014003607, -0.013850699, 0.07125336, 0.06478216, -0.044978272, -0.013092857, -0.5133377, 0.044845276, -0.083578) * inp_5_1_2;
     result7 += M4(0.06789751, -0.012187056, -0.007504478, 0.049151663, -0.014634491, 0.11939585, 0.19424964, 0.030032735, -0.027884493, 0.04134291, 0.070999116, -0.06622202, -0.11551998, -0.493336, -0.19690229, -0.035882447) * inp_5_2_2;
-    const V4 inp_6_0_0 = inp[6][local_xy.y + 0][local_xy.x + 0];
-    const V4 inp_6_1_0 = inp[6][local_xy.y + 0][local_xy.x + 1];
-    const V4 inp_6_2_0 = inp[6][local_xy.y + 0][local_xy.x + 2];
-    const V4 inp_6_0_1 = inp[6][local_xy.y + 1][local_xy.x + 0];
-    const V4 inp_6_1_1 = inp[6][local_xy.y + 1][local_xy.x + 1];
-    const V4 inp_6_2_1 = inp[6][local_xy.y + 1][local_xy.x + 2];
-    const V4 inp_6_0_2 = inp[6][local_xy.y + 2][local_xy.x + 0];
-    const V4 inp_6_1_2 = inp[6][local_xy.y + 2][local_xy.x + 1];
-    const V4 inp_6_2_2 = inp[6][local_xy.y + 2][local_xy.x + 2];
+    V4 inp_6_0_0 = inp[6][local_xy.y + 0][local_xy.x + 0];
+    V4 inp_6_1_0 = inp[6][local_xy.y + 0][local_xy.x + 1];
+    V4 inp_6_2_0 = inp[6][local_xy.y + 0][local_xy.x + 2];
+    V4 inp_6_0_1 = inp[6][local_xy.y + 1][local_xy.x + 0];
+    V4 inp_6_1_1 = inp[6][local_xy.y + 1][local_xy.x + 1];
+    V4 inp_6_2_1 = inp[6][local_xy.y + 1][local_xy.x + 2];
+    V4 inp_6_0_2 = inp[6][local_xy.y + 2][local_xy.x + 0];
+    V4 inp_6_1_2 = inp[6][local_xy.y + 2][local_xy.x + 1];
+    V4 inp_6_2_2 = inp[6][local_xy.y + 2][local_xy.x + 2];
     result0 += M4(-0.013721689, 0.012799238, -0.02374232, 0.084298804, -0.033889066, 0.0043725143, -0.11799324, -0.728515, 0.050513715, 0.19966266, 0.10668769, -0.43184024, 0.019519875, 0.08859712, 0.048608758, 0.16061369) * inp_6_0_0;
     result0 += M4(-0.013668889, 0.027528549, -0.14263532, 0.08409372, -0.08566772, -0.03756936, -0.14816058, -0.57736915, -0.08733867, 0.17958239, 0.02625638, -0.569547, 0.016371628, 0.026348928, -0.052582733, -0.015587701) * inp_6_1_0;
     result0 += M4(-0.032085154, 0.112853065, -0.04952242, 0.1291716, -0.12929581, -0.016040852, -0.03945986, -0.4082456, 0.05143234, 0.06976731, 0.23516557, -0.3606082, 0.03677535, -0.018306773, 0.1542672, 0.008259577) * inp_6_2_0;
@@ -1484,15 +1468,15 @@ void hook() {
     result7 += M4(0.021806272, 0.17641042, 0.07536143, 0.008874538, 0.074880466, -0.021362882, -0.09839803, 0.045453507, 0.10301164, 0.034819357, -0.076980814, 0.018278483, 0.005724461, 0.054609697, -0.1469992, 0.015461229) * inp_6_0_2;
     result7 += M4(0.053518422, 0.31392872, 0.084889926, 0.09296587, 0.12250028, 0.4455374, -0.007880454, -0.028109986, -0.20719786, -0.01740427, -0.09395975, -0.0092376, -0.04553808, 0.03551883, -0.18538475, -0.0535467) * inp_6_1_2;
     result7 += M4(-0.02883382, 0.31318933, 0.19606227, 0.085433684, 0.07387462, -0.025489366, -0.34011757, -0.1855652, -0.02907228, 0.018556163, 0.058077186, 0.00490588, -0.019125191, -0.07524502, -0.16619001, -0.00658723) * inp_6_2_2;
-    const V4 inp_7_0_0 = inp[7][local_xy.y + 0][local_xy.x + 0];
-    const V4 inp_7_1_0 = inp[7][local_xy.y + 0][local_xy.x + 1];
-    const V4 inp_7_2_0 = inp[7][local_xy.y + 0][local_xy.x + 2];
-    const V4 inp_7_0_1 = inp[7][local_xy.y + 1][local_xy.x + 0];
-    const V4 inp_7_1_1 = inp[7][local_xy.y + 1][local_xy.x + 1];
-    const V4 inp_7_2_1 = inp[7][local_xy.y + 1][local_xy.x + 2];
-    const V4 inp_7_0_2 = inp[7][local_xy.y + 2][local_xy.x + 0];
-    const V4 inp_7_1_2 = inp[7][local_xy.y + 2][local_xy.x + 1];
-    const V4 inp_7_2_2 = inp[7][local_xy.y + 2][local_xy.x + 2];
+    V4 inp_7_0_0 = inp[7][local_xy.y + 0][local_xy.x + 0];
+    V4 inp_7_1_0 = inp[7][local_xy.y + 0][local_xy.x + 1];
+    V4 inp_7_2_0 = inp[7][local_xy.y + 0][local_xy.x + 2];
+    V4 inp_7_0_1 = inp[7][local_xy.y + 1][local_xy.x + 0];
+    V4 inp_7_1_1 = inp[7][local_xy.y + 1][local_xy.x + 1];
+    V4 inp_7_2_1 = inp[7][local_xy.y + 1][local_xy.x + 2];
+    V4 inp_7_0_2 = inp[7][local_xy.y + 2][local_xy.x + 0];
+    V4 inp_7_1_2 = inp[7][local_xy.y + 2][local_xy.x + 1];
+    V4 inp_7_2_2 = inp[7][local_xy.y + 2][local_xy.x + 2];
     result0 += M4(-0.07705421, 0.14655161, -0.15920356, -0.21995056, -0.014202915, -0.021717992, -0.089232825, -0.012000037, 0.04469433, -0.026820691, 0.15597984, -0.022502646, 0.006914514, -0.19888951, 0.21220444, 0.17938675) * inp_7_0_0;
     result0 += M4(-0.27089316, -1.8292671, -0.2802968, -0.052826855, -0.0009310705, 0.07023756, 0.13675265, 0.09917386, -0.0014187134, -0.07602309, 0.0020611917, -0.04827524, -0.18022795, -0.12203899, 0.35521606, 0.35329235) * inp_7_1_0;
     result0 += M4(-0.26914853, -0.2839232, 0.10873711, -0.09671969, 0.033788357, 0.08032121, 0.085263714, 0.06946121, 0.0030209876, -0.012763638, 0.049742326, -0.046166908, -0.06290731, 0.20113291, 0.20944561, -0.2691528) * inp_7_2_0;
@@ -1565,7 +1549,7 @@ void hook() {
     result7 += M4(0.012402111, -0.09423922, -0.02755101, 0.01184248, 0.049814, 0.07396747, -0.075764045, -0.012344455, -0.01732627, -0.08180477, 0.12141798, -0.019734032, 0.024001282, -0.06362508, -0.015815372, 0.0213103) * inp_7_0_2;
     result7 += M4(0.0050011203, -0.10356102, 0.16599469, -0.017486112, 0.01229704, 0.09701941, 0.08285627, -0.021237923, -0.034057237, -0.13219167, 0.19644529, 0.007920681, 0.042641327, -0.06905818, 0.009809027, -0.047260102) * inp_7_1_2;
     result7 += M4(-0.005790654, -0.07283885, 0.11378198, 0.06208358, 0.06747664, -0.05972467, 0.16834457, -0.0137389675, 0.030840661, -0.13512263, 0.025099473, 0.038956035, 0.01568917, -0.03597957, -0.2115487, 0.064330794) * inp_7_2_2;
-    const ivec2 output_base = ivec2(gl_GlobalInvocationID) * ivec2(4, 2);
+    ivec2 output_base = ivec2(gl_GlobalInvocationID) * ivec2(4, 2);
     imageStore(out_image, output_base + ivec2(0, 0), max(result0, V4(0.0)));
     imageStore(out_image, output_base + ivec2(1, 0), max(result1, V4(0.0)));
     imageStore(out_image, output_base + ivec2(2, 0), max(result2, V4(0.0)));
@@ -1585,16 +1569,9 @@ void hook() {
 //!HEIGHT LUMA.h 2.0 *
 //!COMPONENTS 4
 //!WHEN OUTPUT.w LUMA.w / 1.3 > OUTPUT.h LUMA.h / 1.3 > *
-#extension GL_EXT_shader_explicit_arithmetic_types_float16 : enable
-#ifdef GL_EXT_shader_explicit_arithmetic_types_float16
-#	define V4 f16vec4
-#	define M4 f16mat4
-#	define F float16_t
-#else
-#	define V4 vec4
-#	define M4 mat4
-#	define F float
-#endif
+#define V4 vec4
+#define M4 mat4
+#define F float
 
 const ivec2 ksize = ivec2(3, 3);
 const ivec2 offset = ksize / 2;
@@ -1602,11 +1579,11 @@ const ivec2 wg_size = ivec2(gl_WorkGroupSize);
 const ivec2 isize = wg_size + ksize - 1;
 shared V4 inp[8][isize.y][isize.x];
 void hook() {
-    const uvec2 local_xy = gl_LocalInvocationID.xy;
+    ivec2 local_xy = ivec2(gl_LocalInvocationID.xy);
     ivec2 base = ivec2(gl_WorkGroupID) * wg_size;
-    for (uint y = local_xy.y; y < isize.y; y += wg_size.y) {
-        for (uint x = local_xy.x; x < isize.x; x += wg_size.x) {
-            const ivec2 input_base = (base + ivec2(x,y) - offset) * ivec2(4, 2);
+    for (int y = local_xy.y; y < isize.y; y += wg_size.y) {
+        for (int x = local_xy.x; x < isize.x; x += wg_size.x) {
+            ivec2 input_base = (base + ivec2(x,y) - offset) * ivec2(4, 2);
             inp[0][y][x] = V4(conv2d_2_mul * texelFetch(conv2d_2_raw, input_base + ivec2(0, 0), 0));
             inp[1][y][x] = V4(conv2d_2_mul * texelFetch(conv2d_2_raw, input_base + ivec2(1, 0), 0));
             inp[2][y][x] = V4(conv2d_2_mul * texelFetch(conv2d_2_raw, input_base + ivec2(2, 0), 0));
@@ -1627,15 +1604,15 @@ void hook() {
     V4 result5 = V4(-0.008679052, -0.0075656734, 0.0066808863, -0.0042160484);
     V4 result6 = V4(0.00784081, 0.019437116, 0.017370472, 0.0030544482);
     V4 result7 = V4(-0.00282881, 0.0018453137, 0.0010997254, -0.012253036);
-    const V4 inp_0_0_0 = inp[0][local_xy.y + 0][local_xy.x + 0];
-    const V4 inp_0_1_0 = inp[0][local_xy.y + 0][local_xy.x + 1];
-    const V4 inp_0_2_0 = inp[0][local_xy.y + 0][local_xy.x + 2];
-    const V4 inp_0_0_1 = inp[0][local_xy.y + 1][local_xy.x + 0];
-    const V4 inp_0_1_1 = inp[0][local_xy.y + 1][local_xy.x + 1];
-    const V4 inp_0_2_1 = inp[0][local_xy.y + 1][local_xy.x + 2];
-    const V4 inp_0_0_2 = inp[0][local_xy.y + 2][local_xy.x + 0];
-    const V4 inp_0_1_2 = inp[0][local_xy.y + 2][local_xy.x + 1];
-    const V4 inp_0_2_2 = inp[0][local_xy.y + 2][local_xy.x + 2];
+    V4 inp_0_0_0 = inp[0][local_xy.y + 0][local_xy.x + 0];
+    V4 inp_0_1_0 = inp[0][local_xy.y + 0][local_xy.x + 1];
+    V4 inp_0_2_0 = inp[0][local_xy.y + 0][local_xy.x + 2];
+    V4 inp_0_0_1 = inp[0][local_xy.y + 1][local_xy.x + 0];
+    V4 inp_0_1_1 = inp[0][local_xy.y + 1][local_xy.x + 1];
+    V4 inp_0_2_1 = inp[0][local_xy.y + 1][local_xy.x + 2];
+    V4 inp_0_0_2 = inp[0][local_xy.y + 2][local_xy.x + 0];
+    V4 inp_0_1_2 = inp[0][local_xy.y + 2][local_xy.x + 1];
+    V4 inp_0_2_2 = inp[0][local_xy.y + 2][local_xy.x + 2];
     result0 += M4(0.14309523, -0.001873853, -0.0017180212, 0.033198696, 0.3169121, 0.032105453, -0.030163093, 0.08856871, 0.25947005, -0.007571972, 0.054202788, 0.09713133, 0.26781166, 0.0016409467, -0.045460198, -0.047384653) * inp_0_0_0;
     result0 += M4(0.032736126, -0.019261086, -0.06981814, -0.13868594, -0.3535804, 0.025935274, -0.0656602, -0.20437227, -0.037249856, -0.007381983, 0.07731721, 0.057519436, -1.249088, -0.1300499, -0.07241998, 0.017952355) * inp_0_1_0;
     result0 += M4(-0.096759, -0.041142356, -0.003936717, 0.020541301, -0.19693185, -0.003954357, -0.09604599, -0.060332753, 0.31012002, -0.024386493, -0.00261878, -0.08509517, 0.5343073, -0.03857238, -0.016029784, -0.034463238) * inp_0_2_0;
@@ -1708,15 +1685,15 @@ void hook() {
     result7 += M4(0.0053655184, 0.03947017, 0.004053104, 0.026973478, -0.031819936, -0.016819421, 0.005387842, -0.08829515, 0.0029808953, 0.027840378, 0.023485424, 0.044031564, -0.07333639, 0.09652965, -0.013914355, -0.090418026) * inp_0_0_2;
     result7 += M4(0.06385392, 0.009916479, -0.08409666, 0.112487316, 0.04142103, 0.079895616, -0.02648896, 0.029271455, 0.025245845, -0.027537873, -0.02559596, -0.081948824, 0.032952424, 0.011141617, -0.040146247, 0.16555989) * inp_0_1_2;
     result7 += M4(-0.16198727, -0.00200076, 0.03478265, -0.33718365, -0.050040636, 0.05894917, -0.024834994, -0.037066117, -0.0025089541, 0.06517862, -0.018256193, 0.024934977, -0.17511852, 0.06193969, -0.0036468478, 0.11832064) * inp_0_2_2;
-    const V4 inp_1_0_0 = inp[1][local_xy.y + 0][local_xy.x + 0];
-    const V4 inp_1_1_0 = inp[1][local_xy.y + 0][local_xy.x + 1];
-    const V4 inp_1_2_0 = inp[1][local_xy.y + 0][local_xy.x + 2];
-    const V4 inp_1_0_1 = inp[1][local_xy.y + 1][local_xy.x + 0];
-    const V4 inp_1_1_1 = inp[1][local_xy.y + 1][local_xy.x + 1];
-    const V4 inp_1_2_1 = inp[1][local_xy.y + 1][local_xy.x + 2];
-    const V4 inp_1_0_2 = inp[1][local_xy.y + 2][local_xy.x + 0];
-    const V4 inp_1_1_2 = inp[1][local_xy.y + 2][local_xy.x + 1];
-    const V4 inp_1_2_2 = inp[1][local_xy.y + 2][local_xy.x + 2];
+    V4 inp_1_0_0 = inp[1][local_xy.y + 0][local_xy.x + 0];
+    V4 inp_1_1_0 = inp[1][local_xy.y + 0][local_xy.x + 1];
+    V4 inp_1_2_0 = inp[1][local_xy.y + 0][local_xy.x + 2];
+    V4 inp_1_0_1 = inp[1][local_xy.y + 1][local_xy.x + 0];
+    V4 inp_1_1_1 = inp[1][local_xy.y + 1][local_xy.x + 1];
+    V4 inp_1_2_1 = inp[1][local_xy.y + 1][local_xy.x + 2];
+    V4 inp_1_0_2 = inp[1][local_xy.y + 2][local_xy.x + 0];
+    V4 inp_1_1_2 = inp[1][local_xy.y + 2][local_xy.x + 1];
+    V4 inp_1_2_2 = inp[1][local_xy.y + 2][local_xy.x + 2];
     result0 += M4(0.29945213, 0.016721457, 0.048380826, 0.02149246, 0.13466847, 0.013641529, -0.0075471, 0.1042203, -0.3653232, -0.024867428, 0.0037190018, 0.13844965, -0.61486983, -0.051240027, -0.09842485, -0.10714061) * inp_1_0_0;
     result0 += M4(0.1665372, 0.0148761235, -0.01913559, 0.012282361, -0.08114622, -0.03789542, 0.0632905, 0.028663334, -0.9658338, 0.06732174, 0.19561319, -0.07710947, -0.7717144, -0.0038836475, 0.021466006, -0.122817025) * inp_1_1_0;
     result0 += M4(0.14383608, 0.0023646746, 0.017918272, 0.03816761, 0.031457536, 0.02798194, -0.0265644, 0.043086562, -0.09529929, -0.019191682, -0.012992834, 0.05075372, 0.05088513, -0.00039902542, 0.0346397, 0.027265193) * inp_1_2_0;
@@ -1789,15 +1766,15 @@ void hook() {
     result7 += M4(-0.07096361, 0.018662479, 0.020255823, -0.013958803, -0.049852423, -0.0075443797, -0.02172565, -0.066350676, 0.041961215, 0.021488683, -0.01981748, 0.07255761, -0.079238385, 0.054014403, -0.012145, -0.036540557) * inp_1_0_2;
     result7 += M4(-0.12478183, 0.0459179, -0.02452466, -0.09582406, 0.18695612, -0.0506861, -0.117540546, -0.20269619, -0.19232322, -0.058260836, 0.056569863, -0.1826638, -0.021716472, -0.010623203, 0.038557068, 0.18886337) * inp_1_1_2;
     result7 += M4(-0.10108885, 0.006800131, 0.042952493, -0.39603856, 0.57345694, -1.3992302, 0.24546719, 0.24379577, 0.057103958, 0.083559595, 0.069694534, -0.2164633, -0.015703592, -0.002764098, -0.04311413, -0.07887502) * inp_1_2_2;
-    const V4 inp_2_0_0 = inp[2][local_xy.y + 0][local_xy.x + 0];
-    const V4 inp_2_1_0 = inp[2][local_xy.y + 0][local_xy.x + 1];
-    const V4 inp_2_2_0 = inp[2][local_xy.y + 0][local_xy.x + 2];
-    const V4 inp_2_0_1 = inp[2][local_xy.y + 1][local_xy.x + 0];
-    const V4 inp_2_1_1 = inp[2][local_xy.y + 1][local_xy.x + 1];
-    const V4 inp_2_2_1 = inp[2][local_xy.y + 1][local_xy.x + 2];
-    const V4 inp_2_0_2 = inp[2][local_xy.y + 2][local_xy.x + 0];
-    const V4 inp_2_1_2 = inp[2][local_xy.y + 2][local_xy.x + 1];
-    const V4 inp_2_2_2 = inp[2][local_xy.y + 2][local_xy.x + 2];
+    V4 inp_2_0_0 = inp[2][local_xy.y + 0][local_xy.x + 0];
+    V4 inp_2_1_0 = inp[2][local_xy.y + 0][local_xy.x + 1];
+    V4 inp_2_2_0 = inp[2][local_xy.y + 0][local_xy.x + 2];
+    V4 inp_2_0_1 = inp[2][local_xy.y + 1][local_xy.x + 0];
+    V4 inp_2_1_1 = inp[2][local_xy.y + 1][local_xy.x + 1];
+    V4 inp_2_2_1 = inp[2][local_xy.y + 1][local_xy.x + 2];
+    V4 inp_2_0_2 = inp[2][local_xy.y + 2][local_xy.x + 0];
+    V4 inp_2_1_2 = inp[2][local_xy.y + 2][local_xy.x + 1];
+    V4 inp_2_2_2 = inp[2][local_xy.y + 2][local_xy.x + 2];
     result0 += M4(-0.07255866, 0.027636811, -0.046761736, 0.47680825, -0.22399765, -0.017568553, -0.1214919, -0.010681118, -0.50622594, -0.09028839, 0.13946822, -0.114642195, 0.04964725, 0.01955893, -0.023359345, 0.10024302) * inp_2_0_0;
     result0 += M4(-0.20098615, 0.12889655, 0.03979543, 0.07899488, -0.042161025, -0.024931366, -0.05612709, -0.2940474, -0.28785238, -0.050786372, 0.048440173, -0.027139103, 0.14735654, 0.044429265, -0.034542836, 0.0138086965) * inp_2_1_0;
     result0 += M4(0.012080047, 0.039615486, -0.017609548, -0.058628913, -0.16258635, -0.022245938, -0.0037716497, -0.006730193, -0.33381608, -0.013005564, -0.0041140355, -0.05940271, -0.303525, 0.0058252765, -0.020851789, -0.02909136) * inp_2_2_0;
@@ -1870,15 +1847,15 @@ void hook() {
     result7 += M4(0.086449124, -0.10121849, 0.021988563, -0.0624533, 0.012140994, -0.022680577, -0.009042749, 0.16501774, -0.14845088, -0.025051992, -0.021094993, 0.04360526, 0.050099142, 0.070509054, -0.0053552357, -0.002835855) * inp_2_0_2;
     result7 += M4(0.031469345, 0.060057763, -0.012578705, -0.051634308, 0.01626706, 0.036881324, 0.057347648, 0.14244531, -0.012803257, -0.12273447, -0.057380863, 0.07814734, 0.029005693, 0.05448206, -0.068080224, -0.034358907) * inp_2_1_2;
     result7 += M4(-0.008003069, -0.083773986, -0.022300035, 0.38180095, -0.09274691, 0.009845493, 0.0321078, -0.13499229, -0.15276256, 0.046221983, -0.0038693594, -0.06621787, -0.020621838, 0.033226363, -0.002964519, 0.023044186) * inp_2_2_2;
-    const V4 inp_3_0_0 = inp[3][local_xy.y + 0][local_xy.x + 0];
-    const V4 inp_3_1_0 = inp[3][local_xy.y + 0][local_xy.x + 1];
-    const V4 inp_3_2_0 = inp[3][local_xy.y + 0][local_xy.x + 2];
-    const V4 inp_3_0_1 = inp[3][local_xy.y + 1][local_xy.x + 0];
-    const V4 inp_3_1_1 = inp[3][local_xy.y + 1][local_xy.x + 1];
-    const V4 inp_3_2_1 = inp[3][local_xy.y + 1][local_xy.x + 2];
-    const V4 inp_3_0_2 = inp[3][local_xy.y + 2][local_xy.x + 0];
-    const V4 inp_3_1_2 = inp[3][local_xy.y + 2][local_xy.x + 1];
-    const V4 inp_3_2_2 = inp[3][local_xy.y + 2][local_xy.x + 2];
+    V4 inp_3_0_0 = inp[3][local_xy.y + 0][local_xy.x + 0];
+    V4 inp_3_1_0 = inp[3][local_xy.y + 0][local_xy.x + 1];
+    V4 inp_3_2_0 = inp[3][local_xy.y + 0][local_xy.x + 2];
+    V4 inp_3_0_1 = inp[3][local_xy.y + 1][local_xy.x + 0];
+    V4 inp_3_1_1 = inp[3][local_xy.y + 1][local_xy.x + 1];
+    V4 inp_3_2_1 = inp[3][local_xy.y + 1][local_xy.x + 2];
+    V4 inp_3_0_2 = inp[3][local_xy.y + 2][local_xy.x + 0];
+    V4 inp_3_1_2 = inp[3][local_xy.y + 2][local_xy.x + 1];
+    V4 inp_3_2_2 = inp[3][local_xy.y + 2][local_xy.x + 2];
     result0 += M4(-0.15760924, 0.047960464, 0.02090079, 0.06760643, 0.07582872, -0.0488979, -0.06257411, -0.12787932, 0.30660525, -0.004260419, 0.019929718, -0.1875874, -0.18303588, 0.012112686, -0.22047131, 0.29923755) * inp_3_0_0;
     result0 += M4(-0.012183571, 0.00071223127, 0.04249445, 0.14846493, 0.20599112, -0.0021303776, -0.03397533, -0.28062215, 0.10013631, -0.013347548, 0.06231712, 0.14810403, 0.37498605, 0.036811125, 0.12489436, -0.18829498) * inp_3_1_0;
     result0 += M4(-0.23672725, -0.0125947585, -0.026492061, 0.13231647, -0.36692703, -0.012457827, -0.043129772, 0.013807069, -0.21609902, -0.039523687, -0.112792894, -0.15064515, -0.28133082, -0.00048800482, 0.029818965, -0.009138019) * inp_3_2_0;
@@ -1951,15 +1928,15 @@ void hook() {
     result7 += M4(0.047534734, -0.0792744, 0.022309566, -0.0354254, -0.02632479, -0.0025576483, -0.011144383, 0.03632551, 0.042645402, 0.0059825303, -0.014669849, -0.0366861, 0.0038625658, 0.059069928, -0.008493317, 0.094133936) * inp_3_0_2;
     result7 += M4(-0.031022485, 0.019390898, -0.06377862, 0.015881566, -0.072139785, -0.08293881, -0.039623436, -0.117546186, 0.104892224, -0.058465928, -0.00048224948, 0.22950256, 0.21309316, 0.037248574, -0.014460918, 0.09527622) * inp_3_1_2;
     result7 += M4(-0.06987216, -0.101235725, -0.004237969, 0.27104288, -0.10198061, 0.018746117, -0.08679459, -0.03403583, -0.016677173, -0.0015841459, -0.02292318, 0.1409817, -0.12211757, 0.031181343, -0.07368975, -0.08078957) * inp_3_2_2;
-    const V4 inp_4_0_0 = inp[4][local_xy.y + 0][local_xy.x + 0];
-    const V4 inp_4_1_0 = inp[4][local_xy.y + 0][local_xy.x + 1];
-    const V4 inp_4_2_0 = inp[4][local_xy.y + 0][local_xy.x + 2];
-    const V4 inp_4_0_1 = inp[4][local_xy.y + 1][local_xy.x + 0];
-    const V4 inp_4_1_1 = inp[4][local_xy.y + 1][local_xy.x + 1];
-    const V4 inp_4_2_1 = inp[4][local_xy.y + 1][local_xy.x + 2];
-    const V4 inp_4_0_2 = inp[4][local_xy.y + 2][local_xy.x + 0];
-    const V4 inp_4_1_2 = inp[4][local_xy.y + 2][local_xy.x + 1];
-    const V4 inp_4_2_2 = inp[4][local_xy.y + 2][local_xy.x + 2];
+    V4 inp_4_0_0 = inp[4][local_xy.y + 0][local_xy.x + 0];
+    V4 inp_4_1_0 = inp[4][local_xy.y + 0][local_xy.x + 1];
+    V4 inp_4_2_0 = inp[4][local_xy.y + 0][local_xy.x + 2];
+    V4 inp_4_0_1 = inp[4][local_xy.y + 1][local_xy.x + 0];
+    V4 inp_4_1_1 = inp[4][local_xy.y + 1][local_xy.x + 1];
+    V4 inp_4_2_1 = inp[4][local_xy.y + 1][local_xy.x + 2];
+    V4 inp_4_0_2 = inp[4][local_xy.y + 2][local_xy.x + 0];
+    V4 inp_4_1_2 = inp[4][local_xy.y + 2][local_xy.x + 1];
+    V4 inp_4_2_2 = inp[4][local_xy.y + 2][local_xy.x + 2];
     result0 += M4(-0.20681342, 0.013344673, -0.004206698, -0.17991008, 0.35219443, -0.043391768, 0.1045234, 0.16464987, -0.106455736, 0.01156089, -0.0007367429, -0.21017663, 0.034747705, -0.008789826, 0.098384626, -0.10347766) * inp_4_0_0;
     result0 += M4(0.14036131, -0.016072493, -0.095953144, -0.29133356, 0.410188, 0.041006375, -0.0066214697, 0.23510191, -0.029000418, 0.07298436, -0.011023793, -0.35249296, -0.124198884, -0.020613188, 0.00095346203, -0.0014817455) * inp_4_1_0;
     result0 += M4(-0.17882694, -0.006173562, 0.011974798, -0.01258586, 0.82104653, 0.022855163, -0.018999735, -0.027516449, -0.04104934, 0.039245505, -0.02051981, -0.0351622, -0.17827336, -0.01783418, -0.017741706, -0.07445565) * inp_4_2_0;
@@ -2032,15 +2009,15 @@ void hook() {
     result7 += M4(-0.0110835945, -0.035709593, 0.0062568868, -0.16939256, -0.071432, 0.032028876, -0.0009149528, -0.029291475, 0.056822017, 0.03648254, -0.0044128094, 0.076558, 0.028610272, 0.029286876, 0.013849348, -0.06008088) * inp_4_0_2;
     result7 += M4(0.017193304, -0.08609467, -0.114926696, 0.008569745, 0.064677455, 0.021997632, -0.037474178, 0.036798898, -0.0070205107, 0.09218683, 0.039662346, -0.06999511, -0.014183757, 0.09981606, -0.025737105, -0.18469252) * inp_4_1_2;
     result7 += M4(0.08114169, -0.08932726, -0.06591682, 0.22375573, -0.0592019, 0.0058373665, 0.0005517905, -0.21399073, 0.06338537, 0.06469077, 0.038892817, -0.012319365, -0.011642403, 0.04897896, 0.020184793, 0.21680406) * inp_4_2_2;
-    const V4 inp_5_0_0 = inp[5][local_xy.y + 0][local_xy.x + 0];
-    const V4 inp_5_1_0 = inp[5][local_xy.y + 0][local_xy.x + 1];
-    const V4 inp_5_2_0 = inp[5][local_xy.y + 0][local_xy.x + 2];
-    const V4 inp_5_0_1 = inp[5][local_xy.y + 1][local_xy.x + 0];
-    const V4 inp_5_1_1 = inp[5][local_xy.y + 1][local_xy.x + 1];
-    const V4 inp_5_2_1 = inp[5][local_xy.y + 1][local_xy.x + 2];
-    const V4 inp_5_0_2 = inp[5][local_xy.y + 2][local_xy.x + 0];
-    const V4 inp_5_1_2 = inp[5][local_xy.y + 2][local_xy.x + 1];
-    const V4 inp_5_2_2 = inp[5][local_xy.y + 2][local_xy.x + 2];
+    V4 inp_5_0_0 = inp[5][local_xy.y + 0][local_xy.x + 0];
+    V4 inp_5_1_0 = inp[5][local_xy.y + 0][local_xy.x + 1];
+    V4 inp_5_2_0 = inp[5][local_xy.y + 0][local_xy.x + 2];
+    V4 inp_5_0_1 = inp[5][local_xy.y + 1][local_xy.x + 0];
+    V4 inp_5_1_1 = inp[5][local_xy.y + 1][local_xy.x + 1];
+    V4 inp_5_2_1 = inp[5][local_xy.y + 1][local_xy.x + 2];
+    V4 inp_5_0_2 = inp[5][local_xy.y + 2][local_xy.x + 0];
+    V4 inp_5_1_2 = inp[5][local_xy.y + 2][local_xy.x + 1];
+    V4 inp_5_2_2 = inp[5][local_xy.y + 2][local_xy.x + 2];
     result0 += M4(0.09639723, 0.019623455, 0.03502168, 0.0015819162, -0.07310885, -0.014421388, 0.037700772, -0.0064477376, 0.18167883, -0.0048393174, 0.097951405, 0.17582287, -0.14447159, -0.013561119, -0.08432609, 0.017079959) * inp_5_0_0;
     result0 += M4(-0.29126033, 0.0014284838, 0.03128897, 0.23774073, 0.3060028, -0.029180689, -0.027401337, -0.02267344, 0.09255037, -0.003678776, 0.1864457, 0.30703774, -0.03531717, -0.008385994, 0.025627868, 0.05756002) * inp_5_1_0;
     result0 += M4(0.26541057, -0.025752133, 0.031633984, 0.10005743, 0.67495507, -0.003680258, -0.043193363, -0.2036465, -0.07645052, -0.030427027, 0.014584901, -0.042664066, -0.275144, 0.009240208, -0.046404272, -0.018810304) * inp_5_2_0;
@@ -2113,15 +2090,15 @@ void hook() {
     result7 += M4(-0.0113587715, -0.011903081, 0.008487691, -0.054146536, 0.116987415, -0.01823161, 0.008221788, 0.026918514, -0.09686553, -0.08222311, -0.017111372, 0.008134881, 0.037866976, -0.009848268, -0.0036449763, -0.029423602) * inp_5_0_2;
     result7 += M4(-0.08639899, -0.08491009, 0.025705481, 0.05089163, -0.1226224, 0.09756131, 0.029850222, 0.090274915, 0.06547528, 0.01946126, 0.038230956, -0.02194068, -0.12762366, -0.042146087, 0.007112803, -0.07842905) * inp_5_1_2;
     result7 += M4(-0.0022227848, -0.08329949, 0.02959531, 0.040456764, -0.0064215194, 0.02860254, 0.048657935, -0.14058267, 0.03534701, 0.060297586, 0.027902277, -0.1314796, 0.017715896, 0.02089232, -0.06317515, 0.20956494) * inp_5_2_2;
-    const V4 inp_6_0_0 = inp[6][local_xy.y + 0][local_xy.x + 0];
-    const V4 inp_6_1_0 = inp[6][local_xy.y + 0][local_xy.x + 1];
-    const V4 inp_6_2_0 = inp[6][local_xy.y + 0][local_xy.x + 2];
-    const V4 inp_6_0_1 = inp[6][local_xy.y + 1][local_xy.x + 0];
-    const V4 inp_6_1_1 = inp[6][local_xy.y + 1][local_xy.x + 1];
-    const V4 inp_6_2_1 = inp[6][local_xy.y + 1][local_xy.x + 2];
-    const V4 inp_6_0_2 = inp[6][local_xy.y + 2][local_xy.x + 0];
-    const V4 inp_6_1_2 = inp[6][local_xy.y + 2][local_xy.x + 1];
-    const V4 inp_6_2_2 = inp[6][local_xy.y + 2][local_xy.x + 2];
+    V4 inp_6_0_0 = inp[6][local_xy.y + 0][local_xy.x + 0];
+    V4 inp_6_1_0 = inp[6][local_xy.y + 0][local_xy.x + 1];
+    V4 inp_6_2_0 = inp[6][local_xy.y + 0][local_xy.x + 2];
+    V4 inp_6_0_1 = inp[6][local_xy.y + 1][local_xy.x + 0];
+    V4 inp_6_1_1 = inp[6][local_xy.y + 1][local_xy.x + 1];
+    V4 inp_6_2_1 = inp[6][local_xy.y + 1][local_xy.x + 2];
+    V4 inp_6_0_2 = inp[6][local_xy.y + 2][local_xy.x + 0];
+    V4 inp_6_1_2 = inp[6][local_xy.y + 2][local_xy.x + 1];
+    V4 inp_6_2_2 = inp[6][local_xy.y + 2][local_xy.x + 2];
     result0 += M4(-0.25393915, 0.027043493, 0.10654072, -0.08525964, 0.20249307, -0.019689774, 0.088514835, 0.055691637, 0.07853764, 0.013202991, -0.043258864, 0.19107047, 0.04702102, -0.014156893, 0.0033811873, -0.037611388) * inp_6_0_0;
     result0 += M4(0.033156276, 0.07636262, -0.06685837, -0.28202713, 0.22048311, 0.0462825, 0.05857877, 0.07332606, 0.048307907, -0.03430054, 0.0070701134, 0.5920388, 0.110328935, 0.017119845, 0.01771777, 0.061522327) * inp_6_1_0;
     result0 += M4(-0.14306721, 0.018294387, 0.05322048, 0.13556401, -0.44980633, -0.026256885, 0.036100645, 0.052315935, -0.02804871, -0.038344417, -0.06134128, 0.09689426, -0.38987854, 0.033323664, -0.016000343, -0.027510263) * inp_6_2_0;
@@ -2194,15 +2171,15 @@ void hook() {
     result7 += M4(0.038947687, -0.014291097, 0.030199952, -0.07234113, 0.14106016, -0.070706524, 0.014074831, 0.07009277, -0.008786437, 0.06321196, -0.00082987256, -0.09311384, 0.06342896, -0.006780464, -0.012114174, 0.073668234) * inp_6_0_2;
     result7 += M4(-0.046575416, -0.058892816, -0.045538478, 0.075719476, -0.015011017, 0.054017406, 0.009706081, 0.10392646, 0.12592232, 0.11429299, -0.01416236, 0.1002617, -0.028155196, -0.0038782626, 0.05325286, 0.17454463) * inp_6_1_2;
     result7 += M4(0.016017746, -0.0024375727, 0.007960641, 0.038799986, -0.0015452035, -0.031820048, -0.017755242, 0.0053485422, -0.026057664, 0.015303216, -0.011386129, 0.29278004, 0.11512724, -0.04430394, 0.0023577774, -0.35880366) * inp_6_2_2;
-    const V4 inp_7_0_0 = inp[7][local_xy.y + 0][local_xy.x + 0];
-    const V4 inp_7_1_0 = inp[7][local_xy.y + 0][local_xy.x + 1];
-    const V4 inp_7_2_0 = inp[7][local_xy.y + 0][local_xy.x + 2];
-    const V4 inp_7_0_1 = inp[7][local_xy.y + 1][local_xy.x + 0];
-    const V4 inp_7_1_1 = inp[7][local_xy.y + 1][local_xy.x + 1];
-    const V4 inp_7_2_1 = inp[7][local_xy.y + 1][local_xy.x + 2];
-    const V4 inp_7_0_2 = inp[7][local_xy.y + 2][local_xy.x + 0];
-    const V4 inp_7_1_2 = inp[7][local_xy.y + 2][local_xy.x + 1];
-    const V4 inp_7_2_2 = inp[7][local_xy.y + 2][local_xy.x + 2];
+    V4 inp_7_0_0 = inp[7][local_xy.y + 0][local_xy.x + 0];
+    V4 inp_7_1_0 = inp[7][local_xy.y + 0][local_xy.x + 1];
+    V4 inp_7_2_0 = inp[7][local_xy.y + 0][local_xy.x + 2];
+    V4 inp_7_0_1 = inp[7][local_xy.y + 1][local_xy.x + 0];
+    V4 inp_7_1_1 = inp[7][local_xy.y + 1][local_xy.x + 1];
+    V4 inp_7_2_1 = inp[7][local_xy.y + 1][local_xy.x + 2];
+    V4 inp_7_0_2 = inp[7][local_xy.y + 2][local_xy.x + 0];
+    V4 inp_7_1_2 = inp[7][local_xy.y + 2][local_xy.x + 1];
+    V4 inp_7_2_2 = inp[7][local_xy.y + 2][local_xy.x + 2];
     result0 += M4(0.093057826, 0.01858744, 0.017055932, 0.047575798, -0.48920795, 0.013446175, -0.12276054, 0.41135016, -0.48648903, -0.007991985, -0.07679736, 0.61650306, -0.045889717, 0.017647497, -0.1537697, -0.23686765) * inp_7_0_0;
     result0 += M4(-0.13263807, 0.041109014, 0.11245959, -0.013866342, -0.013694788, 0.027526988, -0.05249651, 0.16716316, -0.34208536, -0.02216198, 0.034313936, -0.09952266, -0.2565534, -0.08825595, -0.13494068, -0.2541753) * inp_7_1_0;
     result0 += M4(0.051394768, 0.0077571133, 0.010582183, -0.032381758, -0.6963541, 0.02442121, -0.04768973, 0.106575586, 0.1176033, 0.030320967, -0.04171274, 0.04240642, 0.2899816, -0.03647807, 0.021847246, 0.13718957) * inp_7_2_0;
@@ -2275,7 +2252,7 @@ void hook() {
     result7 += M4(-0.062031288, 0.07076121, -0.011554102, -0.15204862, -0.08523306, -0.01078532, -0.0074151373, -0.09199952, 0.05631246, -0.09844704, 0.028126549, -0.061495118, 0.024056956, 0.08072481, 0.00053800165, -0.05439638) * inp_7_0_2;
     result7 += M4(-0.045449857, -0.08656371, 0.11670754, -0.07409322, -0.08260962, -0.006442261, -0.0021840173, 0.05410366, -0.068071015, 0.0633848, -0.026049398, -0.17644654, 0.009671523, -0.0026872004, 0.04288877, 0.018640613) * inp_7_1_2;
     result7 += M4(0.118966505, 0.0042540673, 0.067298196, 0.0457675, -0.043611914, 0.0071016825, 0.011262208, -0.013707411, -0.05561536, -0.07327195, 0.06370605, -0.09496062, -0.013315591, -0.04221754, -0.025834357, 0.012106648) * inp_7_2_2;
-    const ivec2 output_base = ivec2(gl_GlobalInvocationID) * ivec2(4, 2);
+    ivec2 output_base = ivec2(gl_GlobalInvocationID) * ivec2(4, 2);
     imageStore(out_image, output_base + ivec2(0, 0), max(result0, V4(0.0)));
     imageStore(out_image, output_base + ivec2(1, 0), max(result1, V4(0.0)));
     imageStore(out_image, output_base + ivec2(2, 0), max(result2, V4(0.0)));
@@ -2295,16 +2272,9 @@ void hook() {
 //!HEIGHT LUMA.h 2.0 *
 //!COMPONENTS 4
 //!WHEN OUTPUT.w LUMA.w / 1.3 > OUTPUT.h LUMA.h / 1.3 > *
-#extension GL_EXT_shader_explicit_arithmetic_types_float16 : enable
-#ifdef GL_EXT_shader_explicit_arithmetic_types_float16
-#	define V4 f16vec4
-#	define M4 f16mat4
-#	define F float16_t
-#else
-#	define V4 vec4
-#	define M4 mat4
-#	define F float
-#endif
+#define V4 vec4
+#define M4 mat4
+#define F float
 
 const ivec2 ksize = ivec2(3, 3);
 const ivec2 offset = ksize / 2;
@@ -2312,11 +2282,11 @@ const ivec2 wg_size = ivec2(gl_WorkGroupSize);
 const ivec2 isize = wg_size + ksize - 1;
 shared V4 inp[8][isize.y][isize.x];
 void hook() {
-    const uvec2 local_xy = gl_LocalInvocationID.xy;
+    ivec2 local_xy = ivec2(gl_LocalInvocationID.xy);
     ivec2 base = ivec2(gl_WorkGroupID) * wg_size;
-    for (uint y = local_xy.y; y < isize.y; y += wg_size.y) {
-        for (uint x = local_xy.x; x < isize.x; x += wg_size.x) {
-            const ivec2 input_base = (base + ivec2(x,y) - offset) * ivec2(4, 2);
+    for (int y = local_xy.y; y < isize.y; y += wg_size.y) {
+        for (int x = local_xy.x; x < isize.x; x += wg_size.x) {
+            ivec2 input_base = (base + ivec2(x,y) - offset) * ivec2(4, 2);
             inp[0][y][x] = V4(conv2d_3_mul * texelFetch(conv2d_3_raw, input_base + ivec2(0, 0), 0));
             inp[1][y][x] = V4(conv2d_3_mul * texelFetch(conv2d_3_raw, input_base + ivec2(1, 0), 0));
             inp[2][y][x] = V4(conv2d_3_mul * texelFetch(conv2d_3_raw, input_base + ivec2(2, 0), 0));
@@ -2337,15 +2307,15 @@ void hook() {
     V4 result5 = V4(-0.014644328, -0.002838471, -0.010976465, -0.010420114);
     V4 result6 = V4(0.010046276, -0.00817356, -0.00592981, -0.012702304);
     V4 result7 = V4(-0.003283902, -0.009365962, -0.030856198, -0.008386251);
-    const V4 inp_0_0_0 = inp[0][local_xy.y + 0][local_xy.x + 0];
-    const V4 inp_0_1_0 = inp[0][local_xy.y + 0][local_xy.x + 1];
-    const V4 inp_0_2_0 = inp[0][local_xy.y + 0][local_xy.x + 2];
-    const V4 inp_0_0_1 = inp[0][local_xy.y + 1][local_xy.x + 0];
-    const V4 inp_0_1_1 = inp[0][local_xy.y + 1][local_xy.x + 1];
-    const V4 inp_0_2_1 = inp[0][local_xy.y + 1][local_xy.x + 2];
-    const V4 inp_0_0_2 = inp[0][local_xy.y + 2][local_xy.x + 0];
-    const V4 inp_0_1_2 = inp[0][local_xy.y + 2][local_xy.x + 1];
-    const V4 inp_0_2_2 = inp[0][local_xy.y + 2][local_xy.x + 2];
+    V4 inp_0_0_0 = inp[0][local_xy.y + 0][local_xy.x + 0];
+    V4 inp_0_1_0 = inp[0][local_xy.y + 0][local_xy.x + 1];
+    V4 inp_0_2_0 = inp[0][local_xy.y + 0][local_xy.x + 2];
+    V4 inp_0_0_1 = inp[0][local_xy.y + 1][local_xy.x + 0];
+    V4 inp_0_1_1 = inp[0][local_xy.y + 1][local_xy.x + 1];
+    V4 inp_0_2_1 = inp[0][local_xy.y + 1][local_xy.x + 2];
+    V4 inp_0_0_2 = inp[0][local_xy.y + 2][local_xy.x + 0];
+    V4 inp_0_1_2 = inp[0][local_xy.y + 2][local_xy.x + 1];
+    V4 inp_0_2_2 = inp[0][local_xy.y + 2][local_xy.x + 2];
     result0 += M4(0.06367972, 0.015355591, 0.026949974, 0.24093243, 0.043094322, -0.014345123, 0.038814086, -0.024711123, 0.020292502, -0.03363532, -0.19905107, -0.057727624, 0.054324314, 0.006259606, 0.04859666, 0.114120334) * inp_0_0_0;
     result0 += M4(-0.050108004, 0.02433751, -0.036565557, 0.13910975, -0.11289756, -0.0036338037, -0.12673377, 0.40682453, -0.09981491, 0.060039967, 0.07106236, -0.17155667, -0.078044645, -0.022106687, 0.028288044, -0.4340596) * inp_0_1_0;
     result0 += M4(-0.0012435226, 0.010517646, 0.05879162, 0.0797866, -0.06649317, 0.07317452, 0.18675514, -0.19012241, -0.17721806, -0.006318136, -0.15342842, -0.6174679, 0.07899227, 0.011385531, -0.07052759, 0.17790486) * inp_0_2_0;
@@ -2418,15 +2388,15 @@ void hook() {
     result7 += M4(-0.05466493, 0.027604472, 0.25605202, 0.02377293, 0.044296082, 0.021557312, -0.011769307, 0.011416828, -0.02285336, 0.0032324276, 0.0485613, 0.024909617, -0.017432084, 0.003812752, -0.011868706, -0.019281639) * inp_0_0_2;
     result7 += M4(-0.006228165, 0.03452347, -0.26886514, 0.04977258, -0.07326335, -0.038890567, 0.054000255, -0.187942, 0.025286542, 0.09379949, 0.047752075, -0.021060996, 0.018907966, 0.048508376, -0.10668329, -0.09553002) * inp_0_1_2;
     result7 += M4(0.0126414, 0.0052517806, 0.2853811, 0.002204681, 0.028733043, 0.03841762, -0.0230311, -0.030130893, -0.0017311557, 0.0014508333, 0.08701003, 0.034654275, -0.0044470467, 0.012504966, -0.05264956, -0.07792982) * inp_0_2_2;
-    const V4 inp_1_0_0 = inp[1][local_xy.y + 0][local_xy.x + 0];
-    const V4 inp_1_1_0 = inp[1][local_xy.y + 0][local_xy.x + 1];
-    const V4 inp_1_2_0 = inp[1][local_xy.y + 0][local_xy.x + 2];
-    const V4 inp_1_0_1 = inp[1][local_xy.y + 1][local_xy.x + 0];
-    const V4 inp_1_1_1 = inp[1][local_xy.y + 1][local_xy.x + 1];
-    const V4 inp_1_2_1 = inp[1][local_xy.y + 1][local_xy.x + 2];
-    const V4 inp_1_0_2 = inp[1][local_xy.y + 2][local_xy.x + 0];
-    const V4 inp_1_1_2 = inp[1][local_xy.y + 2][local_xy.x + 1];
-    const V4 inp_1_2_2 = inp[1][local_xy.y + 2][local_xy.x + 2];
+    V4 inp_1_0_0 = inp[1][local_xy.y + 0][local_xy.x + 0];
+    V4 inp_1_1_0 = inp[1][local_xy.y + 0][local_xy.x + 1];
+    V4 inp_1_2_0 = inp[1][local_xy.y + 0][local_xy.x + 2];
+    V4 inp_1_0_1 = inp[1][local_xy.y + 1][local_xy.x + 0];
+    V4 inp_1_1_1 = inp[1][local_xy.y + 1][local_xy.x + 1];
+    V4 inp_1_2_1 = inp[1][local_xy.y + 1][local_xy.x + 2];
+    V4 inp_1_0_2 = inp[1][local_xy.y + 2][local_xy.x + 0];
+    V4 inp_1_1_2 = inp[1][local_xy.y + 2][local_xy.x + 1];
+    V4 inp_1_2_2 = inp[1][local_xy.y + 2][local_xy.x + 2];
     result0 += M4(0.05037896, -0.010156884, -0.027868463, 0.27707985, -0.047641072, -0.017029762, 0.10755945, -0.16967519, -0.043823674, -0.012707871, -0.030422477, -0.32330325, -0.06769896, 0.004867151, 0.022249274, 0.00033432792) * inp_1_0_0;
     result0 += M4(-0.038287435, -0.023602866, -0.0037990636, -0.106371135, 0.107777916, 0.022198401, 0.0767893, -0.3304052, 0.08904634, 0.005456052, -0.07656523, 0.25061962, -0.04827153, -0.028691549, -0.05489181, -0.43847287) * inp_1_1_0;
     result0 += M4(0.09558319, -0.009764103, 0.0055853673, 0.69082874, 0.01439987, -0.025695063, -0.24176969, -0.123844855, 0.0086448705, 0.0068275486, -0.069058895, 0.025276281, -0.017309127, -0.031792138, -0.07459731, -0.20469436) * inp_1_2_0;
@@ -2499,15 +2469,15 @@ void hook() {
     result7 += M4(0.0009743219, -0.019714514, -0.26452848, -0.039266016, 0.053453956, -0.019878501, -0.09415139, 0.012378666, -0.014128994, 0.009658771, -0.028858336, -0.003354122, -0.023767345, 0.01877551, 0.010958112, -0.0030271173) * inp_1_0_2;
     result7 += M4(-0.0071306583, -0.12803029, -0.31628567, 0.0045230947, 0.021886924, -0.0760326, -0.18881448, -0.068082035, 0.013735261, -0.0072946018, -0.039699815, -0.00428929, 0.038212992, 0.09053652, 0.062734604, 0.14285412) * inp_1_1_2;
     result7 += M4(0.002617137, -0.030930404, -0.16594335, 0.03333387, 0.0021453553, -0.029627861, -0.14954305, -0.072701104, 0.009837336, -0.028766047, -0.3079654, 0.010762513, -0.02293219, -0.03589556, 0.07523694, 0.0064372015) * inp_1_2_2;
-    const V4 inp_2_0_0 = inp[2][local_xy.y + 0][local_xy.x + 0];
-    const V4 inp_2_1_0 = inp[2][local_xy.y + 0][local_xy.x + 1];
-    const V4 inp_2_2_0 = inp[2][local_xy.y + 0][local_xy.x + 2];
-    const V4 inp_2_0_1 = inp[2][local_xy.y + 1][local_xy.x + 0];
-    const V4 inp_2_1_1 = inp[2][local_xy.y + 1][local_xy.x + 1];
-    const V4 inp_2_2_1 = inp[2][local_xy.y + 1][local_xy.x + 2];
-    const V4 inp_2_0_2 = inp[2][local_xy.y + 2][local_xy.x + 0];
-    const V4 inp_2_1_2 = inp[2][local_xy.y + 2][local_xy.x + 1];
-    const V4 inp_2_2_2 = inp[2][local_xy.y + 2][local_xy.x + 2];
+    V4 inp_2_0_0 = inp[2][local_xy.y + 0][local_xy.x + 0];
+    V4 inp_2_1_0 = inp[2][local_xy.y + 0][local_xy.x + 1];
+    V4 inp_2_2_0 = inp[2][local_xy.y + 0][local_xy.x + 2];
+    V4 inp_2_0_1 = inp[2][local_xy.y + 1][local_xy.x + 0];
+    V4 inp_2_1_1 = inp[2][local_xy.y + 1][local_xy.x + 1];
+    V4 inp_2_2_1 = inp[2][local_xy.y + 1][local_xy.x + 2];
+    V4 inp_2_0_2 = inp[2][local_xy.y + 2][local_xy.x + 0];
+    V4 inp_2_1_2 = inp[2][local_xy.y + 2][local_xy.x + 1];
+    V4 inp_2_2_2 = inp[2][local_xy.y + 2][local_xy.x + 2];
     result0 += M4(-0.07132571, 0.005150826, 0.015732253, 0.07088171, -0.08459512, -0.010260288, -0.10617406, -0.26826507, 0.013121191, -0.025777424, 0.001680307, -0.100131, 0.02257832, -0.017088238, -0.19210233, -0.22049381) * inp_2_0_0;
     result0 += M4(0.11788996, 0.00015552876, -0.045526337, -0.05818421, 0.09102708, -0.0048171026, -0.2525124, 0.09042119, 0.03890557, -0.0032408172, -0.078757875, 0.08119078, -0.012506944, -0.004068487, 0.19190207, -0.03724228) * inp_2_1_0;
     result0 += M4(0.016121, 0.009919138, 0.21508317, -0.08302226, -0.07082196, 0.016542807, 0.027497625, 0.047892928, 0.02820552, -0.01455895, 0.008535345, -0.024163993, -0.008987961, -0.011850685, -0.124052, -0.03977468) * inp_2_2_0;
@@ -2580,15 +2550,15 @@ void hook() {
     result7 += M4(0.02130784, -0.009969811, -0.050955463, 0.015818223, -0.016897686, 0.026838342, -0.12020858, -0.030799935, -0.007543565, -0.019397575, -0.024186691, -0.0140556395, -0.106334135, -0.12345449, -0.06144337, 0.04088199) * inp_2_0_2;
     result7 += M4(-0.026605569, -0.053998057, -0.15413749, -0.0612443, 0.04278761, 0.04930435, 0.063629456, 0.061389934, -0.012299767, 0.018904356, 0.11881863, 0.023078756, -0.0042765574, -0.08115724, -0.4046168, -0.060050666) * inp_2_1_2;
     result7 += M4(-0.003345746, -0.015874637, -0.17915346, 0.026412467, 0.009524216, 0.026580846, -0.097139366, -0.0053321184, -0.0025773807, -0.018590312, 0.019593094, -0.0025126915, -0.012161612, -0.034871057, 0.19185197, -0.018099355) * inp_2_2_2;
-    const V4 inp_3_0_0 = inp[3][local_xy.y + 0][local_xy.x + 0];
-    const V4 inp_3_1_0 = inp[3][local_xy.y + 0][local_xy.x + 1];
-    const V4 inp_3_2_0 = inp[3][local_xy.y + 0][local_xy.x + 2];
-    const V4 inp_3_0_1 = inp[3][local_xy.y + 1][local_xy.x + 0];
-    const V4 inp_3_1_1 = inp[3][local_xy.y + 1][local_xy.x + 1];
-    const V4 inp_3_2_1 = inp[3][local_xy.y + 1][local_xy.x + 2];
-    const V4 inp_3_0_2 = inp[3][local_xy.y + 2][local_xy.x + 0];
-    const V4 inp_3_1_2 = inp[3][local_xy.y + 2][local_xy.x + 1];
-    const V4 inp_3_2_2 = inp[3][local_xy.y + 2][local_xy.x + 2];
+    V4 inp_3_0_0 = inp[3][local_xy.y + 0][local_xy.x + 0];
+    V4 inp_3_1_0 = inp[3][local_xy.y + 0][local_xy.x + 1];
+    V4 inp_3_2_0 = inp[3][local_xy.y + 0][local_xy.x + 2];
+    V4 inp_3_0_1 = inp[3][local_xy.y + 1][local_xy.x + 0];
+    V4 inp_3_1_1 = inp[3][local_xy.y + 1][local_xy.x + 1];
+    V4 inp_3_2_1 = inp[3][local_xy.y + 1][local_xy.x + 2];
+    V4 inp_3_0_2 = inp[3][local_xy.y + 2][local_xy.x + 0];
+    V4 inp_3_1_2 = inp[3][local_xy.y + 2][local_xy.x + 1];
+    V4 inp_3_2_2 = inp[3][local_xy.y + 2][local_xy.x + 2];
     result0 += M4(0.028213175, 0.032822147, 0.059074238, 0.3066633, -0.013433308, 0.00067340594, -0.12229471, -0.10201325, 0.038274333, 0.010377685, 0.058942664, -0.2109803, 0.037836794, 0.012955015, 0.025277272, 0.057664096) * inp_3_0_0;
     result0 += M4(0.004617563, -0.061433196, 0.023606485, 0.33244193, 0.04926904, -0.030171797, -0.07694518, -0.1617692, 0.084052615, -0.0039034819, -0.12922248, -0.09606826, 0.0064642956, -0.0069854413, -0.011012269, 0.085031785) * inp_3_1_0;
     result0 += M4(0.05302151, 0.05276123, -0.033584785, 0.22149675, -0.007714501, 0.039053235, 0.07169508, 0.10038461, -0.03728751, -0.041919928, -0.10989207, 0.06920374, -0.020650858, 0.00943218, 0.018382773, -0.054479327) * inp_3_2_0;
@@ -2661,15 +2631,15 @@ void hook() {
     result7 += M4(-0.010736861, -0.024872562, -0.03873856, -0.021861762, -0.02007569, 0.0048997723, 0.21069667, 0.09211461, -0.01226931, 0.014469954, 0.08354284, 0.023653492, 0.06619556, 0.07645754, 0.3346469, -0.037354473) * inp_3_0_2;
     result7 += M4(0.0065642823, -0.0020928546, -0.20971617, -0.07249301, -0.010164871, -0.002975777, 0.1482455, 0.016557096, 0.0011434362, -0.030701049, 0.031239841, -0.013121175, 0.021163236, 0.14414644, -0.16651319, -0.04441955) * inp_3_1_2;
     result7 += M4(-0.009048105, 0.013595645, -0.053313065, -0.0731603, -0.0047064046, 0.034145124, 0.22189415, 0.029158117, -0.009512499, -0.054938532, -0.23791616, 0.047882915, 0.003277862, 0.14456183, 0.21448788, -0.033514325) * inp_3_2_2;
-    const V4 inp_4_0_0 = inp[4][local_xy.y + 0][local_xy.x + 0];
-    const V4 inp_4_1_0 = inp[4][local_xy.y + 0][local_xy.x + 1];
-    const V4 inp_4_2_0 = inp[4][local_xy.y + 0][local_xy.x + 2];
-    const V4 inp_4_0_1 = inp[4][local_xy.y + 1][local_xy.x + 0];
-    const V4 inp_4_1_1 = inp[4][local_xy.y + 1][local_xy.x + 1];
-    const V4 inp_4_2_1 = inp[4][local_xy.y + 1][local_xy.x + 2];
-    const V4 inp_4_0_2 = inp[4][local_xy.y + 2][local_xy.x + 0];
-    const V4 inp_4_1_2 = inp[4][local_xy.y + 2][local_xy.x + 1];
-    const V4 inp_4_2_2 = inp[4][local_xy.y + 2][local_xy.x + 2];
+    V4 inp_4_0_0 = inp[4][local_xy.y + 0][local_xy.x + 0];
+    V4 inp_4_1_0 = inp[4][local_xy.y + 0][local_xy.x + 1];
+    V4 inp_4_2_0 = inp[4][local_xy.y + 0][local_xy.x + 2];
+    V4 inp_4_0_1 = inp[4][local_xy.y + 1][local_xy.x + 0];
+    V4 inp_4_1_1 = inp[4][local_xy.y + 1][local_xy.x + 1];
+    V4 inp_4_2_1 = inp[4][local_xy.y + 1][local_xy.x + 2];
+    V4 inp_4_0_2 = inp[4][local_xy.y + 2][local_xy.x + 0];
+    V4 inp_4_1_2 = inp[4][local_xy.y + 2][local_xy.x + 1];
+    V4 inp_4_2_2 = inp[4][local_xy.y + 2][local_xy.x + 2];
     result0 += M4(0.00996729, -0.014513916, 0.028220918, -0.16753262, 0.018713752, -0.03816528, -0.11501934, 0.16317266, -0.0018135477, 0.00471663, -0.06135858, -0.15105177, 0.009187765, 0.025854055, -0.112693824, 0.3421648) * inp_4_0_0;
     result0 += M4(0.02796378, 0.027407357, 0.15168007, -0.16199178, 0.030733787, 0.0431857, 0.121637665, -0.4458949, 0.1205825, 0.009434494, 0.0129126245, 0.30418387, -0.16378093, -0.10920742, 0.20251563, -0.45700365) * inp_4_1_0;
     result0 += M4(-0.038373087, 0.017335264, -0.084832154, -0.4049276, 0.048437912, -0.07208594, -0.03025084, 0.22073483, -0.0058918763, -0.03918765, 0.045170587, 0.22821383, 0.007071949, 0.0015522031, -0.24597579, -0.05695263) * inp_4_2_0;
@@ -2742,15 +2712,15 @@ void hook() {
     result7 += M4(0.014561216, 0.06947324, -0.25345263, 0.079334974, -0.030821856, -0.00765534, 0.010979977, -0.04112282, 0.03798489, -0.0051535894, -0.06032543, -0.034960795, -0.0024265293, 0.0033370326, 0.11133575, -0.0007865293) * inp_4_0_2;
     result7 += M4(0.013048931, -0.07923624, -0.39692637, 0.0995706, 0.030054556, 0.034968633, 0.16042887, 0.1181794, -0.021861838, -0.0042884457, 0.12847437, -0.046622366, -0.0033146162, 0.024846591, -0.10019889, 0.05620744) * inp_4_1_2;
     result7 += M4(0.010309698, 0.057185907, -0.00020443456, -0.010595848, 0.0023473927, -0.0017539479, 0.051105402, 0.056811374, 0.0042330134, 0.0094322665, 0.16746928, 0.016898578, 0.018024886, 0.04087607, 0.39389613, 0.10396401) * inp_4_2_2;
-    const V4 inp_5_0_0 = inp[5][local_xy.y + 0][local_xy.x + 0];
-    const V4 inp_5_1_0 = inp[5][local_xy.y + 0][local_xy.x + 1];
-    const V4 inp_5_2_0 = inp[5][local_xy.y + 0][local_xy.x + 2];
-    const V4 inp_5_0_1 = inp[5][local_xy.y + 1][local_xy.x + 0];
-    const V4 inp_5_1_1 = inp[5][local_xy.y + 1][local_xy.x + 1];
-    const V4 inp_5_2_1 = inp[5][local_xy.y + 1][local_xy.x + 2];
-    const V4 inp_5_0_2 = inp[5][local_xy.y + 2][local_xy.x + 0];
-    const V4 inp_5_1_2 = inp[5][local_xy.y + 2][local_xy.x + 1];
-    const V4 inp_5_2_2 = inp[5][local_xy.y + 2][local_xy.x + 2];
+    V4 inp_5_0_0 = inp[5][local_xy.y + 0][local_xy.x + 0];
+    V4 inp_5_1_0 = inp[5][local_xy.y + 0][local_xy.x + 1];
+    V4 inp_5_2_0 = inp[5][local_xy.y + 0][local_xy.x + 2];
+    V4 inp_5_0_1 = inp[5][local_xy.y + 1][local_xy.x + 0];
+    V4 inp_5_1_1 = inp[5][local_xy.y + 1][local_xy.x + 1];
+    V4 inp_5_2_1 = inp[5][local_xy.y + 1][local_xy.x + 2];
+    V4 inp_5_0_2 = inp[5][local_xy.y + 2][local_xy.x + 0];
+    V4 inp_5_1_2 = inp[5][local_xy.y + 2][local_xy.x + 1];
+    V4 inp_5_2_2 = inp[5][local_xy.y + 2][local_xy.x + 2];
     result0 += M4(0.123710185, 0.0055961637, 0.026967648, 0.4002243, -0.0013288023, 0.018353894, 0.032078598, -0.039268732, -0.06309415, 0.0067910263, -0.033640865, -0.008858984, 0.18109292, 0.095863715, -0.14206682, 0.057113767) * inp_5_0_0;
     result0 += M4(-0.25029188, -0.014705295, -0.25787365, -1.2111418, -0.007688319, 0.0066271652, 0.09192618, -0.6113418, 0.11593546, 0.05399955, 0.093836695, -0.10966185, -0.30222926, -0.1149619, -0.05810426, -0.4484907) * inp_5_1_0;
     result0 += M4(-0.05202678, 0.025130253, 0.085707, -0.35420153, 0.070437916, -0.017696185, -0.12493823, 0.26505044, -0.089384705, 0.00018066028, 0.23972598, 0.24549945, 0.041523144, 0.07565976, -0.051406965, -0.19095476) * inp_5_2_0;
@@ -2823,15 +2793,15 @@ void hook() {
     result7 += M4(-0.0594103, 0.008767828, 0.03544513, 0.009564391, -0.018325917, -0.05379606, -0.4487461, -0.013876787, -0.047048464, -0.03536787, -0.06610573, -0.05147065, 0.03962339, 0.030393204, 0.096072845, 0.039931867) * inp_5_0_2;
     result7 += M4(-0.01818441, 0.094742455, 0.106221355, 0.13334025, -0.0069631855, -0.06666921, 0.065732375, -0.12908341, -0.01635034, 0.0049481443, -0.09461432, 0.04481508, -0.02194168, -0.043540798, -0.14458445, 0.029104276) * inp_5_1_2;
     result7 += M4(0.009424532, -0.017100075, 0.07264109, 0.07926245, 0.0019121327, -0.016745476, -0.13231902, -0.01871996, -0.009279449, -0.024866372, 0.09020136, -0.04805157, -0.013400049, -0.14148545, -0.4804887, -0.050191928) * inp_5_2_2;
-    const V4 inp_6_0_0 = inp[6][local_xy.y + 0][local_xy.x + 0];
-    const V4 inp_6_1_0 = inp[6][local_xy.y + 0][local_xy.x + 1];
-    const V4 inp_6_2_0 = inp[6][local_xy.y + 0][local_xy.x + 2];
-    const V4 inp_6_0_1 = inp[6][local_xy.y + 1][local_xy.x + 0];
-    const V4 inp_6_1_1 = inp[6][local_xy.y + 1][local_xy.x + 1];
-    const V4 inp_6_2_1 = inp[6][local_xy.y + 1][local_xy.x + 2];
-    const V4 inp_6_0_2 = inp[6][local_xy.y + 2][local_xy.x + 0];
-    const V4 inp_6_1_2 = inp[6][local_xy.y + 2][local_xy.x + 1];
-    const V4 inp_6_2_2 = inp[6][local_xy.y + 2][local_xy.x + 2];
+    V4 inp_6_0_0 = inp[6][local_xy.y + 0][local_xy.x + 0];
+    V4 inp_6_1_0 = inp[6][local_xy.y + 0][local_xy.x + 1];
+    V4 inp_6_2_0 = inp[6][local_xy.y + 0][local_xy.x + 2];
+    V4 inp_6_0_1 = inp[6][local_xy.y + 1][local_xy.x + 0];
+    V4 inp_6_1_1 = inp[6][local_xy.y + 1][local_xy.x + 1];
+    V4 inp_6_2_1 = inp[6][local_xy.y + 1][local_xy.x + 2];
+    V4 inp_6_0_2 = inp[6][local_xy.y + 2][local_xy.x + 0];
+    V4 inp_6_1_2 = inp[6][local_xy.y + 2][local_xy.x + 1];
+    V4 inp_6_2_2 = inp[6][local_xy.y + 2][local_xy.x + 2];
     result0 += M4(-0.016886065, -0.016475854, 0.0039901827, -0.08442869, -0.045796815, 0.03404783, 0.047319755, 0.47565743, -0.06302444, -0.0037803235, 0.012231864, -0.027136462, -0.07435046, 0.015326778, 0.084975615, -0.14216952) * inp_6_0_0;
     result0 += M4(0.06951894, 0.04309342, 0.116758406, 0.3472885, -0.06546685, -0.02845852, -0.0778252, -0.27043378, 0.0682703, 0.008518834, 0.055100095, 0.28548786, -0.0396495, 0.0056522484, -0.13876185, -0.12189256) * inp_6_1_0;
     result0 += M4(0.017398108, 0.03481229, 0.044931695, -0.17319429, 0.030206684, -0.0008342145, -0.1906033, 0.1311883, 0.022014257, 0.021827063, 0.020016827, 0.13991445, 0.09874555, 0.04881173, -0.101093344, 0.14856069) * inp_6_2_0;
@@ -2904,15 +2874,15 @@ void hook() {
     result7 += M4(0.013892828, 0.025486955, -0.14787237, -0.051730614, -0.0272011, -0.011616849, -0.106340595, -0.034732986, 0.010061462, -0.007324239, 0.10990213, -0.020861391, 0.028218241, 0.033497807, -0.095000036, 0.05332062) * inp_6_0_2;
     result7 += M4(-0.04844308, -0.05204222, -0.14368385, -0.1268235, -0.037518863, -0.006597577, 0.018604498, -0.12871528, 0.009760314, 0.08061075, 0.10520643, 0.01817459, -0.012488866, -0.093908034, -0.24601606, -0.13094212) * inp_6_1_2;
     result7 += M4(0.014756269, -0.00037996046, -0.085350834, -0.053555112, -0.003157086, 0.0019298987, -0.19322015, 0.002461889, -0.008298189, 0.03650995, 0.17094085, -0.015869718, 0.01152502, -0.0012422963, -0.041635633, -0.045072813) * inp_6_2_2;
-    const V4 inp_7_0_0 = inp[7][local_xy.y + 0][local_xy.x + 0];
-    const V4 inp_7_1_0 = inp[7][local_xy.y + 0][local_xy.x + 1];
-    const V4 inp_7_2_0 = inp[7][local_xy.y + 0][local_xy.x + 2];
-    const V4 inp_7_0_1 = inp[7][local_xy.y + 1][local_xy.x + 0];
-    const V4 inp_7_1_1 = inp[7][local_xy.y + 1][local_xy.x + 1];
-    const V4 inp_7_2_1 = inp[7][local_xy.y + 1][local_xy.x + 2];
-    const V4 inp_7_0_2 = inp[7][local_xy.y + 2][local_xy.x + 0];
-    const V4 inp_7_1_2 = inp[7][local_xy.y + 2][local_xy.x + 1];
-    const V4 inp_7_2_2 = inp[7][local_xy.y + 2][local_xy.x + 2];
+    V4 inp_7_0_0 = inp[7][local_xy.y + 0][local_xy.x + 0];
+    V4 inp_7_1_0 = inp[7][local_xy.y + 0][local_xy.x + 1];
+    V4 inp_7_2_0 = inp[7][local_xy.y + 0][local_xy.x + 2];
+    V4 inp_7_0_1 = inp[7][local_xy.y + 1][local_xy.x + 0];
+    V4 inp_7_1_1 = inp[7][local_xy.y + 1][local_xy.x + 1];
+    V4 inp_7_2_1 = inp[7][local_xy.y + 1][local_xy.x + 2];
+    V4 inp_7_0_2 = inp[7][local_xy.y + 2][local_xy.x + 0];
+    V4 inp_7_1_2 = inp[7][local_xy.y + 2][local_xy.x + 1];
+    V4 inp_7_2_2 = inp[7][local_xy.y + 2][local_xy.x + 2];
     result0 += M4(-0.05352064, 0.025496779, -0.017876659, -0.42976972, 0.066583686, 0.041160833, 0.17511591, -0.054710384, -0.01562282, 0.043780487, 0.14420922, 0.012379767, -0.055675343, 0.013070537, 0.033987418, 0.024991402) * inp_7_0_0;
     result0 += M4(-0.0603156, -0.028838815, -0.070399776, -0.29125932, -0.058869928, -0.028688658, -0.22258945, -0.840663, 0.20416957, -0.12369758, -0.19005197, 0.19646135, 0.21611254, 0.011750982, -0.1968486, 0.11637494) * inp_7_1_0;
     result0 += M4(-0.10958232, -0.022469545, -0.2366321, -0.46511912, -0.053447425, 0.049674112, 0.080322646, -0.08139212, -0.026674794, -0.0245773, 0.03232221, -0.10161637, -0.13228402, -0.10707125, 0.121080756, -0.29508144) * inp_7_2_0;
@@ -2985,7 +2955,7 @@ void hook() {
     result7 += M4(0.001088456, -0.0050538187, 0.025463467, -0.0010248718, -0.1335885, 0.0047203717, -0.13373981, -0.03578565, 0.1131316, -0.08939906, 0.0070404764, -0.010147748, 0.008819048, 0.0023439964, 0.07724147, 0.010405322) * inp_7_0_2;
     result7 += M4(0.012494671, 0.07004667, 0.10949977, -0.050321754, 0.0026148693, -0.17604466, -0.098940045, 0.07924563, -0.023134008, 0.0966113, 0.16332023, -0.0022508018, 0.0093028685, -0.0124924285, -0.056747362, -0.009782482) * inp_7_1_2;
     result7 += M4(-0.0062390068, -0.003621609, -0.03868105, -0.035783745, 0.0034250775, 0.06723411, 0.19775143, -0.0061105173, -0.006661267, 0.018978328, -0.03424416, 0.0016211927, 0.0003651056, -0.008361528, -0.13613261, 0.016372925) * inp_7_2_2;
-    const ivec2 output_base = ivec2(gl_GlobalInvocationID) * ivec2(4, 2);
+    ivec2 output_base = ivec2(gl_GlobalInvocationID) * ivec2(4, 2);
     imageStore(out_image, output_base + ivec2(0, 0), max(result0, V4(0.0)));
     imageStore(out_image, output_base + ivec2(1, 0), max(result1, V4(0.0)));
     imageStore(out_image, output_base + ivec2(2, 0), max(result2, V4(0.0)));
@@ -3005,16 +2975,9 @@ void hook() {
 //!HEIGHT LUMA.h 2.0 *
 //!COMPONENTS 4
 //!WHEN OUTPUT.w LUMA.w / 1.3 > OUTPUT.h LUMA.h / 1.3 > *
-#extension GL_EXT_shader_explicit_arithmetic_types_float16 : enable
-#ifdef GL_EXT_shader_explicit_arithmetic_types_float16
-#	define V4 f16vec4
-#	define M4 f16mat4
-#	define F float16_t
-#else
-#	define V4 vec4
-#	define M4 mat4
-#	define F float
-#endif
+#define V4 vec4
+#define M4 mat4
+#define F float
 
 const ivec2 ksize = ivec2(3, 3);
 const ivec2 offset = ksize / 2;
@@ -3022,11 +2985,11 @@ const ivec2 wg_size = ivec2(gl_WorkGroupSize);
 const ivec2 isize = wg_size + ksize - 1;
 shared V4 inp[8][isize.y][isize.x];
 void hook() {
-    const uvec2 local_xy = gl_LocalInvocationID.xy;
+    ivec2 local_xy = ivec2(gl_LocalInvocationID.xy);
     ivec2 base = ivec2(gl_WorkGroupID) * wg_size;
-    for (uint y = local_xy.y; y < isize.y; y += wg_size.y) {
-        for (uint x = local_xy.x; x < isize.x; x += wg_size.x) {
-            const ivec2 input_base = (base + ivec2(x,y) - offset) * ivec2(4, 2);
+    for (int y = local_xy.y; y < isize.y; y += wg_size.y) {
+        for (int x = local_xy.x; x < isize.x; x += wg_size.x) {
+            ivec2 input_base = (base + ivec2(x,y) - offset) * ivec2(4, 2);
             inp[0][y][x] = V4(conv2d_4_mul * texelFetch(conv2d_4_raw, input_base + ivec2(0, 0), 0));
             inp[1][y][x] = V4(conv2d_4_mul * texelFetch(conv2d_4_raw, input_base + ivec2(1, 0), 0));
             inp[2][y][x] = V4(conv2d_4_mul * texelFetch(conv2d_4_raw, input_base + ivec2(2, 0), 0));
@@ -3047,15 +3010,15 @@ void hook() {
     V4 result5 = V4(-0.00025244785, 0.000108880384, -5.6918954e-05, 0.00017526979);
     V4 result6 = V4(0.00046683406, -4.8158847e-05, 0.030069074, 0.011954599);
     V4 result7 = V4(0.00062386674, -0.028939229, -0.0032596758, 9.520764e-05);
-    const V4 inp_0_0_0 = inp[0][local_xy.y + 0][local_xy.x + 0];
-    const V4 inp_0_1_0 = inp[0][local_xy.y + 0][local_xy.x + 1];
-    const V4 inp_0_2_0 = inp[0][local_xy.y + 0][local_xy.x + 2];
-    const V4 inp_0_0_1 = inp[0][local_xy.y + 1][local_xy.x + 0];
-    const V4 inp_0_1_1 = inp[0][local_xy.y + 1][local_xy.x + 1];
-    const V4 inp_0_2_1 = inp[0][local_xy.y + 1][local_xy.x + 2];
-    const V4 inp_0_0_2 = inp[0][local_xy.y + 2][local_xy.x + 0];
-    const V4 inp_0_1_2 = inp[0][local_xy.y + 2][local_xy.x + 1];
-    const V4 inp_0_2_2 = inp[0][local_xy.y + 2][local_xy.x + 2];
+    V4 inp_0_0_0 = inp[0][local_xy.y + 0][local_xy.x + 0];
+    V4 inp_0_1_0 = inp[0][local_xy.y + 0][local_xy.x + 1];
+    V4 inp_0_2_0 = inp[0][local_xy.y + 0][local_xy.x + 2];
+    V4 inp_0_0_1 = inp[0][local_xy.y + 1][local_xy.x + 0];
+    V4 inp_0_1_1 = inp[0][local_xy.y + 1][local_xy.x + 1];
+    V4 inp_0_2_1 = inp[0][local_xy.y + 1][local_xy.x + 2];
+    V4 inp_0_0_2 = inp[0][local_xy.y + 2][local_xy.x + 0];
+    V4 inp_0_1_2 = inp[0][local_xy.y + 2][local_xy.x + 1];
+    V4 inp_0_2_2 = inp[0][local_xy.y + 2][local_xy.x + 2];
     result0 += M4(0.0034604296, 0.046359878, 0.04608654, -0.056622017, -0.046207663, -0.14516045, 0.013872807, -0.10388713, 0.003743601, 0.049990408, -0.11438255, 0.062399853, -0.022633621, -0.034783263, -0.06679882, -0.059906017) * inp_0_0_0;
     result0 += M4(-0.080616586, 0.05534087, -0.02965255, 0.034891143, -0.10364741, 0.03634926, 0.09605793, -0.02806089, 0.034213975, 0.056342516, -0.10168407, 0.05687626, -0.08023972, 0.181959, -0.17893119, 0.15378445) * inp_0_1_0;
     result0 += M4(-0.009220239, -0.05127675, 0.07722563, 0.047007363, 0.0030461967, 0.012344051, -0.019684128, -0.044248182, 0.03712375, 0.14988872, 0.018521596, -0.06520305, -0.047863696, 0.07108234, -0.0014826752, 0.07356121) * inp_0_2_0;
@@ -3128,15 +3091,15 @@ void hook() {
     result7 += M4(0.027004262, -0.021875277, -0.015893692, 0.057215497, 0.21277884, -0.05248872, -0.026791016, 0.13012166, -0.04259391, 0.065819435, 0.045742217, -0.051243, 0.086796865, -0.00938116, 0.04333153, 0.03238596) * inp_0_0_2;
     result7 += M4(0.07781446, -0.094062604, -0.11517027, 0.051992435, 0.049155604, 0.03183495, 0.016153542, 0.008170301, -0.023438543, 0.096607015, 0.1893959, -0.073857546, 0.17926244, -0.03237222, -0.13278088, 0.10423509) * inp_0_1_2;
     result7 += M4(-0.10090069, -0.06830984, -0.12110139, -0.03428654, 0.04465783, -0.0003599364, -0.029713994, -0.08015684, 0.14852206, 0.0753984, 0.12457691, -0.05575991, -0.0152009195, -0.081003174, -0.124588065, 0.057021156) * inp_0_2_2;
-    const V4 inp_1_0_0 = inp[1][local_xy.y + 0][local_xy.x + 0];
-    const V4 inp_1_1_0 = inp[1][local_xy.y + 0][local_xy.x + 1];
-    const V4 inp_1_2_0 = inp[1][local_xy.y + 0][local_xy.x + 2];
-    const V4 inp_1_0_1 = inp[1][local_xy.y + 1][local_xy.x + 0];
-    const V4 inp_1_1_1 = inp[1][local_xy.y + 1][local_xy.x + 1];
-    const V4 inp_1_2_1 = inp[1][local_xy.y + 1][local_xy.x + 2];
-    const V4 inp_1_0_2 = inp[1][local_xy.y + 2][local_xy.x + 0];
-    const V4 inp_1_1_2 = inp[1][local_xy.y + 2][local_xy.x + 1];
-    const V4 inp_1_2_2 = inp[1][local_xy.y + 2][local_xy.x + 2];
+    V4 inp_1_0_0 = inp[1][local_xy.y + 0][local_xy.x + 0];
+    V4 inp_1_1_0 = inp[1][local_xy.y + 0][local_xy.x + 1];
+    V4 inp_1_2_0 = inp[1][local_xy.y + 0][local_xy.x + 2];
+    V4 inp_1_0_1 = inp[1][local_xy.y + 1][local_xy.x + 0];
+    V4 inp_1_1_1 = inp[1][local_xy.y + 1][local_xy.x + 1];
+    V4 inp_1_2_1 = inp[1][local_xy.y + 1][local_xy.x + 2];
+    V4 inp_1_0_2 = inp[1][local_xy.y + 2][local_xy.x + 0];
+    V4 inp_1_1_2 = inp[1][local_xy.y + 2][local_xy.x + 1];
+    V4 inp_1_2_2 = inp[1][local_xy.y + 2][local_xy.x + 2];
     result0 += M4(-0.031480134, 0.022504607, -0.02750034, 0.026851013, -0.055708077, 0.07170976, -0.070243254, -0.0065298458, 0.06899681, -0.0028600846, 0.0032809682, -0.004996292, 0.024207197, -0.007651659, 0.07757207, 0.037213583) * inp_1_0_0;
     result0 += M4(-0.012441978, 0.0034176179, -0.03361243, 0.017559242, 0.0060279486, 0.021163693, -0.019269442, 0.04769179, -0.030220052, -0.06281222, -0.014371619, -0.050369434, 0.013997505, -0.06996628, 0.023995461, 0.063480906) * inp_1_1_0;
     result0 += M4(-0.008759604, -0.04951979, 0.05102022, 0.0017029941, 0.050905816, -0.056640524, 0.07649713, 0.035654396, 0.00427665, 0.06401766, 0.07753079, -0.025118385, -0.0044859177, 0.2058421, -0.17279617, 0.06928524) * inp_1_2_0;
@@ -3209,15 +3172,15 @@ void hook() {
     result7 += M4(-0.08949881, 0.021742478, 0.03298201, -0.010393788, 0.7199584, -0.0027156998, -0.13432813, 0.37697923, -0.111123726, 0.025214864, -0.048953548, 0.22592115, 0.1345457, 0.022827635, -0.012038413, 0.042285312) * inp_1_0_2;
     result7 += M4(-0.2318804, -0.042549968, 0.003076829, 0.0812493, 0.96494234, 0.115368605, 0.26462525, 0.008074855, -0.17962907, -0.08389085, 0.13855058, -0.14960603, 0.114419475, 0.0055155302, 0.11441841, -0.036788214) * inp_1_1_2;
     result7 += M4(-0.029846653, 0.09816073, 0.29667217, 0.039547663, 0.48146144, 0.08200442, 0.128414, -0.014489124, 0.1446394, 0.02353629, -0.05249817, 0.05469321, -0.0534344, -0.015874032, 0.085210845, 0.08815681) * inp_1_2_2;
-    const V4 inp_2_0_0 = inp[2][local_xy.y + 0][local_xy.x + 0];
-    const V4 inp_2_1_0 = inp[2][local_xy.y + 0][local_xy.x + 1];
-    const V4 inp_2_2_0 = inp[2][local_xy.y + 0][local_xy.x + 2];
-    const V4 inp_2_0_1 = inp[2][local_xy.y + 1][local_xy.x + 0];
-    const V4 inp_2_1_1 = inp[2][local_xy.y + 1][local_xy.x + 1];
-    const V4 inp_2_2_1 = inp[2][local_xy.y + 1][local_xy.x + 2];
-    const V4 inp_2_0_2 = inp[2][local_xy.y + 2][local_xy.x + 0];
-    const V4 inp_2_1_2 = inp[2][local_xy.y + 2][local_xy.x + 1];
-    const V4 inp_2_2_2 = inp[2][local_xy.y + 2][local_xy.x + 2];
+    V4 inp_2_0_0 = inp[2][local_xy.y + 0][local_xy.x + 0];
+    V4 inp_2_1_0 = inp[2][local_xy.y + 0][local_xy.x + 1];
+    V4 inp_2_2_0 = inp[2][local_xy.y + 0][local_xy.x + 2];
+    V4 inp_2_0_1 = inp[2][local_xy.y + 1][local_xy.x + 0];
+    V4 inp_2_1_1 = inp[2][local_xy.y + 1][local_xy.x + 1];
+    V4 inp_2_2_1 = inp[2][local_xy.y + 1][local_xy.x + 2];
+    V4 inp_2_0_2 = inp[2][local_xy.y + 2][local_xy.x + 0];
+    V4 inp_2_1_2 = inp[2][local_xy.y + 2][local_xy.x + 1];
+    V4 inp_2_2_2 = inp[2][local_xy.y + 2][local_xy.x + 2];
     result0 += M4(-0.102626026, -0.0378138, -0.020769343, 0.007368121, -0.016526962, 0.08776557, 0.17823024, 0.087599255, 0.016235558, -0.04522307, -0.06772902, -0.064329505, 0.0021017354, -0.03170066, 0.001691324, -0.04279465) * inp_2_0_0;
     result0 += M4(0.13243054, 0.014472338, -0.083450876, 0.013659966, 0.07972569, 0.054905854, 0.05906461, 0.02754161, -0.067101546, -0.10529769, -0.035395183, -0.06387251, -0.018989632, -0.061490856, 0.015145441, 0.0021654118) * inp_2_1_0;
     result0 += M4(-0.1525686, -0.13395174, -0.10757616, 0.007979974, 0.030142508, -0.08858484, -0.0115399975, -0.089607134, 0.070242435, 0.06293386, -0.040147502, -0.09941832, -0.043413296, 0.009334943, -0.013120559, 0.101818055) * inp_2_2_0;
@@ -3290,15 +3253,15 @@ void hook() {
     result7 += M4(-0.010392951, 0.0007112454, -0.027814351, -0.07043356, 0.0286794, -0.008124113, -0.004937803, -0.030679287, 0.042924844, -0.0061345184, -0.07048976, 0.05361659, -0.039766252, -0.008026199, 9.929426e-05, 0.049768012) * inp_2_0_2;
     result7 += M4(-0.26968455, -0.051173754, -0.059732463, -0.07134896, 0.10959697, -0.02736446, -0.0033861417, 0.12685192, -0.03339522, 0.03798147, -0.020897876, 0.03495772, 0.06951386, -0.015403556, -0.038977247, -0.029355602) * inp_2_1_2;
     result7 += M4(-0.048703693, 0.013826189, 0.19190419, -0.029781157, 0.042310856, -0.032621592, -0.094946064, -0.12843671, -0.0038501269, 0.022443397, -0.0038473813, -0.067236155, -0.030158995, -0.010139937, -0.010876401, -0.013391723) * inp_2_2_2;
-    const V4 inp_3_0_0 = inp[3][local_xy.y + 0][local_xy.x + 0];
-    const V4 inp_3_1_0 = inp[3][local_xy.y + 0][local_xy.x + 1];
-    const V4 inp_3_2_0 = inp[3][local_xy.y + 0][local_xy.x + 2];
-    const V4 inp_3_0_1 = inp[3][local_xy.y + 1][local_xy.x + 0];
-    const V4 inp_3_1_1 = inp[3][local_xy.y + 1][local_xy.x + 1];
-    const V4 inp_3_2_1 = inp[3][local_xy.y + 1][local_xy.x + 2];
-    const V4 inp_3_0_2 = inp[3][local_xy.y + 2][local_xy.x + 0];
-    const V4 inp_3_1_2 = inp[3][local_xy.y + 2][local_xy.x + 1];
-    const V4 inp_3_2_2 = inp[3][local_xy.y + 2][local_xy.x + 2];
+    V4 inp_3_0_0 = inp[3][local_xy.y + 0][local_xy.x + 0];
+    V4 inp_3_1_0 = inp[3][local_xy.y + 0][local_xy.x + 1];
+    V4 inp_3_2_0 = inp[3][local_xy.y + 0][local_xy.x + 2];
+    V4 inp_3_0_1 = inp[3][local_xy.y + 1][local_xy.x + 0];
+    V4 inp_3_1_1 = inp[3][local_xy.y + 1][local_xy.x + 1];
+    V4 inp_3_2_1 = inp[3][local_xy.y + 1][local_xy.x + 2];
+    V4 inp_3_0_2 = inp[3][local_xy.y + 2][local_xy.x + 0];
+    V4 inp_3_1_2 = inp[3][local_xy.y + 2][local_xy.x + 1];
+    V4 inp_3_2_2 = inp[3][local_xy.y + 2][local_xy.x + 2];
     result0 += M4(-0.10227068, -0.049428917, 0.1734918, 0.07449543, -0.23153585, -0.005773218, -0.23073955, -0.17913961, -0.075176254, 0.084810406, -0.015946515, 0.045134183, -0.57000095, -0.20868433, 1.7600117, 0.57630855) * inp_3_0_0;
     result0 += M4(0.11793769, 0.16458535, 0.057056326, 0.08691454, -0.03102683, -0.068584174, -0.14386982, -0.057611328, -0.047876086, -0.10826888, 0.048648596, -0.039107982, -0.02671236, 0.106275514, 0.20663655, 0.08713148) * inp_3_1_0;
     result0 += M4(-0.045471735, -0.26130554, -0.072732866, 0.14155512, 0.088650905, -0.18502085, -0.035421062, 0.077035606, -0.030984791, -0.036803804, -0.02701694, 0.028450746, 0.05403082, -0.0693006, -0.16134244, -0.012980172) * inp_3_2_0;
@@ -3371,15 +3334,15 @@ void hook() {
     result7 += M4(-0.0032222753, -0.020519845, 0.12049059, 0.0012252103, 0.014761344, 7.745201e-05, -0.0068900324, 0.14855804, -0.076656364, 0.04295163, -0.023564175, -0.039016467, -0.12474921, 0.029710816, 0.016535856, -0.068068996) * inp_3_0_2;
     result7 += M4(0.004348131, -0.022431096, 0.0666243, -0.07138664, -0.032642957, -0.004479147, 0.0039330292, -0.12329353, -0.031076761, -0.04902474, -0.012809761, 0.07962872, 0.031903848, 0.06315789, -0.00830329, 0.031762466) * inp_3_1_2;
     result7 += M4(0.029925706, -0.014971277, 0.11419478, 0.089479305, -0.046310183, -0.016204754, 0.04155515, -0.05087867, -0.020297104, -0.025846753, -0.005391528, -0.021830704, 0.10947169, -0.012422593, -0.025585085, 0.0033176525) * inp_3_2_2;
-    const V4 inp_4_0_0 = inp[4][local_xy.y + 0][local_xy.x + 0];
-    const V4 inp_4_1_0 = inp[4][local_xy.y + 0][local_xy.x + 1];
-    const V4 inp_4_2_0 = inp[4][local_xy.y + 0][local_xy.x + 2];
-    const V4 inp_4_0_1 = inp[4][local_xy.y + 1][local_xy.x + 0];
-    const V4 inp_4_1_1 = inp[4][local_xy.y + 1][local_xy.x + 1];
-    const V4 inp_4_2_1 = inp[4][local_xy.y + 1][local_xy.x + 2];
-    const V4 inp_4_0_2 = inp[4][local_xy.y + 2][local_xy.x + 0];
-    const V4 inp_4_1_2 = inp[4][local_xy.y + 2][local_xy.x + 1];
-    const V4 inp_4_2_2 = inp[4][local_xy.y + 2][local_xy.x + 2];
+    V4 inp_4_0_0 = inp[4][local_xy.y + 0][local_xy.x + 0];
+    V4 inp_4_1_0 = inp[4][local_xy.y + 0][local_xy.x + 1];
+    V4 inp_4_2_0 = inp[4][local_xy.y + 0][local_xy.x + 2];
+    V4 inp_4_0_1 = inp[4][local_xy.y + 1][local_xy.x + 0];
+    V4 inp_4_1_1 = inp[4][local_xy.y + 1][local_xy.x + 1];
+    V4 inp_4_2_1 = inp[4][local_xy.y + 1][local_xy.x + 2];
+    V4 inp_4_0_2 = inp[4][local_xy.y + 2][local_xy.x + 0];
+    V4 inp_4_1_2 = inp[4][local_xy.y + 2][local_xy.x + 1];
+    V4 inp_4_2_2 = inp[4][local_xy.y + 2][local_xy.x + 2];
     result0 += M4(0.040254124, 0.023784833, 0.016969068, 0.06669444, 0.10167307, 0.07268246, -0.065858126, 0.04780328, 0.21444958, 0.008188026, -0.37636676, -0.07614952, 0.08462594, 0.071015805, 0.064497784, -0.077906236) * inp_4_0_0;
     result0 += M4(0.065531984, 0.14337476, -0.12027812, -0.00444513, -0.011623902, -0.023195753, 0.036224697, -0.077126175, 0.24384212, -0.11727269, -0.016289476, 0.02916831, -0.107921265, -0.0669281, 0.093781605, -0.062601455) * inp_4_1_0;
     result0 += M4(0.07672706, -0.13123105, -0.036716808, 0.029415945, 0.014386412, 0.017434973, -0.033882633, 0.09211911, -0.075761616, 0.113707185, -0.0870637, -0.11365591, 0.030938618, 0.05503954, 0.18336627, -0.01053756) * inp_4_2_0;
@@ -3452,15 +3415,15 @@ void hook() {
     result7 += M4(-0.018579643, -0.013928521, 0.04059711, 0.018799204, 0.026039107, 0.015434944, 0.010800067, -0.06149939, -0.11396021, -0.0074720164, 0.051474486, -0.13716117, -0.047331557, -0.029034512, 0.0021339841, 0.004881613) * inp_4_0_2;
     result7 += M4(0.023478985, 0.0017652238, 0.034198742, -0.11484811, 0.049793184, 0.011865047, -0.0037888451, -0.03928599, 0.0914984, 0.059655692, 0.004710378, -0.104674965, 0.018416632, 0.0063515217, -0.011539775, 0.083738476) * inp_4_1_2;
     result7 += M4(0.05613091, 0.032254424, 0.039090075, 0.05022915, 0.034277514, -0.010730927, -0.013694739, 0.00819198, 0.039632495, -0.022745872, -0.058205273, 0.054558367, -0.00096786895, -0.033464693, -0.15401304, -0.00928237) * inp_4_2_2;
-    const V4 inp_5_0_0 = inp[5][local_xy.y + 0][local_xy.x + 0];
-    const V4 inp_5_1_0 = inp[5][local_xy.y + 0][local_xy.x + 1];
-    const V4 inp_5_2_0 = inp[5][local_xy.y + 0][local_xy.x + 2];
-    const V4 inp_5_0_1 = inp[5][local_xy.y + 1][local_xy.x + 0];
-    const V4 inp_5_1_1 = inp[5][local_xy.y + 1][local_xy.x + 1];
-    const V4 inp_5_2_1 = inp[5][local_xy.y + 1][local_xy.x + 2];
-    const V4 inp_5_0_2 = inp[5][local_xy.y + 2][local_xy.x + 0];
-    const V4 inp_5_1_2 = inp[5][local_xy.y + 2][local_xy.x + 1];
-    const V4 inp_5_2_2 = inp[5][local_xy.y + 2][local_xy.x + 2];
+    V4 inp_5_0_0 = inp[5][local_xy.y + 0][local_xy.x + 0];
+    V4 inp_5_1_0 = inp[5][local_xy.y + 0][local_xy.x + 1];
+    V4 inp_5_2_0 = inp[5][local_xy.y + 0][local_xy.x + 2];
+    V4 inp_5_0_1 = inp[5][local_xy.y + 1][local_xy.x + 0];
+    V4 inp_5_1_1 = inp[5][local_xy.y + 1][local_xy.x + 1];
+    V4 inp_5_2_1 = inp[5][local_xy.y + 1][local_xy.x + 2];
+    V4 inp_5_0_2 = inp[5][local_xy.y + 2][local_xy.x + 0];
+    V4 inp_5_1_2 = inp[5][local_xy.y + 2][local_xy.x + 1];
+    V4 inp_5_2_2 = inp[5][local_xy.y + 2][local_xy.x + 2];
     result0 += M4(0.08619677, 0.036900286, -0.116892405, 0.011974556, -0.082553364, 0.0005136975, -0.14039314, -0.11124557, 0.1017296, -0.0636615, 0.014600075, -0.098225586, -0.030448291, 0.027048595, 0.020503549, 0.10419736) * inp_5_0_0;
     result0 += M4(-0.030211892, 0.005009583, -0.045740638, -0.0006228763, 0.032177363, -0.12431716, 0.1738094, 0.024685275, -0.068154715, 0.06498621, 0.009302527, 0.0068388344, 0.15763418, 0.018065883, -0.058523767, -0.030205872) * inp_5_1_0;
     result0 += M4(0.13053875, 0.009920054, 0.06594053, -0.051577058, 0.041818477, -0.13544585, 0.04696698, 0.11088571, 0.008169006, -0.04149569, 0.096615806, 0.03728143, 0.04920373, -0.06610618, -0.08590689, 0.05377632) * inp_5_2_0;
@@ -3533,15 +3496,15 @@ void hook() {
     result7 += M4(0.008919801, 0.026048765, 0.011644059, -0.049013555, 0.06921417, -0.017201679, 0.035477195, 0.033192433, 0.08135106, -0.022967547, -0.013898442, -0.02301414, -0.035617758, 0.0039148727, 0.009098705, -0.08136681) * inp_5_0_2;
     result7 += M4(-0.073810734, 0.07011909, 0.066458635, 0.03856288, -0.29271278, -0.0048771994, 0.09024985, -0.09396611, -0.041181788, -0.042466737, 0.002737812, 0.04506687, 0.21328571, -0.046859078, -0.045218024, -0.094299585) * inp_5_1_2;
     result7 += M4(0.0021971157, 0.054297227, 0.15436453, -0.017166387, 0.03960466, 0.033980224, 0.21259756, 0.09134299, -0.033449747, -0.00788985, -0.06531301, -0.026874386, -0.11710958, 0.0033466013, 0.1344271, -0.083653435) * inp_5_2_2;
-    const V4 inp_6_0_0 = inp[6][local_xy.y + 0][local_xy.x + 0];
-    const V4 inp_6_1_0 = inp[6][local_xy.y + 0][local_xy.x + 1];
-    const V4 inp_6_2_0 = inp[6][local_xy.y + 0][local_xy.x + 2];
-    const V4 inp_6_0_1 = inp[6][local_xy.y + 1][local_xy.x + 0];
-    const V4 inp_6_1_1 = inp[6][local_xy.y + 1][local_xy.x + 1];
-    const V4 inp_6_2_1 = inp[6][local_xy.y + 1][local_xy.x + 2];
-    const V4 inp_6_0_2 = inp[6][local_xy.y + 2][local_xy.x + 0];
-    const V4 inp_6_1_2 = inp[6][local_xy.y + 2][local_xy.x + 1];
-    const V4 inp_6_2_2 = inp[6][local_xy.y + 2][local_xy.x + 2];
+    V4 inp_6_0_0 = inp[6][local_xy.y + 0][local_xy.x + 0];
+    V4 inp_6_1_0 = inp[6][local_xy.y + 0][local_xy.x + 1];
+    V4 inp_6_2_0 = inp[6][local_xy.y + 0][local_xy.x + 2];
+    V4 inp_6_0_1 = inp[6][local_xy.y + 1][local_xy.x + 0];
+    V4 inp_6_1_1 = inp[6][local_xy.y + 1][local_xy.x + 1];
+    V4 inp_6_2_1 = inp[6][local_xy.y + 1][local_xy.x + 2];
+    V4 inp_6_0_2 = inp[6][local_xy.y + 2][local_xy.x + 0];
+    V4 inp_6_1_2 = inp[6][local_xy.y + 2][local_xy.x + 1];
+    V4 inp_6_2_2 = inp[6][local_xy.y + 2][local_xy.x + 2];
     result0 += M4(-0.04773768, 0.001959462, 0.057930946, -0.09827442, 0.052218422, 0.0063877082, -0.033328712, -0.06460121, -0.01232119, 0.012475813, -0.029344268, -0.009060846, -0.037446085, 0.013201245, -0.11293085, 0.07459699) * inp_6_0_0;
     result0 += M4(0.030278446, -0.06631371, 0.10371911, -0.11528509, -0.062486928, 0.056186654, -0.012946878, 0.035941787, -0.070863366, -0.04122392, 0.033540916, -0.0009271403, 0.160896, -0.017202087, -0.0005550714, -0.12686999) * inp_6_1_0;
     result0 += M4(0.102951944, -0.07263826, 0.1512848, -0.13043968, 0.008441888, 0.3924855, -0.10288744, -0.11114517, -0.0018250938, 0.015481879, 0.03279379, 0.04459866, 0.06075861, -0.086832516, -0.09535426, 0.0017060342) * inp_6_2_0;
@@ -3614,15 +3577,15 @@ void hook() {
     result7 += M4(0.062178094, -0.0138251195, -0.062473442, -0.04928566, -0.047398448, 0.018526085, -0.022303054, -0.0022937227, 0.20345382, -0.041759096, -0.11410796, 0.0034076627, -0.18845843, 0.005053759, 0.056776986, 0.0921597) * inp_6_0_2;
     result7 += M4(0.18777321, 0.07502034, 0.008985812, -0.19832358, 0.068465255, 0.01314258, -0.041850977, 0.0562032, 0.01363345, -0.047923792, -0.06541371, -0.053187225, 0.34736007, 0.12043036, 0.073892035, 0.14952186) * inp_6_1_2;
     result7 += M4(-0.1609609, -0.042031422, -0.028909644, 0.22433753, -0.10052288, -0.00801001, 0.018861134, 0.04836219, 0.11426792, 0.0005085676, -0.038933937, 0.08721044, -0.01724785, -0.015636204, 0.0049444535, -0.0660851) * inp_6_2_2;
-    const V4 inp_7_0_0 = inp[7][local_xy.y + 0][local_xy.x + 0];
-    const V4 inp_7_1_0 = inp[7][local_xy.y + 0][local_xy.x + 1];
-    const V4 inp_7_2_0 = inp[7][local_xy.y + 0][local_xy.x + 2];
-    const V4 inp_7_0_1 = inp[7][local_xy.y + 1][local_xy.x + 0];
-    const V4 inp_7_1_1 = inp[7][local_xy.y + 1][local_xy.x + 1];
-    const V4 inp_7_2_1 = inp[7][local_xy.y + 1][local_xy.x + 2];
-    const V4 inp_7_0_2 = inp[7][local_xy.y + 2][local_xy.x + 0];
-    const V4 inp_7_1_2 = inp[7][local_xy.y + 2][local_xy.x + 1];
-    const V4 inp_7_2_2 = inp[7][local_xy.y + 2][local_xy.x + 2];
+    V4 inp_7_0_0 = inp[7][local_xy.y + 0][local_xy.x + 0];
+    V4 inp_7_1_0 = inp[7][local_xy.y + 0][local_xy.x + 1];
+    V4 inp_7_2_0 = inp[7][local_xy.y + 0][local_xy.x + 2];
+    V4 inp_7_0_1 = inp[7][local_xy.y + 1][local_xy.x + 0];
+    V4 inp_7_1_1 = inp[7][local_xy.y + 1][local_xy.x + 1];
+    V4 inp_7_2_1 = inp[7][local_xy.y + 1][local_xy.x + 2];
+    V4 inp_7_0_2 = inp[7][local_xy.y + 2][local_xy.x + 0];
+    V4 inp_7_1_2 = inp[7][local_xy.y + 2][local_xy.x + 1];
+    V4 inp_7_2_2 = inp[7][local_xy.y + 2][local_xy.x + 2];
     result0 += M4(-0.13067406, 0.028832154, 0.039388724, 0.015019381, 0.061779, 0.042300593, -0.12909865, -0.1148127, -0.01529291, 0.072751045, -0.17547236, -0.10018975, -0.044795718, 0.009151746, 0.018336726, 0.036446154) * inp_7_0_0;
     result0 += M4(0.116337374, 0.08905745, -0.077871114, -0.013879889, -0.13316694, -0.23820901, 0.08242977, 0.02888628, -0.039076082, -0.13740012, 0.09964702, 0.06071062, 0.11820365, 0.033477437, 0.16741292, 0.03193548) * inp_7_1_0;
     result0 += M4(0.05061702, 0.0823785, -0.09602578, 0.031410098, -0.039475903, 0.028294675, 0.07305489, -0.07635677, 0.007946014, 0.091116756, 0.034513436, -0.09802177, -0.006571153, -0.10009209, -0.04186956, -0.0554383) * inp_7_2_0;
@@ -3695,7 +3658,7 @@ void hook() {
     result7 += M4(0.00022790722, -0.015714, -0.03526806, 0.0024462987, -0.024748744, 0.01919833, -0.0092295585, 0.007298631, 0.032980975, 0.009574746, -0.06634956, -0.030421874, -0.18621956, -0.052046597, 0.06406029, -0.021320768) * inp_7_0_2;
     result7 += M4(-0.029107574, -0.026585331, -0.10107789, 0.022651138, 0.054188922, 0.0453873, 0.025297597, 0.0074593243, 0.03387115, 0.049139693, -0.044487085, 0.044495225, -0.1205608, 0.081859335, -0.20431356, 0.1471141) * inp_7_1_2;
     result7 += M4(0.09772488, -0.07170561, -0.14094384, 0.05157912, -0.04845413, -0.010399627, -0.09966219, -0.003176897, 0.026169071, 0.009433274, -0.041734595, -0.101598084, -0.13892671, -0.014976504, -0.0061525363, -0.00069722114) * inp_7_2_2;
-    const ivec2 output_base = ivec2(gl_GlobalInvocationID) * ivec2(4, 2);
+    ivec2 output_base = ivec2(gl_GlobalInvocationID) * ivec2(4, 2);
     imageStore(out_image, output_base + ivec2(0, 0), result0);
     imageStore(out_image, output_base + ivec2(1, 0), result1);
     imageStore(out_image, output_base + ivec2(2, 0), result2);
@@ -3716,16 +3679,9 @@ void hook() {
 //!HEIGHT LUMA.h 1.0 *
 //!COMPONENTS 4
 //!WHEN OUTPUT.w LUMA.w / 1.3 > OUTPUT.h LUMA.h / 1.3 > *
-#extension GL_EXT_shader_explicit_arithmetic_types_float16 : enable
-#ifdef GL_EXT_shader_explicit_arithmetic_types_float16
-#	define V4 f16vec4
-#	define M4 f16mat4
-#	define F float16_t
-#else
-#	define V4 vec4
-#	define M4 mat4
-#	define F float
-#endif
+#define V4 vec4
+#define M4 mat4
+#define F float
 
 const ivec2 ksize = ivec2(3, 3);
 const ivec2 offset = ksize / 2;
@@ -3733,11 +3689,11 @@ const ivec2 wg_size = ivec2(gl_WorkGroupSize);
 const ivec2 isize = wg_size + ksize - 1;
 shared V4 inp[8][isize.y][isize.x];
 void hook() {
-    const uvec2 local_xy = gl_LocalInvocationID.xy;
+    ivec2 local_xy = ivec2(gl_LocalInvocationID.xy);
     ivec2 base = ivec2(gl_WorkGroupID) * wg_size;
-    for (uint y = local_xy.y; y < isize.y; y += wg_size.y) {
-        for (uint x = local_xy.x; x < isize.x; x += wg_size.x) {
-            const ivec2 input_base = (base + ivec2(x,y) - offset) * ivec2(4, 2);
+    for (int y = local_xy.y; y < isize.y; y += wg_size.y) {
+        for (int x = local_xy.x; x < isize.x; x += wg_size.x) {
+            ivec2 input_base = (base + ivec2(x,y) - offset) * ivec2(4, 2);
             inp[0][y][x] = V4(conv2d_5_mul * texelFetch(conv2d_5_raw, input_base + ivec2(0, 0), 0) + conv2d_mul * texelFetch(conv2d_raw, input_base + ivec2(0, 0), 0));
             inp[1][y][x] = V4(conv2d_5_mul * texelFetch(conv2d_5_raw, input_base + ivec2(1, 0), 0) + conv2d_mul * texelFetch(conv2d_raw, input_base + ivec2(1, 0), 0));
             inp[2][y][x] = V4(conv2d_5_mul * texelFetch(conv2d_5_raw, input_base + ivec2(2, 0), 0) + conv2d_mul * texelFetch(conv2d_raw, input_base + ivec2(2, 0), 0));
@@ -3751,15 +3707,15 @@ void hook() {
 
     barrier();
     V4 result0 = V4(0.09878782, 0.09473654, 0.09866235, 0.09544336);
-    const V4 inp_0_0_0 = inp[0][local_xy.y + 0][local_xy.x + 0];
-    const V4 inp_0_1_0 = inp[0][local_xy.y + 0][local_xy.x + 1];
-    const V4 inp_0_2_0 = inp[0][local_xy.y + 0][local_xy.x + 2];
-    const V4 inp_0_0_1 = inp[0][local_xy.y + 1][local_xy.x + 0];
-    const V4 inp_0_1_1 = inp[0][local_xy.y + 1][local_xy.x + 1];
-    const V4 inp_0_2_1 = inp[0][local_xy.y + 1][local_xy.x + 2];
-    const V4 inp_0_0_2 = inp[0][local_xy.y + 2][local_xy.x + 0];
-    const V4 inp_0_1_2 = inp[0][local_xy.y + 2][local_xy.x + 1];
-    const V4 inp_0_2_2 = inp[0][local_xy.y + 2][local_xy.x + 2];
+    V4 inp_0_0_0 = inp[0][local_xy.y + 0][local_xy.x + 0];
+    V4 inp_0_1_0 = inp[0][local_xy.y + 0][local_xy.x + 1];
+    V4 inp_0_2_0 = inp[0][local_xy.y + 0][local_xy.x + 2];
+    V4 inp_0_0_1 = inp[0][local_xy.y + 1][local_xy.x + 0];
+    V4 inp_0_1_1 = inp[0][local_xy.y + 1][local_xy.x + 1];
+    V4 inp_0_2_1 = inp[0][local_xy.y + 1][local_xy.x + 2];
+    V4 inp_0_0_2 = inp[0][local_xy.y + 2][local_xy.x + 0];
+    V4 inp_0_1_2 = inp[0][local_xy.y + 2][local_xy.x + 1];
+    V4 inp_0_2_2 = inp[0][local_xy.y + 2][local_xy.x + 2];
     result0 += M4(0.021845995, 0.00923297, -0.014651779, -0.0005667969, -0.023344567, -0.01833543, -0.011601852, -0.0020169015, 0.045326777, -0.032315172, 0.007078589, -0.020654466, -0.11703377, -0.011664843, -0.02867888, 0.0016418267) * inp_0_0_0;
     result0 += M4(-0.030409543, -0.01275331, 0.03163342, 0.008023201, -0.0063992543, -0.0284605, -0.046062823, -0.046731375, 0.013351812, 0.021334628, 0.011847752, 0.040223304, -0.02904078, -0.10056173, -0.0070626857, -0.0431445) * inp_0_1_0;
     result0 += M4(0.0039925133, -0.013273887, 0.024387475, 0.031861275, 0.008615945, 0.0074427924, 0.008972938, 0.027460922, -0.032001305, 0.0031068195, 0.009632848, 0.013365713, -0.058926478, -0.12789509, -0.00612882, -0.011997772) * inp_0_2_0;
@@ -3769,15 +3725,15 @@ void hook() {
     result0 += M4(-0.006931655, -0.0037352392, 0.0047042053, 0.005864766, 0.0031939682, -0.022786241, 0.060393747, 0.009342759, -0.0069679413, -0.014066365, -0.0020358474, 0.017902795, 0.02122528, 0.018485093, -0.07797075, 0.012235483) * inp_0_0_2;
     result0 += M4(-0.006360104, 0.020608008, -0.037814878, -0.024628675, 0.054318395, 0.021033965, 0.01898423, 0.017190056, 0.016437622, 0.0072630853, -0.007951118, 0.020473938, 0.049010765, 0.049702216, 0.033800196, 0.014753147) * inp_0_1_2;
     result0 += M4(-0.011965985, 0.027404882, 0.02935067, 0.0021004486, 0.0022131826, -0.025667844, 0.005243409, -0.039458003, -0.0074959868, 0.023709431, -0.022327172, -0.019713128, 0.018060282, -0.017483944, -0.021819854, -0.14553426) * inp_0_2_2;
-    const V4 inp_1_0_0 = inp[1][local_xy.y + 0][local_xy.x + 0];
-    const V4 inp_1_1_0 = inp[1][local_xy.y + 0][local_xy.x + 1];
-    const V4 inp_1_2_0 = inp[1][local_xy.y + 0][local_xy.x + 2];
-    const V4 inp_1_0_1 = inp[1][local_xy.y + 1][local_xy.x + 0];
-    const V4 inp_1_1_1 = inp[1][local_xy.y + 1][local_xy.x + 1];
-    const V4 inp_1_2_1 = inp[1][local_xy.y + 1][local_xy.x + 2];
-    const V4 inp_1_0_2 = inp[1][local_xy.y + 2][local_xy.x + 0];
-    const V4 inp_1_1_2 = inp[1][local_xy.y + 2][local_xy.x + 1];
-    const V4 inp_1_2_2 = inp[1][local_xy.y + 2][local_xy.x + 2];
+    V4 inp_1_0_0 = inp[1][local_xy.y + 0][local_xy.x + 0];
+    V4 inp_1_1_0 = inp[1][local_xy.y + 0][local_xy.x + 1];
+    V4 inp_1_2_0 = inp[1][local_xy.y + 0][local_xy.x + 2];
+    V4 inp_1_0_1 = inp[1][local_xy.y + 1][local_xy.x + 0];
+    V4 inp_1_1_1 = inp[1][local_xy.y + 1][local_xy.x + 1];
+    V4 inp_1_2_1 = inp[1][local_xy.y + 1][local_xy.x + 2];
+    V4 inp_1_0_2 = inp[1][local_xy.y + 2][local_xy.x + 0];
+    V4 inp_1_1_2 = inp[1][local_xy.y + 2][local_xy.x + 1];
+    V4 inp_1_2_2 = inp[1][local_xy.y + 2][local_xy.x + 2];
     result0 += M4(-0.020909442, -0.008989111, -0.0021687713, -0.0069194324, -0.040283523, -0.025767792, -0.061803088, 0.0076894625, -0.038674932, 0.02617475, -0.012287884, 0.013908166, 0.006555676, -0.025049394, 0.0214629, -0.009989944) * inp_1_0_0;
     result0 += M4(0.02582961, -0.0068905153, 0.00027230143, 0.014628823, 0.04316013, -0.015099009, 0.0050969617, -0.028622165, 0.03956802, 0.029235221, -0.012187185, -0.008831148, 0.023902493, 0.013305333, -0.009518938, -0.010144944) * inp_1_1_0;
     result0 += M4(0.0104014985, 0.012121211, -0.009303343, 0.013048964, -0.03256103, 0.019941146, 0.012937486, 0.008066967, 0.012465702, -0.047337092, -0.0074795485, -0.011997537, 0.0038883304, -0.044082843, 0.028101234, -0.028852245) * inp_1_2_0;
@@ -3787,15 +3743,15 @@ void hook() {
     result0 += M4(-0.013476227, -0.010227336, 0.035730336, -0.007607085, -0.009037083, 0.011669305, -0.024595153, -0.024000788, -0.01305629, 0.010675441, 0.062531665, 0.0058305357, -0.0035399124, 0.013548699, -0.017104633, -0.025176737) * inp_1_0_2;
     result0 += M4(-0.02265931, 0.033375267, -0.018153738, 0.031275585, 0.011745682, -0.014601294, 0.0025895135, 0.02577678, 0.0033817946, -0.028464083, -0.033894673, 0.016219346, -0.051407386, -0.025466394, -0.044046972, -0.013803419) * inp_1_1_2;
     result0 += M4(0.025124358, -0.006627566, 0.018165471, -0.045887575, -0.013303172, 0.00233562, 0.014297578, -0.004453115, -0.0072876206, 0.027656792, -0.03509256, -0.014018425, 0.0042956136, -0.0003635888, -0.0038194112, 0.05571797) * inp_1_2_2;
-    const V4 inp_2_0_0 = inp[2][local_xy.y + 0][local_xy.x + 0];
-    const V4 inp_2_1_0 = inp[2][local_xy.y + 0][local_xy.x + 1];
-    const V4 inp_2_2_0 = inp[2][local_xy.y + 0][local_xy.x + 2];
-    const V4 inp_2_0_1 = inp[2][local_xy.y + 1][local_xy.x + 0];
-    const V4 inp_2_1_1 = inp[2][local_xy.y + 1][local_xy.x + 1];
-    const V4 inp_2_2_1 = inp[2][local_xy.y + 1][local_xy.x + 2];
-    const V4 inp_2_0_2 = inp[2][local_xy.y + 2][local_xy.x + 0];
-    const V4 inp_2_1_2 = inp[2][local_xy.y + 2][local_xy.x + 1];
-    const V4 inp_2_2_2 = inp[2][local_xy.y + 2][local_xy.x + 2];
+    V4 inp_2_0_0 = inp[2][local_xy.y + 0][local_xy.x + 0];
+    V4 inp_2_1_0 = inp[2][local_xy.y + 0][local_xy.x + 1];
+    V4 inp_2_2_0 = inp[2][local_xy.y + 0][local_xy.x + 2];
+    V4 inp_2_0_1 = inp[2][local_xy.y + 1][local_xy.x + 0];
+    V4 inp_2_1_1 = inp[2][local_xy.y + 1][local_xy.x + 1];
+    V4 inp_2_2_1 = inp[2][local_xy.y + 1][local_xy.x + 2];
+    V4 inp_2_0_2 = inp[2][local_xy.y + 2][local_xy.x + 0];
+    V4 inp_2_1_2 = inp[2][local_xy.y + 2][local_xy.x + 1];
+    V4 inp_2_2_2 = inp[2][local_xy.y + 2][local_xy.x + 2];
     result0 += M4(-0.045293126, -0.009507033, -0.020958012, 0.0028741835, -0.028892173, -0.013422339, -0.01375965, 0.015121977, -0.026627388, -0.026482955, -0.00880384, 0.018158864, 0.01903999, 0.0047557238, -0.004414449, 0.019542456) * inp_2_0_0;
     result0 += M4(0.04765631, 0.08073932, 0.04718635, 0.10314033, -0.0497485, -0.03233656, -0.052061938, 0.013144127, -0.034823216, -0.018248862, -0.011374393, 0.010479364, 0.049451914, -0.027185217, 0.0057518627, -0.014667739) * inp_2_1_0;
     result0 += M4(0.0682864, 0.0014723825, 0.017564783, -0.020534838, -0.0072129145, -0.033394653, -0.023130465, -0.06629361, 0.020750413, 0.029277522, 0.011851179, -0.0038010993, 0.007314412, 0.08797337, -0.019982358, 0.018098628) * inp_2_2_0;
@@ -3805,15 +3761,15 @@ void hook() {
     result0 += M4(-0.018006856, -0.024927055, -0.039779406, -0.034424353, 0.008507468, 0.0399062, 0.00968349, 0.021581966, -0.011046537, -0.00012341797, 0.020918565, -0.014472872, 0.02436196, 0.013794884, -0.00067718164, 0.009589558) * inp_2_0_2;
     result0 += M4(0.020470805, 0.019855456, -0.043477852, -0.043963335, 0.03349275, 0.043551378, -0.006940629, -0.08597366, -0.0044056503, -0.07239349, -0.05716467, -0.00083604624, -0.0015783524, 0.00075090653, 0.0605259, -0.052989032) * inp_2_1_2;
     result0 += M4(-0.014607917, -0.006769994, -0.0026060787, -0.010657442, -0.018661296, 0.0012874923, -0.02776995, 0.041963838, 0.023855781, 0.006731541, 0.008845393, -0.007686197, -0.04012487, -0.02294487, -0.043985743, 0.0011835934) * inp_2_2_2;
-    const V4 inp_3_0_0 = inp[3][local_xy.y + 0][local_xy.x + 0];
-    const V4 inp_3_1_0 = inp[3][local_xy.y + 0][local_xy.x + 1];
-    const V4 inp_3_2_0 = inp[3][local_xy.y + 0][local_xy.x + 2];
-    const V4 inp_3_0_1 = inp[3][local_xy.y + 1][local_xy.x + 0];
-    const V4 inp_3_1_1 = inp[3][local_xy.y + 1][local_xy.x + 1];
-    const V4 inp_3_2_1 = inp[3][local_xy.y + 1][local_xy.x + 2];
-    const V4 inp_3_0_2 = inp[3][local_xy.y + 2][local_xy.x + 0];
-    const V4 inp_3_1_2 = inp[3][local_xy.y + 2][local_xy.x + 1];
-    const V4 inp_3_2_2 = inp[3][local_xy.y + 2][local_xy.x + 2];
+    V4 inp_3_0_0 = inp[3][local_xy.y + 0][local_xy.x + 0];
+    V4 inp_3_1_0 = inp[3][local_xy.y + 0][local_xy.x + 1];
+    V4 inp_3_2_0 = inp[3][local_xy.y + 0][local_xy.x + 2];
+    V4 inp_3_0_1 = inp[3][local_xy.y + 1][local_xy.x + 0];
+    V4 inp_3_1_1 = inp[3][local_xy.y + 1][local_xy.x + 1];
+    V4 inp_3_2_1 = inp[3][local_xy.y + 1][local_xy.x + 2];
+    V4 inp_3_0_2 = inp[3][local_xy.y + 2][local_xy.x + 0];
+    V4 inp_3_1_2 = inp[3][local_xy.y + 2][local_xy.x + 1];
+    V4 inp_3_2_2 = inp[3][local_xy.y + 2][local_xy.x + 2];
     result0 += M4(-0.021677352, -0.0117401695, 0.004518356, -0.009685185, 0.094834596, 0.013126099, 0.033670343, 0.004231779, -0.029283414, 0.012214747, -0.022137742, 0.016818568, 0.00095621543, -0.014504671, 0.0045239134, 0.011290582) * inp_3_0_0;
     result0 += M4(0.02804712, -0.0113771595, 0.007347934, -0.027659193, 0.17502117, 0.19472298, 0.123926565, 0.14307262, -0.013111147, 0.008779482, -0.009959132, 0.005732099, 0.028414708, -0.04436345, 0.011360493, -0.010027618) * inp_3_1_0;
     result0 += M4(-0.003838526, 0.011423468, -0.0011499735, 0.024384381, 0.09888151, 0.15951113, 0.013506597, -0.002353069, 0.06127302, -0.014568737, -0.011889662, -0.023750147, -0.026105855, 0.01895885, 0.011877856, 0.022671351) * inp_3_2_0;
@@ -3823,15 +3779,15 @@ void hook() {
     result0 += M4(0.018374931, 0.00496525, -0.021751571, -0.025935546, 0.04511196, 0.06007452, 0.11724879, 0.054520566, 0.008097092, -0.009317496, -0.030522656, 0.03273854, 0.012870774, -0.022377662, -0.018366655, 0.033529308) * inp_3_0_2;
     result0 += M4(0.026773151, 0.009335391, 0.02321184, -0.0072314255, 0.1914924, 0.15432239, 0.19257082, 0.11107709, 0.020814097, -0.0065054037, 0.025610423, -0.0074282633, -0.018777713, 0.032589786, -0.0071435496, -0.009558263) * inp_3_1_2;
     result0 += M4(-0.01614204, -0.013995716, -0.024556905, -0.010945395, 0.025782371, 0.04715687, 0.052295957, 0.17307253, -0.012228171, -0.0034974797, 0.03626981, -0.01724794, -0.0063924934, 0.018752439, -0.025179146, -0.023961835) * inp_3_2_2;
-    const V4 inp_4_0_0 = inp[4][local_xy.y + 0][local_xy.x + 0];
-    const V4 inp_4_1_0 = inp[4][local_xy.y + 0][local_xy.x + 1];
-    const V4 inp_4_2_0 = inp[4][local_xy.y + 0][local_xy.x + 2];
-    const V4 inp_4_0_1 = inp[4][local_xy.y + 1][local_xy.x + 0];
-    const V4 inp_4_1_1 = inp[4][local_xy.y + 1][local_xy.x + 1];
-    const V4 inp_4_2_1 = inp[4][local_xy.y + 1][local_xy.x + 2];
-    const V4 inp_4_0_2 = inp[4][local_xy.y + 2][local_xy.x + 0];
-    const V4 inp_4_1_2 = inp[4][local_xy.y + 2][local_xy.x + 1];
-    const V4 inp_4_2_2 = inp[4][local_xy.y + 2][local_xy.x + 2];
+    V4 inp_4_0_0 = inp[4][local_xy.y + 0][local_xy.x + 0];
+    V4 inp_4_1_0 = inp[4][local_xy.y + 0][local_xy.x + 1];
+    V4 inp_4_2_0 = inp[4][local_xy.y + 0][local_xy.x + 2];
+    V4 inp_4_0_1 = inp[4][local_xy.y + 1][local_xy.x + 0];
+    V4 inp_4_1_1 = inp[4][local_xy.y + 1][local_xy.x + 1];
+    V4 inp_4_2_1 = inp[4][local_xy.y + 1][local_xy.x + 2];
+    V4 inp_4_0_2 = inp[4][local_xy.y + 2][local_xy.x + 0];
+    V4 inp_4_1_2 = inp[4][local_xy.y + 2][local_xy.x + 1];
+    V4 inp_4_2_2 = inp[4][local_xy.y + 2][local_xy.x + 2];
     result0 += M4(0.019233782, -0.015165059, -0.038414046, 0.0044954726, 0.011204252, 0.04189584, -0.021014044, 0.0009775371, 0.04242332, 0.012255439, -0.0007449484, 0.02052313, 0.03485092, -0.012134074, 0.004389388, -0.0014908464) * inp_4_0_0;
     result0 += M4(0.028782545, 0.009470256, -0.01541961, 0.015471757, 0.009774452, -0.014652784, 0.0007463575, 0.031451415, -0.07373567, -0.024669297, -0.01780204, -0.03869637, -0.013541652, -0.016476562, 0.02350204, 0.0055448296) * inp_4_1_0;
     result0 += M4(0.005574446, -0.0156076485, -0.012073491, 0.021793216, -0.025638446, -0.0064817294, 0.004325301, 0.0032413984, 0.016225765, -0.018339487, 0.009920945, 0.04658623, 0.036285006, -0.012757719, 0.01668213, -0.025542723) * inp_4_2_0;
@@ -3841,15 +3797,15 @@ void hook() {
     result0 += M4(0.0051345294, 0.023436071, -0.0077538597, 0.0029680484, 0.031210141, -0.016144648, -0.007804191, -0.000639, 0.0038666534, 0.013053829, 0.019085327, 0.006428825, 0.015040178, 0.011052756, -0.0061197295, 0.00064434315) * inp_4_0_2;
     result0 += M4(-0.027774539, 0.010080438, -0.007904666, 0.025843294, -0.001809348, -0.0052564964, 0.010171315, -0.036257602, 0.007382936, 0.000710884, 0.03675937, -0.054207988, -0.0033079379, -0.007492857, -0.036551356, 0.037562624) * inp_4_1_2;
     result0 += M4(-0.020291371, -0.0135067245, -0.009745377, 0.031590693, 0.009073487, -0.014500891, 0.017604554, 0.006615444, -0.010812366, -0.033496596, -0.030757034, 0.003623485, -0.045518775, -0.018312827, -0.012984233, -0.035579395) * inp_4_2_2;
-    const V4 inp_5_0_0 = inp[5][local_xy.y + 0][local_xy.x + 0];
-    const V4 inp_5_1_0 = inp[5][local_xy.y + 0][local_xy.x + 1];
-    const V4 inp_5_2_0 = inp[5][local_xy.y + 0][local_xy.x + 2];
-    const V4 inp_5_0_1 = inp[5][local_xy.y + 1][local_xy.x + 0];
-    const V4 inp_5_1_1 = inp[5][local_xy.y + 1][local_xy.x + 1];
-    const V4 inp_5_2_1 = inp[5][local_xy.y + 1][local_xy.x + 2];
-    const V4 inp_5_0_2 = inp[5][local_xy.y + 2][local_xy.x + 0];
-    const V4 inp_5_1_2 = inp[5][local_xy.y + 2][local_xy.x + 1];
-    const V4 inp_5_2_2 = inp[5][local_xy.y + 2][local_xy.x + 2];
+    V4 inp_5_0_0 = inp[5][local_xy.y + 0][local_xy.x + 0];
+    V4 inp_5_1_0 = inp[5][local_xy.y + 0][local_xy.x + 1];
+    V4 inp_5_2_0 = inp[5][local_xy.y + 0][local_xy.x + 2];
+    V4 inp_5_0_1 = inp[5][local_xy.y + 1][local_xy.x + 0];
+    V4 inp_5_1_1 = inp[5][local_xy.y + 1][local_xy.x + 1];
+    V4 inp_5_2_1 = inp[5][local_xy.y + 1][local_xy.x + 2];
+    V4 inp_5_0_2 = inp[5][local_xy.y + 2][local_xy.x + 0];
+    V4 inp_5_1_2 = inp[5][local_xy.y + 2][local_xy.x + 1];
+    V4 inp_5_2_2 = inp[5][local_xy.y + 2][local_xy.x + 2];
     result0 += M4(0.021392154, -0.04481118, -0.025659792, -0.018115979, -0.0162344, -0.0031181679, 0.0048183156, -0.012093688, 0.014172713, 0.05281507, 0.044272874, 0.015096085, 0.03004133, 0.0078117596, -0.040290818, 0.011920343) * inp_5_0_0;
     result0 += M4(0.003935762, -0.016772285, 0.0074610407, 0.020580398, 0.012782687, -0.014274959, -0.013686723, 0.020124272, -0.026106529, -0.06202789, -0.028806278, 0.017611576, -0.0063033686, -0.009796388, 0.017634671, 0.021701822) * inp_5_1_0;
     result0 += M4(-0.01126909, 0.020495001, 0.002539927, 0.009516308, 0.010247538, -0.0006374959, -0.005510141, 0.010154715, -0.014088566, 0.014521846, -0.011839686, 0.004684481, 0.004166807, -0.012444833, 0.006424152, -0.023572352) * inp_5_2_0;
@@ -3859,15 +3815,15 @@ void hook() {
     result0 += M4(-0.02201589, 0.029991172, 0.025814207, 0.0199784, -0.002038181, -0.007519278, -0.011738085, -0.0076679164, -0.024628848, 0.01716019, 0.0042316145, -0.022639744, -0.025593556, -0.034525767, 0.021443795, -0.03779618) * inp_5_0_2;
     result0 += M4(-0.023332486, 0.0075709624, 0.016141376, -0.01976806, 0.01827179, -0.003539572, 0.018100504, -0.0037530842, 0.038870916, -0.021204714, -0.06045873, 0.022238068, -0.002437607, -0.0025254504, -0.04341895, -0.010414948) * inp_5_1_2;
     result0 += M4(0.030545482, -0.010887457, 0.014306388, -0.05985375, 0.007032392, -0.0074627553, -0.005134922, -0.0021265035, -0.0015534473, 0.013533022, 0.005196969, 0.009838008, 0.025642194, 0.047146488, 0.035174802, 0.02292211) * inp_5_2_2;
-    const V4 inp_6_0_0 = inp[6][local_xy.y + 0][local_xy.x + 0];
-    const V4 inp_6_1_0 = inp[6][local_xy.y + 0][local_xy.x + 1];
-    const V4 inp_6_2_0 = inp[6][local_xy.y + 0][local_xy.x + 2];
-    const V4 inp_6_0_1 = inp[6][local_xy.y + 1][local_xy.x + 0];
-    const V4 inp_6_1_1 = inp[6][local_xy.y + 1][local_xy.x + 1];
-    const V4 inp_6_2_1 = inp[6][local_xy.y + 1][local_xy.x + 2];
-    const V4 inp_6_0_2 = inp[6][local_xy.y + 2][local_xy.x + 0];
-    const V4 inp_6_1_2 = inp[6][local_xy.y + 2][local_xy.x + 1];
-    const V4 inp_6_2_2 = inp[6][local_xy.y + 2][local_xy.x + 2];
+    V4 inp_6_0_0 = inp[6][local_xy.y + 0][local_xy.x + 0];
+    V4 inp_6_1_0 = inp[6][local_xy.y + 0][local_xy.x + 1];
+    V4 inp_6_2_0 = inp[6][local_xy.y + 0][local_xy.x + 2];
+    V4 inp_6_0_1 = inp[6][local_xy.y + 1][local_xy.x + 0];
+    V4 inp_6_1_1 = inp[6][local_xy.y + 1][local_xy.x + 1];
+    V4 inp_6_2_1 = inp[6][local_xy.y + 1][local_xy.x + 2];
+    V4 inp_6_0_2 = inp[6][local_xy.y + 2][local_xy.x + 0];
+    V4 inp_6_1_2 = inp[6][local_xy.y + 2][local_xy.x + 1];
+    V4 inp_6_2_2 = inp[6][local_xy.y + 2][local_xy.x + 2];
     result0 += M4(0.04895621, 0.033444706, 0.022162106, 0.026694214, 0.0021245852, -0.005840921, 0.022099504, 0.0002869935, 0.050674517, 0.023502694, 0.028487528, 0.031746116, 0.03148947, 0.036248755, 0.021912456, 0.010571573) * inp_6_0_0;
     result0 += M4(-0.052591007, -0.0017953392, -0.050473, -0.031431798, -0.017156571, 0.00080332335, -0.015072964, 0.0118451025, -0.093807325, -0.10117188, 0.005661041, -0.0040574246, 0.09849568, 0.046757482, 0.12010055, 0.103599615) * inp_6_1_0;
     result0 += M4(-0.03765376, -0.029832983, -0.011725054, -0.012807199, 0.008137142, 0.0031612592, -0.018345634, 0.028766897, 0.01990054, -0.026210047, -0.0023832824, -0.021838618, 0.057052597, 0.082380325, 0.016509969, 0.002374868) * inp_6_2_0;
@@ -3877,15 +3833,15 @@ void hook() {
     result0 += M4(-0.007705225, 0.01562444, -0.027051156, 0.019640312, 0.015288926, 0.0095897615, -0.009082686, -0.011777561, 0.111967355, 0.101920836, 0.13098808, 0.11525785, 0.021068454, 0.014203576, 0.010398689, -0.012018553) * inp_6_0_2;
     result0 += M4(0.0025176252, -0.021547073, 0.053279445, 0.03631143, -0.029470364, -0.009878799, 0.0047456236, 0.017005615, 0.20778167, 0.1522982, 0.18931435, 0.02524994, -0.011741181, -0.018575177, -0.017983139, -0.018387204) * inp_6_1_2;
     result0 += M4(0.033195987, -0.018054826, -0.0082814535, -0.08218203, -0.031923074, 0.027260855, 0.023896065, -0.018352447, 0.020977572, 0.0142076425, 0.01884883, 0.03549403, -0.012022381, -0.009845198, -0.0018749286, -4.8127735e-05) * inp_6_2_2;
-    const V4 inp_7_0_0 = inp[7][local_xy.y + 0][local_xy.x + 0];
-    const V4 inp_7_1_0 = inp[7][local_xy.y + 0][local_xy.x + 1];
-    const V4 inp_7_2_0 = inp[7][local_xy.y + 0][local_xy.x + 2];
-    const V4 inp_7_0_1 = inp[7][local_xy.y + 1][local_xy.x + 0];
-    const V4 inp_7_1_1 = inp[7][local_xy.y + 1][local_xy.x + 1];
-    const V4 inp_7_2_1 = inp[7][local_xy.y + 1][local_xy.x + 2];
-    const V4 inp_7_0_2 = inp[7][local_xy.y + 2][local_xy.x + 0];
-    const V4 inp_7_1_2 = inp[7][local_xy.y + 2][local_xy.x + 1];
-    const V4 inp_7_2_2 = inp[7][local_xy.y + 2][local_xy.x + 2];
+    V4 inp_7_0_0 = inp[7][local_xy.y + 0][local_xy.x + 0];
+    V4 inp_7_1_0 = inp[7][local_xy.y + 0][local_xy.x + 1];
+    V4 inp_7_2_0 = inp[7][local_xy.y + 0][local_xy.x + 2];
+    V4 inp_7_0_1 = inp[7][local_xy.y + 1][local_xy.x + 0];
+    V4 inp_7_1_1 = inp[7][local_xy.y + 1][local_xy.x + 1];
+    V4 inp_7_2_1 = inp[7][local_xy.y + 1][local_xy.x + 2];
+    V4 inp_7_0_2 = inp[7][local_xy.y + 2][local_xy.x + 0];
+    V4 inp_7_1_2 = inp[7][local_xy.y + 2][local_xy.x + 1];
+    V4 inp_7_2_2 = inp[7][local_xy.y + 2][local_xy.x + 2];
     result0 += M4(0.009165479, -0.008698953, -0.021462748, -0.020848881, 0.016930848, -0.0018519993, -0.0026254382, 0.009120888, 0.060157303, -0.004048518, 0.005259344, -0.0062268097, 0.015395012, -0.020801028, 0.016654074, -0.009187287) * inp_7_0_0;
     result0 += M4(-0.009528176, -0.04606582, 0.002827408, -0.0070309443, 0.10304533, 0.061039165, 0.063341014, 0.07237408, 0.013601314, 0.048085064, -0.031053858, -0.023337703, 0.02948484, -0.016950078, 0.013391826, -0.019121265) * inp_7_1_0;
     result0 += M4(0.0325016, -0.007798743, -0.022440113, 0.012150947, -0.032955628, -0.03427973, -0.015344162, -0.04266901, 0.017220825, 0.02218315, -0.011773896, 0.001618144, -0.0072916434, -0.0053652897, -0.010072158, 0.029030822) * inp_7_2_0;
@@ -3895,7 +3851,7 @@ void hook() {
     result0 += M4(0.017349165, 0.0053192223, -0.0091194725, -0.016326236, -0.07863331, -0.067475334, 0.018275704, -0.062506095, 0.029034514, 0.02288371, -0.008628643, -0.0024705012, -0.0093607, -0.002580434, 0.020385062, 0.0037343465) * inp_7_0_2;
     result0 += M4(0.010348636, -0.03127588, 0.022416286, 0.042963654, -0.17467192, -0.2233974, -0.009850513, -0.04556525, 0.04829571, 0.017565792, -0.086523086, -0.07105858, 0.037150603, -0.0181264, -0.04215805, -0.0015138985) * inp_7_1_2;
     result0 += M4(0.010021619, 0.044416822, -0.020417435, -0.0011495892, -0.15771282, -0.14838748, -0.17133443, -0.14307828, 0.042705785, 0.02880333, 0.011857535, -0.06327709, 0.0028345648, -0.011308451, 0.038270682, 0.008408807) * inp_7_2_2;
-    const ivec2 output_base = ivec2(gl_GlobalInvocationID) * ivec2(1, 1);
+    ivec2 output_base = ivec2(gl_GlobalInvocationID) * ivec2(1, 1);
     imageStore(out_image, output_base + ivec2(0, 0), result0);
 }
 
@@ -3905,18 +3861,11 @@ void hook() {
 //!BIND conv2d_6
 //!WIDTH LUMA.w 2.0 *
 //!HEIGHT LUMA.h 2.0 *
-//!COMPONENTS 4
+//!COMPONENTS 1
 //!WHEN OUTPUT.w LUMA.w / 1.3 > OUTPUT.h LUMA.h / 1.3 > *
-#extension GL_EXT_shader_explicit_arithmetic_types_float16 : enable
-#ifdef GL_EXT_shader_explicit_arithmetic_types_float16
-#	define V4 f16vec4
-#	define M4 f16mat4
-#	define F float16_t
-#else
-#	define V4 vec4
-#	define M4 mat4
-#	define F float
-#endif
+#define V4 vec4
+#define M4 mat4
+#define F float
 
 void hook() {
     vec4 result = vec4(0.0, 0.0, 0.0, 1.0);

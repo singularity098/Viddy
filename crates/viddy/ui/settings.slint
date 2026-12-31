@@ -17,6 +17,7 @@ export global Prefs {
     in property <bool> hover-opens;
     in property <bool> resume;
     in property <bool> close-at-end;
+    in property <bool> close-only-outside;
     in property <bool> hardware;
     in property <bool> fullscreen;
     in property <bool> native-wayland;
@@ -218,6 +219,11 @@ export component SettingsPanel inherits Rectangle {
                             label: "Close at the end";
                             detail: "Viddy closes when a video has played to its end.";
                             Toggle { checked: Prefs.close-at-end; toggled(v) => { root.interacted(); Prefs.set-flag("close-at-end", v); } }
+                        }
+                        SettingRow {
+                            label: "Only if opened from outside";
+                            detail: "By a file manager, another program or the command line. A video picked in Viddy leaves it open.";
+                            Toggle { enabled: Prefs.close-at-end; checked: Prefs.close-only-outside; toggled(v) => { root.interacted(); Prefs.set-flag("close-only-outside", v); } }
                         }
                         SettingRow {
                             label: "Decode on the graphics card";

@@ -27,6 +27,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -119,13 +120,16 @@ fun AddressDialog(store: Store, host: Host, shared: String?, onClose: () -> Unit
     var sound by rememberSaveable(a.title) { mutableIntStateOf(0) }
     var container by rememberSaveable { mutableIntStateOf(0) }
     var subtitles by rememberSaveable { mutableStateOf(true) }
-    fun look(address: String) {
+    fun look(address: String, from: Boolean = false) {
         url = address
         focus.clearFocus()
         val cookies = host.cookies
-        store.send { lookUp(address, cookies) }
+        store.send {
+            if (from) addressFromOutside()
+            lookUp(address, cookies)
+        }
     }
-    LaunchedEffect(shared, helpers) { if (shared != null && helpers && shared != url) look(shared) }
+    LaunchedEffect(shared, helpers) { if (shared != null && helpers && shared != url) look(shared, from = true) }
     val formats = a.found && a.entries.isEmpty()
     val within = a.videos.getOrNull(video)?.withSound == true
     val pickedSound = if (within || a.sounds.isEmpty()) -1 else sound
@@ -224,6 +228,7 @@ fun ExportDialog(store: Store, host: Host, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
     val helpers by store.helpers.collectAsStateWithLifecycle()
     val now by store.now.collectAsStateWithLifecycle()
+    val estimate by store.estimate.collectAsStateWithLifecycle()
     // (Opened from the browser, the video may still be loading.)
     LaunchedEffect(now?.title, now?.buffering) {
         val o = store.ask { exportOptions() }
@@ -236,6 +241,10 @@ fun ExportDialog(store: Store, host: Host, onClose: () -> Unit) {
         host.exportFolder = null
     }
     LaunchedEffect(pick) { problem = pick?.let { p -> store.ask { exportProblem(p) } }.orEmpty() }
+    // The size, for every choice that changes it (FFmpeg works it out).
+    val sized = pick?.copy(name = "", folder = "")
+    LaunchedEffect(sized, helpers) { if (helpers) sized?.let { p -> store.send { estimateExport(p) } } }
+    DisposableEffect(Unit) { onDispose { store.send { forgetEstimate() } } }
     val o = options ?: return
     val p = pick ?: return
     val container = p.container.toInt()
@@ -256,7 +265,7 @@ fun ExportDialog(store: Store, host: Host, onClose: () -> Unit) {
             FilterChip(!p.encode, { pick = p.copy(encode = false) }, { Text("Container only") })
         }
         Dim(
-            if (p.encode) "Makes a new video as it looks and sounds now, with the enhancements."
+            if (p.encode) "Makes a new video as it looks and sounds now."
             else "Everything is copied as it is: quick, and nothing is lost. For making an MKV into an MP4 others can play, say."
         )
         DropdownLine("Container", o.containers, container, m) { pick = p.copy(container = it.toUInt()) }
@@ -270,8 +279,17 @@ fun ExportDialog(store: Store, host: Host, onClose: () -> Unit) {
         }
         if (o.range.isNotEmpty()) SwitchLine("Only from A to B", o.range, p.range) { pick = p.copy(range = it) }
         if (p.encode) {
-            Text("Enhancements")
-            Dim(o.enhancements)
+            SwitchLine(
+                "With the enhancements",
+                if (p.enhance) o.withEnhancements else o.withoutEnhancements,
+                p.enhance,
+            ) { pick = p.copy(enhance = it) }
+        }
+        if (estimate.isNotEmpty()) {
+            Column {
+                Text("Size of the file")
+                Text(estimate, color = LocalLook.current.accent, style = MaterialTheme.typography.bodySmall)
+            }
         }
         OutlinedTextField(
             p.name, { pick = p.copy(name = it) },

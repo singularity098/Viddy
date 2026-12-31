@@ -74,7 +74,7 @@ object MediaBridge {
         })
         s.setSessionActivity(
             PendingIntent.getActivity(
-                ctx, 0, Intent(ctx, MainActivity::class.java),
+                ctx, 0, Intent(ctx, ViddyActivity::class.java),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
         )

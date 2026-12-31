@@ -55,6 +55,10 @@ impl Upscaler {
             Upscaler::Anime4k => "A neural network for anime and other drawn video.",
         }
     }
+    /// It is made of compute shaders.
+    pub fn computes(self) -> bool {
+        matches!(self, Upscaler::ArtCnn | Upscaler::ArtCnnHq)
+    }
     fn shader(self) -> Option<&'static str> {
         match self {
             Upscaler::Off => None,
@@ -115,6 +119,8 @@ pub struct Caps {
     pub filters: bool,
     /// The RIFE filter is there, with a GPU for it.
     pub rife: bool,
+    /// Compute shaders can draw (OpenGL ES, which phones have, can't).
+    pub compute: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -403,7 +409,11 @@ impl Enhancements {
             upscaler: Upscaler::Off,
             ..Enhancements::default()
         };
-        let e = if self.enabled { *self } else { off };
+        let mut e = if self.enabled { *self } else { off };
+        if e.upscaler.computes() && !caps.compute {
+            // (It would leave a broken picture, or none.)
+            e.upscaler = Upscaler::Off;
+        }
         let vf = if caps.filters {
             e.interpolation_filters(video, caps).join(",")
         } else {
@@ -623,6 +633,7 @@ mod tests {
     const FULL: Caps = Caps {
         filters: true,
         rife: true,
+        compute: true,
     };
 
     fn prop(p: &Playback, name: &str) -> String {
@@ -686,6 +697,21 @@ mod tests {
             .playback(&VideoShape { fps: 0.0, ..HD }, FULL)
             .vf
             .is_empty());
+    }
+
+    #[test]
+    fn no_compute_shaders_where_they_cant_draw() {
+        for u in Upscaler::ALL {
+            let e = Enhancements {
+                upscaler: u,
+                ..Default::default()
+            };
+            let has = |c: Caps| !e.playback(&HD, c).shaders.is_empty();
+            assert_eq!(has(FULL), u != Upscaler::Off);
+            let compute = u.shader().is_some_and(|s| s.contains("//!COMPUTE"));
+            assert_eq!(compute, u.computes());
+            assert_eq!(has(Caps::default()), u != Upscaler::Off && !compute);
+        }
     }
 
     #[test]

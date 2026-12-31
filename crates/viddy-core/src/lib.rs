@@ -4,6 +4,7 @@
 
 pub mod browse;
 pub mod enhance;
+pub mod estimate;
 pub mod export;
 pub mod formats;
 pub mod online;

@@ -8,15 +8,18 @@
 
 mod mpv;
 mod render;
+mod rounds;
 pub mod session;
 
 pub use render::Renderer;
 
 use anyhow::{ensure, Result};
+use rounds::Rounds;
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Instant;
 use viddy_core::enhance::{Caps, Enhancements, Interpolation, Playback, VideoShape};
 use viddy_core::export::Source;
 
@@ -150,7 +153,22 @@ pub struct Player {
     refresh: f64,
     a: Option<f64>,
     b: Option<f64>,
-    external_subs: Vec<String>,
+    repeat: bool,
+    /// What is open, and what mpv was told to play for it: the same, or a
+    /// timeline of the part between A and B over and over (`rounds`).
+    source: Source,
+    playing: String,
+    rounds: Option<Rounds>,
+    /// The other of the two is being loaded, and where to go then.
+    swapping: bool,
+    seek_then: Option<f64>,
+    /// The timeline did not work with this one.
+    no_rounds: bool,
+    /// Where the file's own clock starts (not 0 in a .ts).
+    starts_at: f64,
+    /// The container, as mpv calls it.
+    format: String,
+    sought: Option<Instant>,
     last_error: String,
     // (Freed after the core, which calls it.)
     _wake: Arc<Box<dyn Fn() + Send + Sync>>,
@@ -181,6 +199,8 @@ const OBSERVED: &[&str] = &[
     "video-codec",
     "audio-codec-name",
     "hwdec-current",
+    "demuxer-start-time",
+    "file-format",
 ];
 
 /// Does what has to be done before any other thread runs: says where the
@@ -203,6 +223,7 @@ pub fn find_caps() -> (Caps, Option<String>) {
     let caps = Caps {
         filters: true,
         rife: gpu.is_some(),
+        compute: true,
     };
     (caps, gpu)
 }
@@ -279,7 +300,16 @@ impl Player {
             refresh: 0.0,
             a: None,
             b: None,
-            external_subs: Vec::new(),
+            repeat: false,
+            source: Source::default(),
+            playing: String::new(),
+            rounds: None,
+            swapping: false,
+            seek_then: None,
+            no_rounds: false,
+            starts_at: 0.0,
+            format: String::new(),
+            sought: None,
             last_error: String::new(),
             _wake: wake_fn,
         })
@@ -332,11 +362,16 @@ impl Player {
 
     /// Plays a file or stream from `start` seconds on.
     pub fn open(&mut self, s: &Source, title: &str, start: f64, paused: bool) {
-        self.clear_ab();
+        self.forget_rounds();
         // The filter is made for one frame rate: the next file has its own.
         self.set("vf", "");
         self.applied.remove("vf");
-        for list in ["http-header-fields", "audio-files", "stream-lavf-o"] {
+        for list in [
+            "http-header-fields",
+            "audio-files",
+            "sub-files",
+            "stream-lavf-o",
+        ] {
             self.command(&["change-list", list, "clr", ""]);
         }
         let mut agent = "";
@@ -385,7 +420,8 @@ impl Player {
         self.set("audio-delay", "0");
         self.set("pause", if paused { "yes" } else { "no" });
         self.command(&["loadfile", &s.url, "replace"]);
-        self.external_subs.clear();
+        self.source = s.clone();
+        self.playing = s.url.clone();
         self.last_error.clear();
         self.state = State {
             open: true,
@@ -397,7 +433,7 @@ impl Player {
 
     pub fn stop(&mut self) {
         self.command(&["stop"]);
-        self.clear_ab();
+        self.forget_rounds();
         self.state = State::default();
     }
 
@@ -416,16 +452,29 @@ impl Player {
     }
 
     pub fn seek(&mut self, to: f64) {
-        let to = to.max(0.0);
-        self.command(&["seek", &format!("{to:.3}"), "absolute+exact"]);
-        self.state.position = to;
-        self.state.ended = false;
+        self.go(to, "absolute+exact");
     }
 
     /// Dragging along the timeline: only to the frames near by, for speed.
     pub fn seek_roughly(&mut self, to: f64) {
-        self.command(&["seek", &format!("{:.3}", to.max(0.0)), "absolute+keyframes"]);
-        self.state.position = to.max(0.0);
+        self.go(to, "absolute+keyframes");
+    }
+
+    fn go(&mut self, to: f64, how: &str) {
+        let to = to.max(0.0);
+        self.sought = Some(Instant::now());
+        if self.swapping {
+            self.seek_then = Some(to);
+        } else if let Some(r) = &self.rounds {
+            match r.of(to) {
+                // (Exact, or it might show what is before A.)
+                Some(t) => self.command(&["seek", &format!("{t:.3}"), "absolute+exact"]),
+                None => self.leave_rounds(to),
+            }
+        } else {
+            self.command(&["seek", &format!("{to:.3}"), how]);
+        }
+        self.state.position = to;
         self.state.ended = false;
     }
 
@@ -469,8 +518,11 @@ impl Player {
         );
     }
 
-    pub fn set_repeat(&self, on: bool) {
-        self.set("loop-file", if on { "inf" } else { "no" });
+    pub fn set_repeat(&mut self, on: bool) {
+        self.repeat = on;
+        if self.rounds.is_none() {
+            self.set("loop-file", if on { "inf" } else { "no" });
+        }
     }
 
     // ----------------------------------------------------------- A/B repeat
@@ -488,14 +540,15 @@ impl Player {
     }
 
     pub fn set_ab(&mut self, a: Option<f64>, b: Option<f64>) {
-        let text = |t: Option<f64>| t.map_or("no".into(), |t| format!("{t:.4}"));
-        self.set("ab-loop-a", &text(a));
-        self.set("ab-loop-b", &text(b));
         (self.a, self.b) = (a, b);
         self.state.ab = (a, b);
-        // (mpv does not go back from a place that is past B already.)
+        if self.rounds.is_some() {
+            self.leave_rounds(self.state.position);
+        }
+        self.arm_ab();
+        // (Neither mpv nor `rounds` goes back from a place past B already.)
         if let (Some(a), Some(b)) = (a, b) {
-            if self.state.position >= b - 0.05 {
+            if self.state.position >= b - 0.05 && !self.enter_rounds(a) {
                 self.seek(a);
             }
         }
@@ -525,6 +578,10 @@ impl Player {
             .find(|t| t.external.as_deref() == Some(path))
         {
             self.select("sub", Some(t.id));
+            return;
+        }
+        if self.rounds.is_some() || self.swapping {
+            self.add_to_rounds(path, title, lang);
             return;
         }
         self.command(&["sub-add", path, "select", title, lang]);
@@ -572,6 +629,10 @@ impl Player {
         for (name, mut value) in props {
             if name == "hwdec" && !self.hardware {
                 value = "no".into();
+            }
+            // (Frames waiting in memory, not in the few the chip has.)
+            if name == "hwdec" && value == "auto" && self.rounds.is_some() {
+                value = "auto-copy".into();
             }
             // Without a file there is no size to crop.
             if name == "video-crop" && !known {
@@ -641,6 +702,8 @@ impl Player {
                 mpv::EVENT_SET_PROPERTY_REPLY | mpv::EVENT_COMMAND_REPLY if e.error < 0 => {
                     log::debug!("mpv: {}", self.core.api.error(e.error));
                 }
+                mpv::EVENT_FILE_LOADED if !self.is_playing() => {}
+                mpv::EVENT_FILE_LOADED if self.swapping => self.swapped(),
                 mpv::EVENT_FILE_LOADED => {
                     self.state.loaded = true;
                     self.last_error.clear();
@@ -650,7 +713,9 @@ impl Player {
                     let f = unsafe { &*(e.data as *const mpv::EventEndFile) };
                     // 4: an error. (Its end keeps a file open; another
                     // file or stop is our own doing.)
-                    if f.reason == 4 {
+                    if f.reason == 4 && self.swapping && self.rounds.is_some() {
+                        self.give_up_rounds();
+                    } else if f.reason == 4 {
                         let mut why = self.core.api.error(f.error);
                         if !self.last_error.is_empty() {
                             why = format!("{why} ({})", self.last_error);
@@ -678,11 +743,42 @@ impl Player {
         }
         let number = value.and_then(|v| v.parse::<f64>().ok());
         let yes = value == Some("yes");
+        // On the way to and from the timeline, and in it, the file is still
+        // the one it was.
+        if self.swapping && !matches!(name, "pause" | "paused-for-cache") {
+            return;
+        }
+        if self.source.url != self.playing && matches!(name, "duration" | "seekable") {
+            return;
+        }
+        if name == "eof-reached" && yes && self.around_at_end() {
+            return;
+        }
         let s = &mut self.state;
         match name {
-            "time-pos" => s.position = number.unwrap_or(s.position),
+            "time-pos" => {
+                let Some(t) = number else { return };
+                let before = s.position;
+                match &mut self.rounds {
+                    Some(r) => s.position = r.place(t),
+                    None => {
+                        s.position = t;
+                        self.passed(before, t);
+                    }
+                }
+            }
             "duration" => s.duration = number.unwrap_or(0.0),
             "pause" if value.is_some() => s.paused = yes,
+            "demuxer-start-time" => {
+                if self.rounds.is_none() {
+                    self.starts_at = number.unwrap_or(0.0);
+                }
+            }
+            "file-format" => {
+                if self.rounds.is_none() {
+                    self.format = value.unwrap_or("").into();
+                }
+            }
             "eof-reached" => {
                 let was = std::mem::replace(&mut s.ended, yes);
                 if yes && !was && s.loaded {
@@ -701,7 +797,12 @@ impl Player {
             "video-params/aspect" => s.aspect = number.unwrap_or(0.0),
             "estimated-vf-fps" => s.shown_fps = number.unwrap_or(0.0),
             "track-list" => {
-                s.tracks = value.map(tracks).unwrap_or_default();
+                let new = value.map(tracks).unwrap_or_default();
+                s.tracks = if self.rounds.is_some() {
+                    rounds::same_tracks(&s.tracks, new)
+                } else {
+                    new
+                };
             }
             "container-fps" | "width" | "height" => {
                 let v = number.unwrap_or(0.0);
@@ -762,6 +863,16 @@ impl Player {
     #[cfg(target_os = "android")]
     pub fn set_surface_size(&self, w: i32, h: i32) {
         self.set("android-surface-size", &format!("{w}x{h}"));
+    }
+
+    /// Draws the picture once more, also while paused: the first ones after
+    /// the surface changed its size may land in buffers still of the old
+    /// one, and look torn to pieces.
+    #[cfg(target_os = "android")]
+    pub fn redraw(&self, turn: u32) {
+        // (mpv draws again when the picture moves: by nothing one sees.)
+        let by = if turn % 2 == 0 { "0.000001" } else { "0" };
+        self.set("video-pan-x", by);
     }
 }
 

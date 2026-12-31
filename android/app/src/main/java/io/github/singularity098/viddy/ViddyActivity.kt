@@ -31,9 +31,12 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
+import io.github.singularity098.viddy.core.Engine
 import io.github.singularity098.viddy.core.PlayState
 import io.github.singularity098.viddy.core.isAddress
 import io.github.singularity098.viddy.ui.Host
+import io.github.singularity098.viddy.ui.Pose
+import io.github.singularity098.viddy.ui.Screen
 import io.github.singularity098.viddy.ui.PaintedIcon
 import io.github.singularity098.viddy.ui.ViddyIcons
 import io.github.singularity098.viddy.ui.ViddyRoot
@@ -50,7 +53,7 @@ import java.io.File
  * activity: permissions, the system's pickers, files other apps hand over,
  * fullscreen and turning the screen.
  */
-class MainActivity : ComponentActivity(), Host {
+class ViddyActivity : ComponentActivity(), Host {
     private companion object {
         const val PICKING = "picking"
     }
@@ -88,7 +91,7 @@ class MainActivity : ComponentActivity(), Host {
         picking = null
         if (uri == null) return@registerForActivityResult
         when (which) {
-            "open" -> open(uri)
+            "open" -> open(uri, outside = false)
             "subtitle", "cookies" -> lifecycleScope.launch {
                 // Copied: it may be in the cloud, and is read by path.
                 val copy = withContext(Dispatchers.IO) { copyOf(uri, which) }
@@ -171,6 +174,7 @@ class MainActivity : ComponentActivity(), Host {
 
     override fun onStart() {
         super.onStart()
+        if (posing.canDetectOrientation()) posing.enable()
         (display())?.let { d -> store.send { setRefreshRate(d.refreshRate.toDouble()) } }
     }
 
@@ -197,27 +201,24 @@ class MainActivity : ComponentActivity(), Host {
         if (video && store.settings.value?.background != true && !isChangingConfigurations) {
             store.send { setPaused(true) }
         }
+        posing.disable()
         // Android may end the app from here on without warning.
         store.send { save() }
-    }
-
-    override fun onDestroy() {
-        turning.disable()
-        super.onDestroy()
+        store.settings.value?.let { AppIcon.show(this, it.theme) }
     }
 
     // ------------------------------------------- from other apps
 
     private fun take(intent: Intent?) {
         when (intent?.action) {
-            Intent.ACTION_VIEW -> intent.data?.let(::open)
+            Intent.ACTION_VIEW -> intent.data?.let { open(it, outside = true) }
             Intent.ACTION_SEND -> {
                 @Suppress("DEPRECATION")
                 val uri = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
                 val text = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
                 val address = text.split(Regex("\\s+")).firstOrNull { it.startsWith("http") && isAddress(it) }
                 when {
-                    uri != null -> open(uri)
+                    uri != null -> open(uri, outside = true)
                     address != null -> store.shared.value = address
                     else -> toast("There is no address in that")
                 }
@@ -225,14 +226,16 @@ class MainActivity : ComponentActivity(), Host {
         }
     }
 
-    private fun open(uri: Uri) {
+    /** [outside]: another app handed it over (Viddy may close at its end). */
+    private fun open(uri: Uri, outside: Boolean) {
+        fun Engine.start(path: String) = if (outside) openOutside(path) else open(path)
         store.arrivals.value++
         when (uri.scheme) {
-            "file" -> uri.path?.let { p -> store.send { open(p) } }
+            "file" -> uri.path?.let { p -> store.send { start(p) } }
             "content" -> {
                 val path = Folders.filePathFor(contentResolver, uri)?.takeIf { File(it).canRead() }
                 if (path != null) {
-                    store.send { open(path) }
+                    store.send { start(path) }
                     return
                 }
                 // No path we may read: the open file itself, handed to the player.
@@ -241,11 +244,11 @@ class MainActivity : ComponentActivity(), Host {
                     val fd = withContext(Dispatchers.IO) {
                         runCatching { contentResolver.openFileDescriptor(uri, "r")?.detachFd() }.getOrNull()
                     }
-                    if (fd == null) toast("That file can't be read") else store.send { openStream("fdclose://$fd", name) }
+                    if (fd == null) toast("That file can't be read") else store.send { openStream("fdclose://$fd", name, outside) }
                 }
             }
             null -> {}
-            else -> store.send { openStream(uri.toString(), uri.lastPathSegment ?: uri.toString()) }
+            else -> store.send { openStream(uri.toString(), uri.lastPathSegment ?: uri.toString(), outside) }
         }
     }
 
@@ -307,7 +310,7 @@ class MainActivity : ComponentActivity(), Host {
         }
     }
 
-    /** The bars of the system away (or back), the screen kept on while a video plays. */
+    /** The bars of the system away (or back). */
     override fun immersive(on: Boolean) {
         val c = WindowCompat.getInsetsController(window, window.decorView)
         c.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -319,32 +322,30 @@ class MainActivity : ComponentActivity(), Host {
         if (on) window.addFlags(f) else window.clearFlags(f)
     }
 
-    private var turned = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    override var pose by mutableStateOf(Pose.Unknown)
+        private set
 
-    /** Until the phone is held the way a button turned the screen. */
-    private val turning by lazy {
+    /** How the phone is held, also where Android itself doesn't turn. */
+    private val posing by lazy {
         object : OrientationEventListener(this) {
             override fun onOrientationChanged(degrees: Int) {
-                if (degrees == ORIENTATION_UNKNOWN) return
-                val upright = degrees < 30 || degrees > 330
-                val lying = degrees in 60..120 || degrees in 240..300
-                val landscape = turned == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                if ((landscape && lying) || (!landscape && upright)) {
-                    requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                    disable()
+                // (In between, and flat on a table, it stays what it was.)
+                when (degrees) {
+                    ORIENTATION_UNKNOWN -> {}
+                    in 65..115, in 245..295 -> pose = Pose.Lying
+                    in 0..25, in 335..359 -> pose = Pose.Upright
                 }
             }
         }
     }
 
-    override fun turn(landscape: Boolean) {
-        turned = if (landscape) {
-            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        } else {
-            ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+    override fun screen(to: Screen) {
+        requestedOrientation = when (to) {
+            // Either way up, and with Android's own turning switched off too.
+            Screen.Wide -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            Screen.Tall -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            Screen.Free -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
-        requestedOrientation = turned
-        if (turning.canDetectOrientation()) turning.enable()
     }
 
     private fun leave() {

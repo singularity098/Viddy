@@ -1,12 +1,17 @@
 package io.github.singularity098.viddy.ui
 
+import android.widget.ImageView
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.viewinterop.AndroidView
+import io.github.singularity098.viddy.AppIcon
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -43,7 +48,15 @@ fun AboutDialog(configPath: String, onDismiss: () -> Unit) {
         onDismissRequest = onDismiss,
         title = {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                Image(painterResource(R.drawable.app_logo), null, Modifier.size(72.dp))
+                // The launcher's icon in the theme's colours: the middle of
+                // its 108 dp, as launchers cut it out.
+                val icon = AppIcon.of(look.name)
+                Box(Modifier.size(72.dp).clip(RoundedCornerShape(17.dp)), Alignment.Center) {
+                    AndroidView({ ImageView(it) }, Modifier.requiredSize(108.dp), update = {
+                        it.setBackgroundResource(icon.tile)
+                        it.setImageResource(icon.bars)
+                    })
+                }
                 Text("Viddy", color = look.text)
             }
         },

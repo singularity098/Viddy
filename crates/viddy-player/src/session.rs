@@ -12,6 +12,7 @@ use std::time::Instant;
 use viddy_core::enhance::{
     self, Caps, Enhancements, Interpolation, Upscaler, INTERPOLATION_HEIGHTS,
 };
+use viddy_core::estimate;
 use viddy_core::export::{self, Container, Encode, Job, Source, VideoCodec};
 use viddy_core::online::{self, Cookies, Media, Save, Subtitle};
 use viddy_core::probe::{Probe, Stream};
@@ -38,6 +39,9 @@ struct Current {
     title: String,
     path: Option<PathBuf>,
     online_subs: Vec<Subtitle>,
+    /// Opened by a file manager, another app or the command line, not in
+    /// Viddy.
+    outside: bool,
 }
 
 /// A subtitle to choose.
@@ -86,6 +90,8 @@ pub struct Address {
     pub busy: bool,
     pub error: String,
     pub media: Option<Media>,
+    /// Given from outside Viddy.
+    outside: bool,
     cancel: Cancel,
     /// Older lookups' answers are dropped.
     number: u32,
@@ -94,6 +100,8 @@ pub struct Address {
 enum JobNews {
     Address(u32, Result<Media, String>),
     Progress(i32, f32, String),
+    /// What it says, and whether that is the last word.
+    Estimate(u32, String, bool),
     Done(i32, Result<(PathBuf, Option<String>), String>),
     #[cfg_attr(target_os = "android", allow(dead_code))]
     Caps(Caps, Option<String>),
@@ -102,8 +110,10 @@ enum JobNews {
 /// What the export dialog holds.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExportChoices {
-    /// Re-encode, with the enhancements; else only the container changes.
+    /// Re-encode; else only the container changes.
     pub encode: bool,
+    /// With the enhancements.
+    pub enhance: bool,
     /// Into `Container::ALL`, `VideoCodec::ALL`, `QUALITIES`, `HEIGHTS`.
     pub container: usize,
     pub codec: usize,
@@ -125,6 +135,18 @@ impl ExportChoices {
     }
 }
 
+/// How large the export in the dialog will be.
+#[derive(Default)]
+struct Estimate {
+    /// What it is of.
+    job: Option<Job>,
+    text: String,
+    busy: bool,
+    cancel: Cancel,
+    /// Older ones' answers are dropped.
+    number: u32,
+}
+
 pub struct Session {
     pub player: Player,
     pub settings: Settings,
@@ -141,6 +163,7 @@ pub struct Session {
     gpu: Option<String>,
     caps_known: bool,
     address: Address,
+    estimate: Estimate,
     jobs: Vec<JobInfo>,
     next_job: i32,
     workers: Vec<std::thread::JoinHandle<()>>,
@@ -208,6 +231,7 @@ impl Session {
             gpu: None,
             caps_known: true,
             address: Address::default(),
+            estimate: Estimate::default(),
             jobs: Vec::new(),
             next_job: 1,
             workers: Vec::new(),
@@ -345,9 +369,24 @@ impl Session {
             id: path.to_string_lossy().into_owned(),
             title,
             path: Some(path.to_path_buf()),
-            online_subs: Vec::new(),
+            ..Current::default()
         });
         Ok(())
+    }
+
+    /// As `open_path`, but asked for from outside Viddy.
+    pub fn open_path_outside(&mut self, path: &Path) -> Result<()> {
+        self.open_path(path)?;
+        self.from_outside();
+        Ok(())
+    }
+
+    /// What was just opened came from outside Viddy.
+    pub fn from_outside(&mut self) {
+        // (Subtitles for what is open change nothing.)
+        if let Some(c) = self.current.as_mut() {
+            c.outside |= !self.player.state().loaded;
+        }
     }
 
     /// Plays an address as it is, without looking it up.
@@ -378,6 +417,7 @@ impl Session {
             title: m.title.clone(),
             path: None,
             online_subs: m.subtitles.clone(),
+            outside: false,
         });
         Ok(())
     }
@@ -552,10 +592,18 @@ impl Session {
     pub fn upscalers(&self) -> Vec<Choice> {
         Upscaler::ALL
             .iter()
-            .map(|u| Choice {
-                label: u.label(),
-                detail: u.detail().into(),
-                enabled: true,
+            .map(|u| {
+                // (Known from the start, unlike a GPU for RIFE.)
+                let enabled = !u.computes() || !cfg!(target_os = "android");
+                Choice {
+                    label: u.label(),
+                    detail: if enabled {
+                        u.detail().into()
+                    } else {
+                        "Not on Android: it needs compute shaders, which can't draw there.".into()
+                    },
+                    enabled,
+                }
             })
             .collect()
     }
@@ -593,7 +641,7 @@ impl Session {
             .collect()
     }
 
-    /// What the AI does now, in words.
+    /// What the upscaling and the motion do now, in words.
     pub fn enhance_status(&self) -> String {
         let e = &self.settings.enhancements;
         let s = self.player.state();
@@ -643,6 +691,7 @@ impl Session {
 
     /// Looks what is behind an address; the answer comes into `address()`.
     pub fn look_up(&mut self, url: &str, cookies: Cookies) {
+        let outside = self.address.outside;
         self.forget_address();
         let number = self.address.number;
         let cancel = Cancel::default();
@@ -650,6 +699,7 @@ impl Session {
             url: url.trim().to_string(),
             cookies: cookies.clone(),
             busy: true,
+            outside,
             cancel: cancel.clone(),
             number,
             ..Address::default()
@@ -661,6 +711,11 @@ impl Session {
             let _ = tx.send(JobNews::Address(number, r));
             wake();
         });
+    }
+
+    /// The address about to be looked up was given from outside Viddy.
+    pub fn address_from_outside(&mut self) {
+        self.address.outside = true;
     }
 
     pub fn forget_address(&mut self) {
@@ -687,6 +742,9 @@ impl Session {
             m.subtitles.clear();
         }
         self.open_media(&m, v, a)?;
+        if self.address.outside {
+            self.from_outside();
+        }
         self.forget_address();
         Ok(())
     }
@@ -747,6 +805,7 @@ impl Session {
         for j in &self.jobs {
             j.cancel.cancel();
         }
+        self.forget_estimate();
         for w in self.workers.drain(..) {
             let _ = w.join();
         }
@@ -804,6 +863,7 @@ impl Session {
         let sound = !self.player.state().has_video();
         ExportChoices {
             encode: true,
+            enhance: self.settings.enhancements.enabled,
             container: if sound { 4 } else { 0 },
             codec: 0,
             quality: 1,
@@ -826,10 +886,15 @@ impl Session {
         a.zip(b)
     }
 
+    /// What changes in an export, with the enhancements or without them:
     /// "Film grain 40 · RIFE 2× · speed 1.25×".
-    pub fn export_summary(&self) -> String {
+    pub fn export_summary(&self, enhance: bool) -> String {
         let mut parts = Vec::new();
-        let e = self.settings.enhancements.summary();
+        let e = Enhancements {
+            enabled: enhance,
+            ..self.settings.enhancements
+        };
+        let e = e.summary();
         if !e.is_empty() {
             parts.push(e);
         }
@@ -846,7 +911,12 @@ impl Session {
             ));
         }
         if parts.is_empty() {
-            "None are on: the picture stays as it is.".into()
+            if enhance {
+                "None are set: the picture stays as it is."
+            } else {
+                "Left out: the picture stays as it is."
+            }
+            .into()
         } else {
             parts.join(" · ")
         }
@@ -904,30 +974,17 @@ impl Session {
         }
     }
 
-    pub fn start_export(&mut self, c: &ExportChoices) -> Result<()> {
-        if let Some(p) = self.export_problem(c) {
-            bail!(p);
-        }
-        anyhow::ensure!(!c.name.trim().is_empty(), "the file needs a name");
+    fn export_job(&self, c: &ExportChoices, output: PathBuf) -> Result<Job> {
         let cur = self.current.as_ref().context("Nothing is open")?;
-        // (Nor the name of one still being made.)
-        let (name, ext) = (c.name.trim(), c.container().ext());
-        let mut output = export::free_name(&c.dir, name, ext);
-        for n in 2.. {
-            let taken = |j: &JobInfo| j.state == JobState::Running && j.target == output;
-            if !self.jobs.iter().any(taken) {
-                break;
-            }
-            output = export::free_name(&c.dir, &format!("{name} ({n})"), ext);
-        }
         let mut enhancements = self.settings.enhancements;
+        enhancements.enabled = c.enhance;
         // (Where RIFE can't run it is left out, as in playing.)
         if enhancements.interpolation == Interpolation::Rife && !self.caps.rife {
             enhancements.interpolation = Interpolation::Off;
         }
-        let job = Job {
+        Ok(Job {
             source: cur.source.clone(),
-            output: output.clone(),
+            output,
             container: c.container(),
             encode: c.encode.then(|| Encode {
                 codec: c.codec(),
@@ -940,7 +997,97 @@ impl Session {
                 caps: self.caps,
             }),
             range: self.ab_range().filter(|_| c.range),
+        })
+    }
+
+    /// How large it will be, in words. Reckoned anew when the choices have
+    /// changed: to be asked again after a `wake`, until `estimating` ends.
+    pub fn estimate(&mut self, c: &ExportChoices) -> &str {
+        let job = match self.export_problem(c) {
+            None => self.export_job(c, PathBuf::new()).ok(),
+            Some(_) => None,
         };
+        if job != self.estimate.job {
+            self.forget_estimate();
+            if let Some(job) = job {
+                self.begin_estimate(job);
+            }
+        }
+        &self.estimate.text
+    }
+
+    pub fn estimate_text(&self) -> &str {
+        &self.estimate.text
+    }
+    pub fn estimating(&self) -> bool {
+        self.estimate.busy
+    }
+
+    /// The export dialog is closed.
+    pub fn forget_estimate(&mut self) {
+        self.estimate.cancel.cancel();
+        self.estimate = Estimate {
+            number: self.estimate.number + 1,
+            ..Estimate::default()
+        };
+    }
+
+    fn begin_estimate(&mut self, job: Job) {
+        let e = &mut self.estimate;
+        e.text = "Working out the size…".into();
+        e.busy = true;
+        e.job = Some(job.clone());
+        let (number, cancel) = (e.number, e.cancel.clone());
+        let (tx, wake) = (self.news_tx.clone(), self.wake.clone());
+        std::thread::spawn(move || {
+            // More may be changed at once: this one is for nothing then.
+            std::thread::sleep(std::time::Duration::from_millis(350));
+            if cancel.is_cancelled() {
+                return;
+            }
+            let say = |text: String, last| {
+                let _ = tx.send(JobNews::Estimate(number, text, last));
+                wake();
+            };
+            let mut last = String::new();
+            let r = estimate::estimate(&job, &cancel, |s| {
+                last = size_text(&s);
+                if !s.sure {
+                    say(format!("{last} · measuring…"), false);
+                }
+            });
+            match r {
+                Ok(()) => say(last, true),
+                Err(_) if cancel.is_cancelled() => {}
+                Err(e) => {
+                    log::warn!("no size: {e:#}");
+                    // (The guess, if there was one, is better than nothing.)
+                    if last.is_empty() {
+                        last = "The size can't be told beforehand".into();
+                    }
+                    say(last, true);
+                }
+            }
+        });
+    }
+
+    pub fn start_export(&mut self, c: &ExportChoices) -> Result<()> {
+        if let Some(p) = self.export_problem(c) {
+            bail!(p);
+        }
+        anyhow::ensure!(!c.name.trim().is_empty(), "the file needs a name");
+        // (Nor the name of one still being made.)
+        let (name, ext) = (c.name.trim(), c.container().ext());
+        let mut output = export::free_name(&c.dir, name, ext);
+        for n in 2.. {
+            let taken = |j: &JobInfo| j.state == JobState::Running && j.target == output;
+            if !self.jobs.iter().any(taken) {
+                break;
+            }
+            output = export::free_name(&c.dir, &format!("{name} ({n})"), ext);
+        }
+        let job = self.export_job(c, output.clone())?;
+        self.forget_estimate();
         if self.settings.export_dir.as_ref() != Some(&c.dir) {
             self.settings.export_dir = Some(c.dir.clone());
             self.changed();
@@ -977,7 +1124,10 @@ impl Session {
                 Event::Ended => {
                     self.note_place();
                     // (Not while something is being exported or saved.)
-                    let wanted = self.settings.close_at_end || self.close_this_time;
+                    let outside = self.current.as_ref().is_some_and(|c| c.outside);
+                    let wanted = self.close_this_time
+                        || self.settings.close_at_end
+                            && (outside || !self.settings.close_only_outside);
                     if wanted && !self.settings.repeat && !self.busy() {
                         out.push(Notice::Close);
                     }
@@ -1013,6 +1163,11 @@ impl Session {
                     }
                 }
                 JobNews::Address(..) => {}
+                JobNews::Estimate(n, text, last) if n == self.estimate.number => {
+                    self.estimate.text = text;
+                    self.estimate.busy = !last;
+                }
+                JobNews::Estimate(..) => {}
                 JobNews::Progress(id, f, text) => {
                     if let Some(j) = self.jobs.iter_mut().find(|j| j.id == id) {
                         (j.fraction, j.text) = (f, text);
@@ -1078,6 +1233,16 @@ impl Session {
         parts.retain(|p| !p.is_empty());
         parts.join(" · ")
     }
+}
+
+/// "About 120 MB (the original: 340 MB)".
+fn size_text(s: &estimate::Size) -> String {
+    let about = if s.sure { "About" } else { "Roughly" };
+    let mut out = format!("{about} {}", time::size(s.bytes));
+    if s.original > 0 {
+        out += &format!(" (the original: {})", time::size(s.original));
+    }
+    out
 }
 
 /// "25", "23.976".

@@ -61,11 +61,15 @@ export global Export {
     in property <bool> has-range;
     in-out property <bool> range;
     in property <string> range-text;
+    in-out property <bool> enhance: true;
     // "Film grain 40, RIFE 2×, speed 1.25×", or that there are none.
     in property <string> enhancements;
+    // "About 120 MB (the original: 340 MB)".
+    in property <string> estimate;
     // Why it can't be done like this.
     in property <string> problem;
     callback changed;
+    callback closed;
     callback start;
 }
 
@@ -240,7 +244,7 @@ export component ExportDialog inherits Modal {
     icon: Icons.export-line;
     card-width: 720px;
     card-height: 158px + body.preferred-height;
-    close => { Export.shown = false; }
+    close => { Export.shown = false; Export.closed(); }
     accept-key => { if Export.problem == "" { Export.start(); } }
     scroll := ScrollView {
         viewport-width: self.visible-width;
@@ -251,11 +255,11 @@ export component ExportDialog inherits Modal {
             alignment: start;
             HorizontalLayout {
                 spacing: 8px;
-                Chip { horizontal-stretch: 1; text: "Re-encode, with the enhancements"; selected: Export.encode; clicked => { Export.encode = true; Export.changed(); } }
+                Chip { horizontal-stretch: 1; text: "Re-encode"; selected: Export.encode; clicked => { Export.encode = true; Export.changed(); } }
                 Chip { horizontal-stretch: 1; text: "Change the container only"; selected: !Export.encode; clicked => { Export.encode = false; Export.changed(); } }
             }
             Text {
-                text: Export.encode ? "Makes a new video as it looks and sounds now." : "Everything is copied as it is: quick, and nothing is lost. For making an MKV into an MP4 others can play, say.";
+                text: Export.encode ? "Makes a new video: another codec, quality or size, with the enhancements or without them." : "Everything is copied as it is: quick, and nothing is lost. For making an MKV into an MP4 others can play, say.";
                 color: Theme.text-dim;
                 font-size: Theme.font-small;
                 wrap: word-wrap;
@@ -270,24 +274,28 @@ export component ExportDialog inherits Modal {
             }
             if Export.encode && !Export.sound-only: SettingRow {
                 label: "Quality";
-                Dropdown { y: (parent.height - self.height) / 2; width: 300px; height: 40px; items: Export.qualities; current: Export.quality; picked(i) => { Export.quality = i; } }
+                Dropdown { y: (parent.height - self.height) / 2; width: 300px; height: 40px; items: Export.qualities; current: Export.quality; picked(i) => { Export.quality = i; Export.changed(); } }
             }
             if Export.encode && !Export.sound-only: SettingRow {
                 label: "Size";
-                detail: "Bigger than the video, the AI upscaling (if on) does the enlarging.";
-                Dropdown { y: (parent.height - self.height) / 2; width: 300px; height: 40px; items: Export.heights; current: Export.height; picked(i) => { Export.height = i; } }
+                detail: "Bigger than the video, the upscaling (if on) does the enlarging.";
+                Dropdown { y: (parent.height - self.height) / 2; width: 300px; height: 40px; items: Export.heights; current: Export.height; picked(i) => { Export.height = i; Export.changed(); } }
             }
             if Export.encode && !Export.sound-only: SettingRow {
                 label: "Encode on the graphics card";
                 detail: "Much quicker, where it can; a little larger for the same quality.";
-                Toggle { checked: Export.hardware; toggled(v) => { Export.hardware = v; } }
+                Toggle { checked: Export.hardware; toggled(v) => { Export.hardware = v; Export.changed(); } }
             }
             if Export.has-range: SettingRow {
                 label: "Only from A to B";
                 detail: Export.range-text;
-                Toggle { checked: Export.range; toggled(v) => { Export.range = v; } }
+                Toggle { checked: Export.range; toggled(v) => { Export.range = v; Export.changed(); } }
             }
-            if Export.encode: SettingRow { label: "Enhancements"; detail: Export.enhancements; }
+            if Export.encode: SettingRow {
+                label: "With the enhancements";
+                detail: Export.enhancements;
+                Toggle { visible: !Export.sound-only; checked: Export.enhance; toggled(v) => { Export.enhance = v; Export.changed(); } }
+            }
             SettingRow {
                 label: "File";
                 HorizontalLayout {
@@ -301,7 +309,7 @@ export component ExportDialog inherits Modal {
     }
     HorizontalLayout {
         spacing: 12px;
-        Text { horizontal-stretch: 1; text: Export.problem; color: Theme.danger.brighter(40%); font-size: Theme.font-small; vertical-alignment: center; wrap: word-wrap; }
+        Text { horizontal-stretch: 1; text: Export.problem != "" ? Export.problem : Export.estimate; color: Export.problem != "" ? Theme.danger.brighter(40%) : Theme.text; font-size: Theme.font-small; vertical-alignment: center; wrap: word-wrap; }
         BigButton { text: "Export"; icon-line: Icons.export-line; primary: true; enabled: Export.problem == "" && Export.name != ""; clicked => { Export.start(); } }
     }
 }

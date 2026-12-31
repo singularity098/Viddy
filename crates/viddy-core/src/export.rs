@@ -354,6 +354,17 @@ pub fn output_size(e: &Encode, v: &VideoShape, sar: f64) -> (u32, u32) {
     (even(width), even(height))
 }
 
+/// The frames a second it comes out with, about.
+pub(crate) fn output_fps(e: &Encode, fps: f64) -> f64 {
+    let x = &e.enhancements;
+    let more = if x.enabled && x.interpolation != Default::default() {
+        x.factor as f64
+    } else {
+        1.0
+    };
+    fps.max(1.0) * more * e.speed
+}
+
 static HW: Mutex<Vec<(&'static str, bool)>> = Mutex::new(Vec::new());
 
 /// Whether an encoder works here: it encodes a few frames to find out.
@@ -457,10 +468,7 @@ fn arguments(
                     ));
                 }
                 push(&["-vf", &f.join(","), "-c:v", encoder]);
-                let mut fps = v.fps.max(1.0);
-                if e.enhancements.enabled && e.enhancements.interpolation != Default::default() {
-                    fps *= e.enhancements.factor as f64;
-                }
+                let fps = output_fps(e, v.fps);
                 let q = quality_arguments(e, encoder, size, fps);
                 push(&q.iter().map(String::as_str).collect::<Vec<_>>());
                 if e.codec == VideoCodec::Hevc
@@ -554,7 +562,12 @@ fn arguments(
     Ok(a)
 }
 
-fn quality_arguments(e: &Encode, encoder: &str, size: (u32, u32), fps: f64) -> Vec<String> {
+pub(crate) fn quality_arguments(
+    e: &Encode,
+    encoder: &str,
+    size: (u32, u32),
+    fps: f64,
+) -> Vec<String> {
     let q = e.quality.min(3);
     let crf = match e.codec {
         VideoCodec::H264 => [26, 21, 17, 12],
@@ -591,6 +604,84 @@ fn quality_arguments(e: &Encode, encoder: &str, size: (u32, u32), fps: f64) -> V
     v.into_iter().map(String::from).collect()
 }
 
+/// How a job is done here: found out before it is.
+pub(crate) struct Plan {
+    pub(crate) encoder: &'static str,
+    shader: Option<TempFile>,
+    note: Option<String>,
+}
+
+impl Plan {
+    pub(crate) fn new(job: &Job, p: &Probe) -> Result<Plan> {
+        if let (None, Some(why)) = (&job.encode, remux_problem(p, job.container)) {
+            bail!(why);
+        }
+        if job.container.audio_only()
+            && p.of("audio").next().is_none()
+            && job.source.audio.is_none()
+        {
+            bail!("there is no sound in it");
+        }
+        let mut plan = Plan {
+            encoder: "",
+            shader: None,
+            note: None,
+        };
+        let (Some(e), Some(_)) = (
+            &job.encode,
+            p.video().filter(|_| !job.container.audio_only()),
+        ) else {
+            return Ok(plan);
+        };
+        if job.container == Container::Webm && !matches!(e.codec, VideoCodec::Av1 | VideoCodec::Vp9)
+        {
+            bail!("WebM holds AV1 or VP9 video: choose one of them");
+        }
+        if job.container == Container::Mov && e.codec == VideoCodec::Vp9 {
+            bail!("MOV does not hold VP9 video: choose another");
+        }
+        let (hardware, software) = e.codec.encoders();
+        plan.encoder = hardware
+            .iter()
+            .copied()
+            .find(|n| e.hardware && encoder_works(n))
+            .unwrap_or(software);
+        log::info!("encoding {} with {}", e.codec.name(), plan.encoder);
+        if e.enhancements.active() {
+            if gpu_filters_work() {
+                let f = TempFile::new("glsl");
+                std::fs::write(&f.0, e.enhancements.export_shader())?;
+                plan.shader = Some(f);
+            } else if e.enhancements.upscaler != Upscaler::Off {
+                plan.note = Some(
+                    "Upscaling was left out: it needs FFmpeg with Vulkan, which isn't available here"
+                        .to_string(),
+                );
+            }
+        }
+        Ok(plan)
+    }
+
+    pub(crate) fn arguments(&self, job: &Job, p: &Probe, dest: &Path) -> Result<Vec<String>> {
+        let shader = self.shader.as_ref().map(|f| f.0.as_path());
+        arguments(job, p, self.encoder, shader, dest)
+    }
+}
+
+/// Playing and the interface come first: ffmpeg can take a moment longer.
+pub(crate) fn step_back(c: &mut std::process::Command) {
+    #[cfg(unix)]
+    unsafe {
+        use std::os::unix::process::CommandExt;
+        c.pre_exec(|| {
+            libc::setpriority(libc::PRIO_PROCESS, 0, 10);
+            Ok(())
+        });
+    }
+    #[cfg(not(unix))]
+    let _ = c;
+}
+
 /// Does the job. The file only gets its name once it is whole. Returns a
 /// note worth telling, if any.
 pub fn run(
@@ -600,46 +691,7 @@ pub fn run(
 ) -> Result<Option<String>> {
     let ffmpeg = tools::get().ffmpeg.context("ffmpeg was not found")?;
     let p = crate::probe::probe(&job.source)?;
-    if let (None, Some(why)) = (&job.encode, remux_problem(&p, job.container)) {
-        bail!(why);
-    }
-    if job.container.audio_only() && p.of("audio").next().is_none() && job.source.audio.is_none() {
-        bail!("there is no sound in it");
-    }
-    let mut encoder = "";
-    let mut note = None;
-    let mut shader_file = None;
-    if let (Some(e), Some(_)) = (
-        &job.encode,
-        p.video().filter(|_| !job.container.audio_only()),
-    ) {
-        if job.container == Container::Webm && !matches!(e.codec, VideoCodec::Av1 | VideoCodec::Vp9)
-        {
-            bail!("WebM holds AV1 or VP9 video: choose one of them");
-        }
-        if job.container == Container::Mov && e.codec == VideoCodec::Vp9 {
-            bail!("MOV does not hold VP9 video: choose another");
-        }
-        let (hardware, software) = e.codec.encoders();
-        encoder = hardware
-            .iter()
-            .copied()
-            .find(|n| e.hardware && encoder_works(n))
-            .unwrap_or(software);
-        log::info!("encoding {} with {encoder}", e.codec.name());
-        if e.enhancements.active() {
-            if gpu_filters_work() {
-                let f = TempFile::new("glsl");
-                std::fs::write(&f.0, e.enhancements.export_shader())?;
-                shader_file = Some(f);
-            } else if e.enhancements.upscaler != Upscaler::Off {
-                note = Some(
-                    "AI upscaling was left out: it needs FFmpeg with Vulkan, which isn't available here"
-                        .to_string(),
-                );
-            }
-        }
-    }
+    let plan = Plan::new(job, &p)?;
     // (With our number: another Viddy may be making a file of this name.)
     let part = job.output.with_file_name(format!(
         ".{}.{}.part",
@@ -650,13 +702,7 @@ pub fn run(
         std::process::id()
     ));
     let guard = TempFile(part.clone());
-    let args = arguments(
-        job,
-        &p,
-        encoder,
-        shader_file.as_ref().map(|f| f.0.as_path()),
-        &part,
-    )?;
+    let args = plan.arguments(job, &p, &part)?;
     let mut c = ffmpeg.command();
     c.args([
         "-hide_banner",
@@ -670,15 +716,7 @@ pub fn run(
     ]);
     c.args(&args);
     log::debug!("ffmpeg {}", args.join(" "));
-    // Playing and the interface come first: this can take a moment longer.
-    #[cfg(unix)]
-    unsafe {
-        use std::os::unix::process::CommandExt;
-        c.pre_exec(|| {
-            libc::setpriority(libc::PRIO_PROCESS, 0, 10);
-            Ok(())
-        });
-    }
+    step_back(&mut c);
     let speed = job.encode.as_ref().map_or(1.0, |e| e.speed);
     let total = job.range.map_or(p.duration, |(a, b)| b - a) / speed;
     let mut now = Progress {
@@ -707,11 +745,11 @@ pub fn run(
     anyhow::ensure!(done.ok, "{}", process::reason(&done.errors));
     std::fs::rename(&part, &job.output)?;
     drop(guard);
-    Ok(note)
+    Ok(plan.note)
 }
 
 /// A file of ours, gone when this is.
-struct TempFile(PathBuf);
+pub(crate) struct TempFile(PathBuf);
 
 impl TempFile {
     fn new(ext: &str) -> TempFile {
@@ -756,6 +794,7 @@ mod tests {
                 s(2, "subtitle", "subrip"),
                 s(3, "subtitle", "hdmv_pgs_subtitle"),
             ],
+            ..Probe::default()
         }
     }
 
@@ -781,6 +820,7 @@ mod tests {
             caps: Caps {
                 filters: true,
                 rife: true,
+                compute: true,
             },
         }
     }

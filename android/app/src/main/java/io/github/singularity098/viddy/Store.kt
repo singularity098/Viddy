@@ -5,6 +5,7 @@ import android.media.MediaScannerConnection
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
 import android.widget.Toast
@@ -49,6 +50,10 @@ class Store(private val context: Context) : Listener {
     val address: StateFlow<AddressState?> = _address
     private val _settings = MutableStateFlow<SettingsState?>(null)
     val settings: StateFlow<SettingsState?> = _settings
+
+    /** How large the export would come out, in words. */
+    private val _estimate = MutableStateFlow("")
+    val estimate: StateFlow<String> = _estimate
 
     /** yt-dlp and FFmpeg are unpacked. */
     private val _helpers = MutableStateFlow(false)
@@ -150,7 +155,16 @@ class Store(private val context: Context) : Listener {
             height = h
             engine?.setSurfaceSize(w, h)
         }
+        // Frames on their way are still of the old size: drawn again until
+        // none is left (paused, nothing else would).
+        main.removeCallbacksAndMessages(redraws)
+        val soon = SystemClock.uptimeMillis()
+        listOf(40L, 120L, 250L, 500L, 1000L, 2000L).forEachIndexed { i, ms ->
+            main.postAtTime({ send { redraw(i.toUInt()) } }, redraws, soon + ms)
+        }
     }
+
+    private val redraws = Any()
 
     // ------------------------------------------------- from the engine
 
@@ -177,6 +191,10 @@ class Store(private val context: Context) : Listener {
 
     override fun address(state: AddressState) {
         _address.value = state
+    }
+
+    override fun estimate(text: String) {
+        _estimate.value = text
     }
 
     override fun settings(state: SettingsState) {

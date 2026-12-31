@@ -6,7 +6,8 @@
 // What the window shows in its base state is black at 50%; what slides or
 // pops over it (the file browser, settings, menus) is black at 95%.
 
-// A theme: a fixed look picked by name in Settings. Iris is the default.
+// A theme: a fixed look picked by name in Settings. Azure, in the
+// blues of the icon, is the default.
 // The names are stored in settings.json: never rename one.
 export struct ThemeLook {
     name: string,
@@ -34,6 +35,7 @@ export global Theme {
 
     // Colours light enough to read over the dark background.
     out property <[ThemeLook]> looks: [
+        { name: "Azure", paint-a: #5468ff, paint-b: #2b8cff, paint-c: #5dffe0, accent: #8cc4ff, text: #e0e8f4, text-dim: #8290a6, scanlines: false },
         { name: "Iris", paint-a: #7278fe, paint-b: #c688d6, paint-c: #a85eea, accent: #ffffff, text: #e6e6ea, text-dim: #8a8a94, scanlines: false },
         { name: "Ember", paint-a: #ffb36b, paint-b: #ff6a3d, paint-c: #e0336f, accent: #ffb36b, text: #f0e2d8, text-dim: #9c8a80, scanlines: false },
         { name: "Abyss", paint-a: #7ff5e0, paint-b: #2ec8e8, paint-c: #3a7bff, accent: #7ff5e0, text: #d8eaf0, text-dim: #7f99a5, scanlines: false },
@@ -47,9 +49,11 @@ export global Theme {
         { name: "Oxide", paint-a: #f0a46c, paint-b: #c8693c, paint-c: #4fc2a6, accent: #f0a46c, text: #eee2d8, text-dim: #978a80, scanlines: false },
     ];
     out property <[string]> names: [
-        "Iris", "Ember", "Abyss", "Phosphor", "Synthwave", "Gold Leaf", "Aurora",
-        "Blood Moon", "Glacier", "Graphite", "Oxide",
+        "Azure", "Iris", "Ember", "Abyss", "Phosphor", "Synthwave", "Gold Leaf",
+        "Aurora", "Blood Moon", "Glacier", "Graphite", "Oxide",
     ];
+    // Viddy's icon in the theme's colours (from Rust).
+    in property <image> icon: @image-url("../../../assets/viddy-icon.svg");
     property <ThemeLook> look: root.looks[max(0, min(root.looks.length - 1, root.index))];
 
     // ---------------------------------------------------------- the theme

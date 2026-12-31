@@ -11,16 +11,21 @@ import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -49,11 +54,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
@@ -71,15 +76,20 @@ import kotlinx.coroutines.delay
 private enum class Sheet { Subtitles, Enhance, Speed }
 
 /**
- * The video, with what plays it below; or, [full], over it: there a tap
- * brings the controls and they go again by themselves.
+ * The video, over the whole window, black around it. A tap brings the
+ * controls, black too, and they go again by themselves while it plays; for
+ * music, or with nothing open, they stay.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PlayerScreen(
     store: Store,
     now: NowState?,
     jobs: List<JobRow>,
+    /** On its side, for a wide video. */
     full: Boolean,
+    /** There is something to go fullscreen for. */
+    canTurn: Boolean,
     modifier: Modifier,
     onBrowser: () -> Unit,
     onSettings: () -> Unit,
@@ -88,111 +98,115 @@ fun PlayerScreen(
     onFullscreen: () -> Unit,
     onSubtitleFile: () -> Unit,
     onShare: (String) -> Unit,
+    /** Told whether the controls show. */
+    onControls: (Boolean) -> Unit,
 ) {
     val open = now != null && now.state != PlayState.CLOSED
     val playing = now?.state == PlayState.PLAYING
+    val music = open && now?.hasVideo == false && !now.buffering
+    val watching = open && !music
     var sheet by rememberSaveable { mutableStateOf<Sheet?>(null) }
-    var controls by remember { mutableStateOf(true) }
+    var wanted by remember { mutableStateOf(false) }
     // Counts touches of the controls: each keeps them a while longer.
     var touched by remember { mutableIntStateOf(0) }
-    LaunchedEffect(full, controls, touched, playing, sheet) {
-        if (full && controls && playing && sheet == null) {
+    var dragging by remember { mutableStateOf(false) }
+    // A video starts without them; paused, they are there.
+    LaunchedEffect(now?.path, now?.title) { wanted = false }
+    LaunchedEffect(now?.state) { if (now?.state == PlayState.PAUSED) wanted = true }
+    LaunchedEffect(wanted, touched, playing, sheet, dragging) {
+        if (wanted && playing && sheet == null && !dragging) {
             delay(3500)
-            controls = false
+            wanted = false
         }
     }
-    LaunchedEffect(full) { controls = true }
+    val controls = !watching || wanted
+    LaunchedEffect(controls) { onControls(controls) }
     val broken by store.broken.collectAsStateWithLifecycle()
-    val isFull by rememberUpdatedState(full)
+    val isWatching by rememberUpdatedState(watching)
+    val turns by rememberUpdatedState(canTurn)
+    val black = if (open) Modifier.background(Color.Black) else Modifier
+    // (Between the buttons, a tap is no tap on the video.)
+    val bar = black.pointerInput(Unit) { detectTapGestures { touched++ } }
 
-    val top = @Composable { title: Boolean ->
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onBrowser) { Icon(ViddyIcons.Folder, "File browser") }
-            Column(Modifier.weight(1f)) {
-                if (title && open) TitleLines(now)
+    BoxWithConstraints(
+        modifier
+            .then(black)
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onDoubleTap = { at ->
+                        val third = size.width / 3
+                        when {
+                            at.x < third -> store.send { seekBy(-10.0) }
+                            at.x > 2 * third -> store.send { seekBy(10.0) }
+                            turns -> onFullscreen()
+                        }
+                    },
+                    onTap = { if (isWatching) wanted = !wanted else store.send { playPause() } },
+                )
             }
-            IconButton(onClick = onAddress) { Icon(ViddyIcons.Globe, "Open an address") }
-            if (open) IconButton(onClick = { store.send { stop() } }) { Icon(ViddyIcons.Close, "Close the video") }
-            IconButton(onClick = onSettings) { Icon(ViddyIcons.Gear, "Settings") }
-        }
-    }
-    val below = @Composable {
-        Controls(
-            store, now, full,
-            onTouched = { touched++ },
-            onSheet = { sheet = it },
-            onExport = onExport,
-            onFullscreen = onFullscreen,
-        )
-    }
-
-    Column(modifier) {
-        if (!full) Box(Modifier.statusBarsPadding()) { top(false) }
-        Box(
-            Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .background(if (open) Color.Black else Color.Transparent)
-                .pointerInput(Unit) {
-                    detectTapGestures(
-                        onDoubleTap = { at ->
-                            val third = size.width / 3
-                            when {
-                                at.x < third -> store.send { seekBy(-10.0) }
-                                at.x > 2 * third -> store.send { seekBy(10.0) }
-                                else -> onFullscreen()
-                            }
-                        },
-                        onTap = { if (isFull) controls = !controls else store.send { playPause() } },
-                    )
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            VideoSurface(store)
-            when {
-                broken != null -> Cover {
-                    EmptyMessage(ViddyIcons.Info, "Viddy can't play", broken.orEmpty())
+            .semantics {
+                if (watching) onClick(if (wanted) "Hide the controls" else "Show the controls") {
+                    wanted = !wanted
+                    true
                 }
-                !open -> Cover {
-                    EmptyMessage(ViddyIcons.Film, "Nothing is open", "Choose a video from your folders, or give the address of one online.") {
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        // A phone on its side: little height, much width.
+        val low = maxHeight < 500.dp
+        val oneRow = maxWidth >= 600.dp
+        // Always of the window's size: as the controls come and go, the
+        // picture stays where it is.
+        VideoSurface(store)
+        if (!watching) Box(Modifier.fillMaxSize().background(if (open) Color.Black else ViddyBackground))
+        Column(Modifier.fillMaxSize()) {
+            // (Where the system's bars go, also while they are hidden: the
+            // buttons don't jump.)
+            val above = if (full) WindowInsets.displayCutout else WindowInsets.statusBarsIgnoringVisibility.union(WindowInsets.displayCutout)
+            val beneath = WindowInsets.navigationBarsIgnoringVisibility.union(WindowInsets.displayCutout)
+            AnimatedVisibility(controls, enter = fadeIn(), exit = fadeOut()) {
+                Row(
+                    bar
+                        .windowInsetsPadding(above.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = onBrowser) { Icon(ViddyIcons.Folder, "File browser") }
+                    Column(Modifier.weight(1f)) { if (low && open) TitleLines(now) }
+                    if (open) IconButton(onClick = { store.send { stop() } }) { Icon(ViddyIcons.Close, "Close the video") }
+                    IconButton(onClick = onSettings) { Icon(ViddyIcons.Gear, "Settings") }
+                }
+            }
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                when {
+                    broken != null -> EmptyMessage(ViddyIcons.Info, "Viddy can't play", broken.orEmpty())
+                    !open -> EmptyMessage(ViddyIcons.Film, "Nothing is open", "Choose a video from your folders, or give the address of one online.") {
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Button(onClick = onBrowser) { Text("Your videos") }
                             OutlinedButton(onClick = onAddress) { Text("An address") }
                         }
                     }
-                }
-                now?.hasVideo == false && !now.buffering -> Cover {
-                    PaintedIcon(ViddyIcons.Note, Modifier.size(96.dp))
+                    music -> PaintedIcon(ViddyIcons.Note, Modifier.size(96.dp))
                 }
             }
-            if (now?.buffering == true) CircularProgressIndicator(color = LocalLook.current.paintB)
-            androidx.compose.animation.AnimatedVisibility(full && controls, enter = fadeIn(), exit = fadeOut()) {
-                Column(
-                    Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                0f to Color.Black.copy(alpha = 0.7f), 0.3f to Color.Transparent,
-                                0.45f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.85f),
-                            )
-                        )
-                        .windowInsetsPadding(WindowInsets.displayCutout),
-                    verticalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    top(true)
-                    below()
+            AnimatedVisibility(controls, enter = fadeIn(), exit = fadeOut()) {
+                Column(bar.windowInsetsPadding(beneath.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))) {
+                    Jobs(store, jobs, onShare)
+                    if (open) Controls(
+                        store, now, full, canTurn,
+                        title = !low,
+                        oneRow = oneRow,
+                        onTouched = { touched++ },
+                        onDragging = { dragging = it },
+                        onSheet = { sheet = it },
+                        onExport = onExport,
+                        onFullscreen = onFullscreen,
+                    )
                 }
             }
         }
-        if (!full) {
-            Column(Modifier.navigationBarsPadding()) {
-                Jobs(store, jobs, onShare)
-                if (open) below()
-            }
-        }
+        if (now?.buffering == true) CircularProgressIndicator(color = LocalLook.current.paintB)
     }
 
     when (sheet) {
@@ -201,12 +215,6 @@ fun PlayerScreen(
         Sheet.Speed -> SpeedSheet(store, now, onClose = { sheet = null })
         null -> {}
     }
-}
-
-/** Over the (black) surface. */
-@Composable
-private fun Cover(content: @Composable () -> Unit) {
-    Box(Modifier.fillMaxSize().background(ViddyBackground), contentAlignment = Alignment.Center) { content() }
 }
 
 /** Where mpv draws. */
@@ -251,24 +259,30 @@ private fun Controls(
     store: Store,
     now: NowState?,
     full: Boolean,
+    canTurn: Boolean,
+    /** What plays is named here (else above). */
+    title: Boolean,
+    /** Wide enough for every button beside the others. */
+    oneRow: Boolean,
     onTouched: () -> Unit,
+    onDragging: (Boolean) -> Unit,
     onSheet: (Sheet) -> Unit,
     onExport: () -> Unit,
     onFullscreen: () -> Unit,
 ) {
     val look = LocalLook.current
-    val dim = if (full) look.text else MaterialTheme.colorScheme.onSurfaceVariant
+    val dim = MaterialTheme.colorScheme.onSurfaceVariant
     fun act(f: io.github.singularity098.viddy.core.Engine.() -> Unit) {
         onTouched()
         store.send(f)
     }
-    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = if (full) 0.dp else 10.dp, bottom = 8.dp)) {
-        if (!full) TitleLines(now)
-        Timeline(store, now, onTouched)
+    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = if (title) 10.dp else 0.dp, bottom = 8.dp)) {
+        if (title) TitleLines(now)
+        Timeline(store, now, onTouched, onDragging)
 
         val transport = @Composable {
             Row(
-                (if (full) Modifier.widthIn(max = 400.dp) else Modifier).fillMaxWidth(),
+                Modifier.widthIn(max = 400.dp).fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -282,7 +296,7 @@ private fun Controls(
                 Small(ViddyIcons.Previous, "The video before") { act { previous() } }
                 Small(ViddyIcons.FramePrev, "One frame back") { act { stepFrame(true) } }
                 PaintedCircle(
-                    if (full) 54.dp else 64.dp,
+                    if (oneRow) 54.dp else 64.dp,
                     onClick = { act { playPause() } },
                     onClickLabel = if (now?.state == PlayState.PLAYING) "Pause" else "Play",
                 ) {
@@ -299,19 +313,19 @@ private fun Controls(
         }
         val tools = @Composable {
             Row(
-                if (full) Modifier else Modifier.fillMaxWidth().padding(top = 6.dp),
+                if (oneRow) Modifier else Modifier.widthIn(max = 400.dp).fillMaxWidth().padding(top = 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Tool(ViddyIcons.Subs, "Subtitles and sound", (now?.subtitle ?: -1) >= 0, dim) { onSheet(Sheet.Subtitles) }
                 Tool(ViddyIcons.Enhance, "Enhancements", now?.enhanced == true, dim) { onSheet(Sheet.Enhance) }
                 Tool(ViddyIcons.Speed, "Speed and pitch", now?.speed != 1.0 || now.pitch != 0, dim) { onSheet(Sheet.Speed) }
                 Tool(ViddyIcons.Export, "Export", false, dim, onExport)
-                if (now?.hasVideo == true) {
-                    Tool(if (full) ViddyIcons.FullscreenExit else ViddyIcons.Fullscreen, "Fullscreen", false, dim, onFullscreen)
+                if (canTurn) {
+                    Tool(if (full) ViddyIcons.FullscreenExit else ViddyIcons.Fullscreen, if (full) "Leave fullscreen" else "Fullscreen", false, dim, onFullscreen)
                 }
             }
         }
-        if (full) {
+        if (oneRow) {
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -321,8 +335,10 @@ private fun Controls(
                 tools()
             }
         } else {
-            transport()
-            tools()
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                transport()
+                tools()
+            }
         }
     }
 }
@@ -339,7 +355,7 @@ private fun Tool(icon: ImageVector, label: String, on: Boolean, dim: Color, onCl
 
 /** The position, with A and B marked. */
 @Composable
-private fun Timeline(store: Store, now: NowState?, onTouched: () -> Unit) {
+private fun Timeline(store: Store, now: NowState?, onTouched: () -> Unit, onDragging: (Boolean) -> Unit) {
     val look = LocalLook.current
     var dragging by remember { mutableStateOf<Float?>(null) }
     val length = now?.duration ?: 0.0
@@ -349,12 +365,14 @@ private fun Timeline(store: Store, now: NowState?, onTouched: () -> Unit) {
         value = at,
         onValueChange = {
             dragging = it
+            onDragging(true)
             onTouched()
             store.send { seekRoughly(it * length) }
         },
         onValueChangeFinished = {
             dragging?.let { f -> store.send { seek(f * length) } }
             dragging = null
+            onDragging(false)
         },
         enabled = now?.seekable == true,
         colors = SliderDefaults.colors(

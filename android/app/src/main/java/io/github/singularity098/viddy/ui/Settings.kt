@@ -150,6 +150,11 @@ fun SettingsScreen(
                     store.send { setFlag("close-at-end", it) }
                 }
             }
+            if (s.closeAtEnd) item {
+                SwitchRow("Only if opened from outside", "Closes after a video another app opened, not one picked in Viddy.", s.closeOnlyOutside) {
+                    store.send { setFlag("close-only-outside", it) }
+                }
+            }
             item {
                 SwitchRow("Play on in the background", "A video's sound goes on with another app in front, or the screen off. Music always does.", s.background) {
                     store.send { setFlag("background", it) }

@@ -1,15 +1,15 @@
 # Viddy
 
 A video player that makes videos look better while they play: film grain,
-sharpening, colours, AI upscaling and smoother motion, for files and for
+sharpening, colours, upscaling and smoother motion, for files and for
 online videos alike. For Linux and Android, and built so that a VR version
 can follow. By [Lunar Magma](https://github.com/singularity098).
 
 ![Viddy playing a video](docs/screenshot.png)
 
-| Effects | AI | An online video |
+| Effects | Upscaling and motion | An online video |
 | --- | --- | --- |
-| ![The effects and their sliders](docs/effects.png) | ![Upscaling and motion](docs/ai.png) | ![The formats found at an address](docs/address.png) |
+| ![The effects and their sliders](docs/effects.png) | ![Upscaling and motion](docs/upscaling.png) | ![The formats found at an address](docs/address.png) |
 
 ## Get it
 
@@ -27,8 +27,9 @@ mpv, FFmpeg and yt-dlp are inside both packages.
 ## What it does
 
 - **Plays** what FFmpeg does: MKV, MP4, WebM, MOV, AVI, WMV, FLV, MPEG, TS,
-  VOB, raw H.264/H.265/AV1 and many more, and sound files too. Decoding is
-  done by the graphics card where it can (VA-API and NVDEC, MediaCodec).
+  VOB, RealMedia, Ogg, MXF, Bink, GIF, raw H.264/H.265/H.266/AV1 and more (64
+  file name endings, listed in `crates/viddy-core/src/formats.rs`), and sound
+  files too. On Linux each has a type and one of 27 icons. Decoding is done by the graphics card where it can (VA-API and NVDEC, MediaCodec).
 - **File browser** from the left edge: your folders, a filter, a search below
   the folder.
 - **Subtitles**: a button lists all there are (in the file, beside it, online,
@@ -36,19 +37,25 @@ mpv, FFmpeg and yt-dlp are inside both packages.
 - **Enhancements**, changed while the video plays:
   - *Effects*: film grain, sharpening, hue, brightness, contrast, saturation,
     gamma, removal of colour bands, crop.
-  - *AI*: upscaling (ArtCNN, FSRCNNX, Anime4K, and AMD's FSR 1, which is not
-    AI but very quick), and more frames a second (RIFE, or FFmpeg's motion
-    estimation).
+  - *Upscaling & motion*: upscaling (the neural networks ArtCNN, FSRCNNX and
+    Anime4K, or AMD's FSR 1, which is none but very quick), and more frames a
+    second (RIFE, a neural network too, or FFmpeg's motion estimation).
 - **Speed** of picture and sound, and the **pitch** of the sound by semitones.
-- **A/B repeat**: the button sets A, then B, then ends it.
+- **A/B repeat**: the button sets A, then B, then ends it. It goes round
+  without a pause, however long the clip. (Online videos, and files without an
+  index, as .ts, .mts, .mpg and raw streams, still take a moment at each turn.)
 - **Frame by frame**, forwards and backwards.
 - **Online videos** (*Open an address*): shows the formats, sound tracks and
   subtitles at an address; then either streams one, with every enhancement and
   nothing written to disk, or saves it.
-- **Export**: re-encodes the video as it looks and sounds now, enhancements
-  included, or only changes the container (MKV to MP4, say) without
-  re-encoding. All of it, or from A to B.
-- **Close at the end** of the video: in Settings, or `viddy --close-at-end`.
+- **Export**: re-encodes the video as it looks and sounds now, with the
+  enhancements or without, or only changes the container (MKV to MP4, say)
+  without re-encoding. All of it, or from A to B. The size it will come out at
+  is estimated for the settings chosen, by encoding short samples.
+- **Close at the end** of the video: in Settings, or `viddy --close-at-end`;
+  always, or only if the video was opened from outside Viddy (a file manager,
+  the command line, another app).
+- **Themes**, twelve of them. The app's icon takes the theme's colours too.
 
 ### Keys (desktop)
 
@@ -67,8 +74,14 @@ mpv, FFmpeg and yt-dlp are inside both packages.
 | Ctrl+O, Ctrl+U, Ctrl+E | open a file, open an address, export |
 | Ctrl+, | settings |
 
-On Android: double-tap the left or right third for 10 seconds back or on, the
-middle for fullscreen; swipe from the sides for the browser and the settings.
+### Touch (Android)
+
+A video fills the screen, black around it. The controls are hidden while it
+plays: tap for them, and they go again by themselves. Turn the phone on its
+side and a wide video goes fullscreen (also with Android's own turning
+switched off); turn it upright and it goes back. The button does the same.
+Double-tap the left or right third for 10 seconds back or on, the middle for
+fullscreen; swipe from the sides for the browser and the settings.
 
 ## Online videos
 
@@ -93,7 +106,7 @@ that is one more `Resolver` in `crates/viddy-core/src/online.rs`.
 
 Save only what you have the right to.
 
-## About the AI
+## About upscaling and motion
 
 RIFE needs a graphics card with Vulkan, and a good one: it works out whole
 pictures between the video's. If it stutters, let it work on a smaller picture
@@ -115,7 +128,11 @@ The desktop and Android versions do the same, except:
 | --- | --- | --- | --- |
 | RIFE | playing and exporting | no | the model is too slow for phones so far |
 | Motion estimation | playing and exporting | exporting | the player's FFmpeg there has no filters, and phones are too slow for it live |
-| AI upscaling in exports | yes | no | the FFmpeg there can't use the graphics chip for it |
+| Upscaling in exports | yes | no | the FFmpeg there can't use the graphics chip for it |
+| ArtCNN | yes | no | it is made of compute shaders, which can't draw pictures in the OpenGL ES of phones; FSRCNNX and Anime4K do much the same |
+| Icons for file types | yes | no | an Android app can only offer to open files, not give them icons |
+| The icon in the theme's colours | window, taskbar, and the menu if installed for you alone | launcher; it changes once Viddy is out of sight | |
+| Controls while playing | below the video, hidden in fullscreen | hidden until a tap | a phone's screen is small |
 | Cookies | from Firefox | from a `cookies.txt` file | Android keeps apps out of each other's data |
 | Your own resolvers | yes | no | Android runs no programs from an app's folders |
 | Volume | in the window | the phone's keys | |

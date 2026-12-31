@@ -164,6 +164,7 @@ pub struct SettingsState {
     pub show_all: bool,
     pub resume: bool,
     pub close_at_end: bool,
+    pub close_only_outside: bool,
     pub hardware: bool,
     pub background: bool,
     pub theme: String,
@@ -210,13 +211,16 @@ pub struct ExportOptions {
     pub heights: Vec<String>,
     /// "0:10 to 0:25", or "" without A and B.
     pub range: String,
-    pub enhancements: String,
+    /// What changes with the enhancements, and without.
+    pub with_enhancements: String,
+    pub without_enhancements: String,
     pub pick: ExportPick,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct ExportPick {
     pub encode: bool,
+    pub enhance: bool,
     pub container: u32,
     pub codec: u32,
     pub quality: u32,
@@ -231,6 +235,7 @@ impl ExportPick {
     fn choices(&self) -> ExportChoices {
         ExportChoices {
             encode: self.encode,
+            enhance: self.enhance,
             container: self.container as usize,
             codec: self.codec as usize,
             quality: self.quality as usize,
@@ -257,6 +262,8 @@ pub trait Listener: Send + Sync {
     fn jobs(&self, rows: Vec<JobRow>);
     fn address(&self, state: AddressState);
     fn settings(&self, state: SettingsState);
+    /// How large the export in the dialog will be, in words.
+    fn estimate(&self, text: String);
     fn toast(&self, text: String, error: bool);
     /// The video has ended, and the app is to close then.
     fn close(&self);
@@ -269,6 +276,7 @@ struct Sent {
     jobs: Option<Vec<JobRow>>,
     address: Option<AddressState>,
     settings: Option<SettingsState>,
+    estimate: Option<String>,
 }
 
 struct Inner {
@@ -463,6 +471,14 @@ impl Engine {
         let _ = (w, h);
     }
 
+    /// Draws once more; `turn` counts up from 0, to an even number of times.
+    pub fn redraw(&self, turn: u32) {
+        #[cfg(target_os = "android")]
+        self.with(|s| s.player.redraw(turn));
+        #[cfg(not(target_os = "android"))]
+        let _ = turn;
+    }
+
     pub fn set_refresh_rate(&self, hz: f64) {
         self.with(|s| s.player.set_refresh_rate(hz));
     }
@@ -506,9 +522,19 @@ impl Engine {
         self.attempt(|s| s.open_path(Path::new(&path)));
     }
 
+    /// As `open`, for another app.
+    pub fn open_outside(&self, path: String) {
+        self.attempt(|s| s.open_path_outside(Path::new(&path)));
+    }
+
     /// Something other apps hand over that is no file we can read by path.
-    pub fn open_stream(&self, url: String, title: String) {
-        self.with(|s| s.open_url(&url, &title));
+    pub fn open_stream(&self, url: String, title: String, outside: bool) {
+        self.with(|s| {
+            s.open_url(&url, &title);
+            if outside {
+                s.from_outside();
+            }
+        });
     }
 
     pub fn next(&self) {
@@ -622,6 +648,10 @@ impl Engine {
         };
         self.with(|s| s.look_up(&url, c));
     }
+    /// The address looked up next was shared by another app.
+    pub fn address_from_outside(&self) {
+        self.with(|s| s.address_from_outside());
+    }
     pub fn forget_address(&self) {
         self.with(|s| s.forget_address());
     }
@@ -657,9 +687,11 @@ impl Engine {
             range: s.ab_range().map_or(String::new(), |(a, b)| {
                 format!("{} to {}", time::clock(a), time::clock(b))
             }),
-            enhancements: s.export_summary(),
+            with_enhancements: s.export_summary(true),
+            without_enhancements: s.export_summary(false),
             pick: ExportPick {
                 encode: c.encode,
+                enhance: c.enhance,
                 container: c.container as u32,
                 codec: c.codec as u32,
                 quality: c.quality as u32,
@@ -677,6 +709,17 @@ impl Engine {
         let inner = lock(&self.inner);
         let p = inner.session.export_problem(&pick.choices());
         p.unwrap_or_default()
+    }
+
+    /// Asks how large it will be: the answer comes to the listener.
+    pub fn estimate_export(&self, pick: ExportPick) {
+        self.with(|s| {
+            s.estimate(&pick.choices());
+        });
+    }
+    /// The export dialog is closed.
+    pub fn forget_estimate(&self) {
+        self.with(|s| s.forget_estimate());
     }
 
     /// False (and a message) when it can't.
@@ -701,6 +744,7 @@ impl Engine {
                 "show-all" => s.settings.show_all_files = v,
                 "resume" => s.settings.resume = v,
                 "close-at-end" => s.settings.close_at_end = v,
+                "close-only-outside" => s.settings.close_only_outside = v,
                 "hardware" => {
                     s.settings.hardware_decoding = v;
                     s.player.set_hardware_decoding(v);
@@ -852,6 +896,7 @@ impl Inner {
         push!(jobs, self.jobs());
         push!(address, self.address());
         push!(settings, self.settings());
+        push!(estimate, self.session.estimate_text().to_string());
     }
 
     fn now(&self) -> NowState {
@@ -1014,6 +1059,7 @@ impl Inner {
             show_all: s.show_all_files,
             resume: s.resume,
             close_at_end: s.close_at_end,
+            close_only_outside: s.close_only_outside,
             hardware: s.hardware_decoding,
             background: s.play_in_background,
             theme: s.theme.clone(),

@@ -19,12 +19,17 @@ pub struct Stream {
     pub ten_bit: bool,
     /// A cover picture, not a video.
     pub cover: bool,
+    /// Bits a second, 0 when not told.
+    pub bit_rate: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Probe {
     pub duration: f64,
     pub format: String,
+    /// Bytes, and bits a second: 0 when not told.
+    pub size: u64,
+    pub bit_rate: f64,
     pub streams: Vec<Stream>,
 }
 
@@ -81,6 +86,7 @@ fn parse(v: &Value) -> Result<Probe> {
             .filter(|r| r.is_finite() && *r > 0.0)
             .unwrap_or(0.0)
     };
+    let number = |v: &Value| -> f64 { v.as_str().and_then(|t| t.parse().ok()).unwrap_or(0.0) };
     let streams = v["streams"]
         .as_array()
         .context("ffprobe found nothing in it")?
@@ -101,13 +107,13 @@ fn parse(v: &Value) -> Result<Probe> {
                 .as_str()
                 .is_some_and(|p| p.contains("10") || p.contains("12")),
             cover: s["disposition"]["attached_pic"].as_i64() == Some(1),
+            bit_rate: number(&s["bit_rate"]),
         })
         .collect();
     Ok(Probe {
-        duration: v["format"]["duration"]
-            .as_str()
-            .and_then(|d| d.parse().ok())
-            .unwrap_or(0.0),
+        duration: number(&v["format"]["duration"]),
+        size: number(&v["format"]["size"]) as u64,
+        bit_rate: number(&v["format"]["bit_rate"]),
         format: v["format"]["format_name"].as_str().unwrap_or("").into(),
         streams,
     })
@@ -118,7 +124,7 @@ mod tests {
     #[test]
     fn reads_ffprobe() {
         let p = super::parse(&serde_json::json!({
-            "format": {"duration": "12.5", "format_name": "matroska,webm"},
+            "format": {"duration": "12.5", "size": "2000", "format_name": "matroska,webm"},
             "streams": [
                 {"index": 0, "codec_type": "video", "codec_name": "hevc", "width": 720, "height": 576,
                  "avg_frame_rate": "24000/1001", "sample_aspect_ratio": "16:15", "pix_fmt": "yuv420p10le"},
@@ -131,6 +137,6 @@ mod tests {
         let v = p.video().unwrap();
         assert!((v.fps - 23.976).abs() < 0.001 && v.ten_bit && v.sar > 1.06);
         assert_eq!(p.of("audio").count(), 1);
-        assert_eq!(p.duration, 12.5);
+        assert_eq!((p.duration, p.size), (12.5, 2000));
     }
 }
