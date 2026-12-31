@@ -355,6 +355,15 @@ private fun TitleLines(now: NowState?, dim: Color) {
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
     )
+    if (!now?.workedOut.isNullOrEmpty()) {
+        Text(
+            now?.workedOut.orEmpty(),
+            style = MaterialTheme.typography.bodySmall,
+            color = LocalLook.current.accent,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
 }
 
 @Composable

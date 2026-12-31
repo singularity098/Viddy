@@ -381,8 +381,8 @@ impl App {
         }));
         on!(app, e, on_set_factor, |a, n: i32| a
             .enhance(|e| e.factor = n as u32));
-        on!(app, e, on_set_half, |a, v: bool| a
-            .enhance(|e| e.rife_half = v));
+        on!(app, e, on_set_full, |a, v: bool| a
+            .enhance(|e| e.rife_full = v));
         on!(app, e, on_set_height, |a, i: i32| a.enhance(|e| {
             e.interpolation_height = INTERPOLATION_HEIGHTS[i.max(0) as usize]
         }));
@@ -716,8 +716,14 @@ impl App {
         ));
         ui.set_fullscreen(s.fullscreen);
         ui.set_browser_width(s.browser_width);
-        ui.global::<Enhance>()
-            .set_upscale_heights(list(UPSCALE_HEIGHTS.map(|h| format!("{h}p")).to_vec()));
+        ui.global::<Enhance>().set_upscale_heights(list(
+            UPSCALE_HEIGHTS
+                .map(|h| match h {
+                    0 => "Automatic".into(),
+                    h => format!("{h}p"),
+                })
+                .to_vec(),
+        ));
         ui.global::<Enhance>()
             .set_heights(list(INTERPOLATION_HEIGHTS.map(|h| {
                 if h == 0 {
@@ -1118,6 +1124,7 @@ impl App {
             "single-click" => s.single_click = v,
             "hover-opens" => s.hover_opens_browser = v,
             "resume" => s.resume = v,
+            "full-volume" => s.full_volume_at_start = v,
             "close-at-end" => s.close_at_end = v,
             "close-only-outside" => s.close_only_outside = v,
             "native-wayland" => s.native_wayland = v,
@@ -1147,6 +1154,7 @@ impl App {
         p.set_hover_opens(s.hover_opens_browser);
         ui.set_hover_opens(s.hover_opens_browser);
         p.set_resume(s.resume);
+        p.set_full_volume(s.full_volume_at_start);
         p.set_close_at_end(s.close_at_end);
         ui.global::<Now>().set_close_at_end(s.close_at_end);
         p.set_close_only_outside(s.close_only_outside);
@@ -1339,6 +1347,7 @@ impl App {
         n.set_buffering(s.open && (!s.loaded || s.buffering));
         n.set_title(ss(self.session.title()));
         n.set_info(ss(self.session.info()));
+        n.set_worked_out(ss(self.session.worked_out()));
         let along = |t: f64| {
             if s.duration > 0.0 {
                 (t / s.duration).clamp(0.0, 1.0) as f32
@@ -1511,7 +1520,7 @@ impl App {
         g.set_upscale_height(self.session.upscale_height_index() as i32);
         g.set_interpolation(e.interpolation as i32);
         g.set_factor(e.factor as i32);
-        g.set_half(e.rife_half);
+        g.set_full(e.rife_full);
         g.set_height(self.session.interpolation_height_index() as i32);
         g.set_status(ss(self.session.enhance_status()));
     }
@@ -1564,15 +1573,12 @@ fn open_page(url: &str) {
 /// Pointer moves and presses, before any element sees them, and what Slint
 /// does not tell of: the window moving, files dropped on it.
 fn watch_window(ui: &MainWindow) {
-    use slint::winit_030::winit::event::{
-        ElementState, MouseButton, MouseScrollDelta, WindowEvent,
-    };
+    use slint::winit_030::winit::event::{ElementState, MouseButton, WindowEvent};
     use slint::winit_030::winit::keyboard::{Key, KeyCode, ModifiersState, PhysicalKey};
     use slint::winit_030::{EventResult, WinitWindowAccessor};
     let weak = ui.as_weak();
     let mut cursor = (0.0f32, 0.0f32);
     let mut modifiers = ModifiersState::empty();
-    let mut wheel_zoom = 0.0f32;
     ui.window().on_winit_window_event(move |w, e| {
         // (Slint's scale: the system's times the zoom.)
         let s = w.scale_factor();
@@ -1615,22 +1621,8 @@ fn watch_window(ui: &MainWindow) {
                     }
                 }
             }
-            WindowEvent::MouseWheel { delta, .. } => {
+            WindowEvent::MouseWheel { .. } => {
                 ui.global::<Theme>().set_finger(false);
-                if modifiers.control_key() && !modifiers.alt_key() {
-                    // Ctrl+wheel zooms, a step per notch (a touchpad's
-                    // pixels add up to notches).
-                    wheel_zoom += match delta {
-                        MouseScrollDelta::LineDelta(_, y) => *y,
-                        MouseScrollDelta::PixelDelta(p) => p.y as f32 / 50.0,
-                    };
-                    let steps = wheel_zoom.trunc();
-                    if steps != 0.0 {
-                        wheel_zoom -= steps;
-                        ui.invoke_zoom_by(steps as i32);
-                    }
-                    return EventResult::PreventDefault;
-                }
             }
             WindowEvent::Touch(t) => {
                 // While fingers are in use, lists scroll by dragging. Set

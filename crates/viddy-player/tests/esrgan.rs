@@ -61,12 +61,50 @@ fn draws_a_larger_picture() {
     }
     assert_ne!(drawn[0], drawn[1], "both networks draw the same");
 
+    // The filter works on several at once: still each one comes out, in its
+    // place and at its time. (A bar moves, stands still, and jumps.)
+    let several = |filters: &str| {
+        let out = ffmpeg
+            .command()
+            .args(["-v", "error", "-f", "lavfi", "-i"])
+            .arg("color=gray:s=96x64:r=5:d=1.4,format=rgba,drawbox=c=white:t=fill:w=16:enable='lt(n,2)',drawbox=c=white:t=fill:x=64:w=16:enable='gte(n,4)'")
+            .args(["-vf", filters, "-pix_fmt", "gray", "-f", "framecrc", "-c:v"])
+            .args(["rawvideo", "-"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{filters}");
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        let rows = text.lines().filter(|l| !l.starts_with('#'));
+        rows.map(|l| {
+            let mut f = l.split(',').map(|x| x.trim().to_string());
+            (f.nth(2).unwrap(), f.nth(2).unwrap())
+        })
+        .collect::<Vec<_>>()
+    };
+    let shape = VideoShape {
+        width: 96,
+        height: 64,
+        fps: 5.0,
+    };
+    let filters = Enhancements {
+        upscaler: Upscaler::EsrganDrawn,
+        ..Default::default()
+    }
+    .export_filters(&shape, (192, 128), caps, None, false);
+    let (plain, drawn) = (several("null"), several(&filters.join(",")));
+    let times = |v: &[(String, String)]| v.iter().map(|x| x.0.clone()).collect::<Vec<_>>();
+    assert_eq!(times(&plain), times(&drawn));
+    for i in 1..plain.len() {
+        let same = |v: &[(String, String)]| v[i].1 == v[i - 1].1;
+        assert_eq!(same(&plain), same(&drawn), "picture {i}");
+    }
+
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("clip.mkv");
     let made = ffmpeg
         .command()
         .args(["-v", "error", "-f", "lavfi", "-i"])
-        .args(["testsrc2=s=48x32:r=5:d=20", "-c:v", "ffv1"])
+        .args(["testsrc2=s=48x32:r=5:d=20", "-c:v", "mpeg4", "-g", "600"])
         .arg(&file)
         .status()
         .unwrap();
@@ -97,4 +135,22 @@ fn draws_a_larger_picture() {
         );
         std::thread::sleep(Duration::from_millis(5));
     }
+    // A seek goes through everything since the last whole picture (here, all of
+    // it): far more than can be drawn in this time without a GPU.
+    p.pause(true);
+    let start = Instant::now();
+    p.seek(18.0);
+    std::thread::sleep(Duration::from_millis(50));
+    p.poll();
+    p.pause(false);
+    while p.state().position < 18.5 {
+        p.poll();
+        assert!(
+            start.elapsed() < Duration::from_secs(8),
+            "does not seek: {:?}",
+            p.state()
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    eprintln!("the seek took {:?}", start.elapsed());
 }

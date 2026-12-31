@@ -1,6 +1,6 @@
 # Viddy
 
-A video player that makes videos look better while they play: film grain,
+A video player that makes videos look better while they play: noise,
 sharpening, colours, upscaling and smoother motion, for files and for
 online videos alike. For Linux and Android, and built so that a VR version
 can follow. By [Lunar Magma](https://github.com/singularity098).
@@ -61,14 +61,17 @@ mpv, FFmpeg and yt-dlp are inside the other two.
   or from a file you choose), with their size and delay; also the sound tracks.
   TTML (.ttml, .dfxp) is converted to SRT, without its colours and places.
 - **Enhancements**, changed while the video plays:
-  - *Effects*: film grain, sharpening, hue, brightness, contrast, saturation,
-    gamma, removal of colour bands, crop.
-  - *Upscaling & motion*: upscaling (the neural networks ArtCNN,
-    Real-ESRGAN, FSRCNNX and Anime4K, or AMD's FSR 1, which is none but very
-    quick), and more frames a second (RIFE, a neural network too, or FFmpeg's
+  - *Effects*: brightness, contrast, saturation, gamma, hue, crop, random
+    noise, sharpening, removal of colour bands.
+  - *Upscaling & motion*: upscaling (AMD's FSR 1, which is no neural network
+    but very quick, or the networks Anime4K, FSRCNNX, ArtCNN and Real-ESRGAN),
+    and more frames a second (RIFE, a neural network too, or FFmpeg's
     motion estimation).
+  - Each list starts with what asks the least of the computer.
   - What makes the picture larger or smoother is told beside its size and
-    frame rate: "1920×1080 FSRCNNX · 30→60 fps RIFE · H.264".
+    frame rate: "1920×1080 FSRCNNX · 30→60 fps RIFE · H.264"; and below
+    that, whether the graphics card or the processor does it: "Upscaling on the
+    GPU · motion on the CPU".
   - All of them are off again each time Viddy starts.
 - **HDR**: beside the size of the picture Viddy says which kind a video is
   (HDR10, HDR10+, HLG, or Dolby Vision and its profile). See
@@ -104,6 +107,7 @@ mpv, FFmpeg and yt-dlp are inside the other two.
   without re-encoding. All of it, or from A to B. The size it will come out at
   is estimated for the settings chosen, by encoding short samples. It goes
   beside the video, or into the folder set for exports in Settings.
+- **Start at full volume**: in Settings; otherwise the volume is as you left it.
 - **Close at the end** of the video: in Settings, or `viddy --close-at-end`;
   always, or only if the video was opened from outside Viddy (a file manager,
   the command line, another app).
@@ -121,7 +125,7 @@ mpv, FFmpeg and yt-dlp are inside the other two.
 | ↑ ↓, M | volume, mute |
 | < >, { } | speed, pitch |
 | S, E, A | subtitles, enhancements, speed and pitch |
-| Shift or Alt with the wheel, + − | zoom in, out (inside a VR video the wheel alone does) |
+| Ctrl, Shift or Alt with the wheel, + − | zoom in, out (inside a VR video the wheel alone does) |
 | dragging the picture | moves the window; zoomed in, the picture; looks around in VR |
 | the wheel over a slider | moves it; over the video, the volume |
 | 0 | all of the picture again, or straight ahead |
@@ -132,6 +136,7 @@ mpv, FFmpeg and yt-dlp are inside the other two.
 | Ctrl+D | open a disc |
 | D | the videos on the disc, and its menu |
 | arrows, Enter, or the mouse | in a disc's own menu |
+| Ctrl with + − 0 | larger, smaller, usual text and controls |
 | Ctrl+, | settings |
 
 ### Touch (Android)
@@ -204,14 +209,19 @@ more of the battery and may be too slow for 4K.
 
 RIFE needs a graphics card with Vulkan, and a good one: it works out whole
 pictures between the video's. If it stutters, let it work on a smaller picture
-(*Worked out at*), or use it when exporting, where time does not matter.
+(*Largest picture*), or use it when exporting, where time does not matter. It
+looks for the motion at half the size, which is several times quicker; *Full
+RIFE* does so at full size.
 
 Real-ESRGAN needs such a card too, and works it harder than anything else here.
 It does not only enlarge the video but redraws it, twice the size, and cleans up
 what compression left. *Film* is for what was filmed, *Drawn* for anime and
 cartoons, with half the work. A video taller than *Largest picture to redraw* is
-made that small first: choose less if it stutters, or use it when exporting. It
-draws each picture by itself, so fine detail may shimmer, and skin or grain may
+made that small first. *Automatic* tries how fast your card is, when
+Real-ESRGAN is first turned on, and takes the largest size it keeps up with; if
+even the smallest useful one is too much, Viddy says so below the choices. What
+stands still in the video is not drawn again, which helps drawn video most. Each
+picture is drawn by itself, so fine detail may shimmer, and skin or grain may
 come out smoother than it was. The other upscalers are much lighter.
 
 - **RelayVSR** and others that make video anew with a large model need 14 GB of
@@ -247,7 +257,8 @@ The desktop and Android versions do the same, except:
 | Small window over other apps | – | yes | on the desktop any window can be made small |
 | Wide videos open fullscreen | – | yes | it turns the phone's screen on its side; a desktop's is wide already |
 | Picture turned over with the device | – | yes | |
-| Volume | in the window | the phone's keys | |
+| Volume, and starting at full volume | in the window, and in Settings | the phone's keys | Viddy itself is always at full volume there |
+| Real-ESRGAN's and RIFE's own settings | yes | – | neither is there |
 | Fullscreen, windows, single instance, Wayland, zoom, keys, hovering | yes | – | no windows there |
 | Playing on in the background, sharing files, addresses shared from other apps | – | yes | the desktop does these by itself |
 
@@ -264,7 +275,7 @@ videos can't be exported.
     crates/viddy-android   the session for Kotlin (UniFFI)
     android/               the Android app (Jetpack Compose)
     native/rife            RIFE (ncnn, Vulkan) as a filter for FFmpeg
-    native/esrgan          Real-ESRGAN, the same way
+    native/esrgan          Real-ESRGAN, the same way (with a newer ncnn)
 
 `viddy_player::session::Session` knows nothing of windows, mice or touch, and
 the player draws into whatever OpenGL texture it is given (`render.rs`): a VR

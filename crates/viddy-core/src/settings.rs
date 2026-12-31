@@ -57,6 +57,8 @@ pub struct Settings {
     pub browser_width: f32,
     /// 0..1.
     pub volume: f32,
+    /// Every start is at full volume, whatever it was before.
+    pub full_volume_at_start: bool,
     pub muted: bool,
     pub theme: String,
     pub fullscreen: bool,
@@ -116,6 +118,7 @@ impl Default for Settings {
             hover_opens_browser: true,
             browser_width: 480.0,
             volume: 0.8,
+            full_volume_at_start: false,
             muted: false,
             theme: "Azure".into(),
             fullscreen: false,
@@ -197,10 +200,17 @@ impl Settings {
         } else {
             0.8
         };
+        s.start_volume();
         s.home = s.home.min(s.video_dirs.len().saturating_sub(1));
         s.window_width = s.window_width.clamp(300, 16_384);
         s.window_height = s.window_height.clamp(200, 16_384);
         s
+    }
+
+    fn start_volume(&mut self) {
+        if self.full_volume_at_start {
+            (self.volume, self.muted) = (1.0, false);
+        }
     }
 
     fn update(&mut self) {
@@ -314,7 +324,7 @@ mod tests {
     #[test]
     fn sessions_start_without_enhancements() {
         let mut s = Settings::default();
-        s.enhancements.grain = 40.0;
+        s.enhancements.noise = 40.0;
         s.replaygain = ReplayGain::Track;
         let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
         assert_eq!(back.enhancements, Enhancements::default());
@@ -338,6 +348,20 @@ mod tests {
         assert_eq!(read(r#"{"theme":"Moss"}"#), "Moss");
         // Chosen since.
         assert_eq!(read(r#"{"theme":"Iris","version":1}"#), "Iris");
+    }
+
+    #[test]
+    fn starts_at_full_volume_if_told_to() {
+        let mut s = Settings {
+            volume: 0.3,
+            muted: true,
+            ..Settings::default()
+        };
+        s.start_volume();
+        assert_eq!((s.volume, s.muted), (0.3, true));
+        s.full_volume_at_start = true;
+        s.start_volume();
+        assert_eq!((s.volume, s.muted), (1.0, false));
     }
 
     #[test]
