@@ -692,11 +692,17 @@ impl Engine {
 
     /// The picture follows a finger, on a surface of `w`×`h`.
     pub fn drag_view(&self, dx: f64, dy: f64, w: f64, h: f64) {
-        self.with(|s| s.drag_view(dx, dy, w, h));
+        self.moving(|s| s.drag_view(dx, dy, w, h));
     }
     /// Nearer by `by`, around `x`, `y` from the middle.
     pub fn zoom_view(&self, by: f64, x: f64, y: f64, w: f64, h: f64) {
-        self.with(|s| s.zoom_view(by, x, y, w, h));
+        self.moving(|s| s.zoom_view(by, x, y, w, h));
+    }
+    /// Two fingers: nearer by `by`, around `x`, `y` from the middle, and
+    /// along with them by `dx`, `dy`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn pinch_view(&self, by: f64, x: f64, y: f64, dx: f64, dy: f64, w: f64, h: f64) {
+        self.moving(|s| s.pinch_view(by, x, y, dx, dy, w, h));
     }
     pub fn reset_view(&self) {
         self.with(|s| s.reset_view());
@@ -908,6 +914,14 @@ impl Engine {
         r
     }
 
+    /// For what comes with every move of a finger: only the view changes, so
+    /// only that is looked at and told.
+    fn moving(&self, f: impl FnOnce(&mut Session)) {
+        let mut inner = lock(&self.inner);
+        f(&mut inner.session);
+        inner.push_look();
+    }
+
     fn attempt(&self, f: impl FnOnce(&mut Session) -> anyhow::Result<()>) -> bool {
         let mut inner = lock(&self.inner);
         let r = f(&mut inner.session);
@@ -967,6 +981,17 @@ pub fn clock(seconds: f64) -> String {
     time::clock(seconds)
 }
 
+/// Tells the app of `$field`, if it has changed.
+macro_rules! push {
+    ($self:ident, $field:ident, $new:expr) => {
+        let new = $new;
+        if $self.sent.$field.as_ref() != Some(&new) {
+            $self.sent.$field = Some(new.clone());
+            $self.listener.$field(new);
+        }
+    };
+}
+
 impl Inner {
     fn poll(&mut self) {
         for n in self.session.poll() {
@@ -981,22 +1006,17 @@ impl Inner {
 
     /// Tells the app what has changed.
     fn push(&mut self) {
-        macro_rules! push {
-            ($field:ident, $new:expr) => {
-                let new = $new;
-                if self.sent.$field.as_ref() != Some(&new) {
-                    self.sent.$field = Some(new.clone());
-                    self.listener.$field(new);
-                }
-            };
-        }
-        push!(now, self.now());
-        push!(enhance, self.enhance());
-        push!(look, self.look());
-        push!(jobs, self.jobs());
-        push!(address, self.address());
-        push!(settings, self.settings());
-        push!(estimate, self.session.estimate_text().to_string());
+        push!(self, now, self.now());
+        push!(self, enhance, self.enhance());
+        self.push_look();
+        push!(self, jobs, self.jobs());
+        push!(self, address, self.address());
+        push!(self, settings, self.settings());
+        push!(self, estimate, self.session.estimate_text().to_string());
+    }
+
+    fn push_look(&mut self) {
+        push!(self, look, self.look());
     }
 
     fn now(&self) -> NowState {

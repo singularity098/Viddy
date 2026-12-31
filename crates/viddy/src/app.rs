@@ -373,6 +373,7 @@ impl App {
 
         let l = ui.global::<Look>();
         on!(app, l, on_drag, |a, x: f32, y: f32, w: f32, h: f32| {
+            a.move_in_step();
             a.session.drag_view(x as f64, y as f64, w as f64, h as f64);
             a.sync_look()
         });
@@ -382,6 +383,7 @@ impl App {
                                 y: f32,
                                 w: f32,
                                 h: f32| {
+            a.move_in_step();
             a.session
                 .zoom_view(by as f64, x as f64, y as f64, w as f64, h as f64);
             a.sync_look()
@@ -1368,14 +1370,25 @@ impl App {
         self.sync_enhance();
         // Blending goes in step with the screen.
         if self.session.settings.enhancements.interpolation == Interpolation::Blend {
-            let mut hz = None;
-            self.with_winit(|w| {
-                hz = w
-                    .current_monitor()
-                    .and_then(|m| m.refresh_rate_millihertz())
-            });
-            let hz = hz.map_or(60.0, |h| h as f64 / 1000.0);
-            self.session.player.set_refresh_rate(hz);
+            self.tell_refresh_rate();
+        }
+    }
+
+    fn tell_refresh_rate(&mut self) {
+        let mut hz = None;
+        self.with_winit(|w| {
+            hz = w
+                .current_monitor()
+                .and_then(|m| m.refresh_rate_millihertz())
+        });
+        let hz = hz.map_or(60.0, |h| h as f64 / 1000.0);
+        self.session.player.set_refresh_rate(hz);
+    }
+
+    /// So does the picture while it is moved about.
+    fn move_in_step(&mut self) {
+        if !self.session.player.moving() {
+            self.tell_refresh_rate();
         }
     }
 

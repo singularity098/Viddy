@@ -292,15 +292,14 @@ private suspend fun PointerInputScope.lookAround(store: Store, watching: () -> B
             moving = true
             val nearer = e.calculateZoom().toDouble()
             val at = e.calculateCentroid(useCurrent = false)
-            store.send {
-                zoomView(nearer, at.x - w / 2, at.y - h / 2, w, h)
-                dragView(by.x.toDouble(), by.y.toDouble(), w, h)
-            }
+            // (In one: drawn in between, the picture would tremble.)
+            store.send { pinchView(nearer, at.x - w / 2, at.y - h / 2, by.x.toDouble(), by.y.toDouble(), w, h) }
         } else if (fingers == 1 && (moving || movable())) {
             way += by
             if (!moving && way.getDistance() > viewConfiguration.touchSlop) {
                 moving = true
-                by = way
+                // (From where it began to count: no jump.)
+                by = way * (1 - viewConfiguration.touchSlop / way.getDistance())
             }
             if (moving) store.send { dragView(by.x.toDouble(), by.y.toDouble(), w, h) }
         }

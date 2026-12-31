@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.hardware.display.DisplayManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -69,6 +70,13 @@ class ViddyActivity : ComponentActivity(), Host {
     /** What the picker showing is for ("video", "download"...). */
     private var picking: String? = null
     private var hadStorage = false
+
+    /** Many screens change how fast they are as they go. */
+    private val displays = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(id: Int) {}
+        override fun onDisplayRemoved(id: Int) {}
+        override fun onDisplayChanged(id: Int) = tellRefreshRate()
+    }
     private var askStorage by mutableStateOf(false)
 
     override var storageChanged by mutableIntStateOf(0)
@@ -187,7 +195,8 @@ class ViddyActivity : ComponentActivity(), Host {
     override fun onStart() {
         super.onStart()
         if (posing.canDetectOrientation()) posing.enable()
-        (display())?.let { d -> store.send { setRefreshRate(d.refreshRate.toDouble()) } }
+        tellRefreshRate()
+        getSystemService(DisplayManager::class.java).registerDisplayListener(displays, null)
     }
 
     override fun onResume() {
@@ -215,6 +224,7 @@ class ViddyActivity : ComponentActivity(), Host {
             store.send { setPaused(true) }
         }
         posing.disable()
+        getSystemService(DisplayManager::class.java).unregisterDisplayListener(displays)
         // Android may end the app from here on without warning.
         store.send { save() }
         store.settings.value?.let { AppIcon.show(this, it.theme) }
@@ -453,6 +463,11 @@ class ViddyActivity : ComponentActivity(), Host {
         ) {
             notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
+    }
+
+    private fun tellRefreshRate() {
+        val hz = display()?.refreshRate?.toDouble() ?: return
+        store.send { setRefreshRate(hz) }
     }
 
     @Suppress("DEPRECATION")

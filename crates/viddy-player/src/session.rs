@@ -637,6 +637,16 @@ impl Session {
         self.change_view(|v, s| v.nearer(by, x, y, s, w, h));
     }
 
+    /// Both at once, as two fingers do: nearer around `x`, `y`, then along
+    /// with them by `dx`, `dy`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn pinch_view(&mut self, by: f64, x: f64, y: f64, dx: f64, dy: f64, w: f64, h: f64) {
+        self.change_view(|v, s| {
+            v.nearer(by, x, y, s, w, h);
+            v.drag(dx, dy, s, w, h);
+        });
+    }
+
     /// The whole picture again; straight ahead again.
     pub fn reset_view(&mut self) {
         self.change_view(|v, _| v.reset());

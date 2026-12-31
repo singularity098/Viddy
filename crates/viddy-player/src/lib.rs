@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use std::ffi::{c_char, c_int, c_void};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use viddy_core::camera::Join;
 use viddy_core::enhance::{Caps, Enhancements, Interpolation, Playback, VideoShape};
 use viddy_core::export::{Source, DOLBY_VISION};
@@ -186,6 +186,14 @@ pub struct Player {
     view: View,
     /// This libmpv's shaders take the values that say where one looks.
     can_view: bool,
+    /// When it was last moved, if that was just now (see `MOVING`).
+    moved: Option<Instant>,
+    /// Drawing at each of the display's frames did not work out: it is too
+    /// much for this device, with this video and these enhancements, or the
+    /// display is not as fast as it says.
+    out_of_step: bool,
+    /// How often: the next move tries again, but not for ever.
+    misses: u32,
     /// The languages preferred, as in the settings.
     audio_language: String,
     subtitle_language: String,
@@ -231,6 +239,16 @@ pub struct Player {
 /// How the filters start, as `Enhancements::playback` writes them.
 const VF_START: &str = "@viddy:lavfi=[";
 
+/// While a video plays, mpv draws only when it has a new frame, 24 times a
+/// second in a film: moved about, the picture would stutter after the finger.
+/// In step with the display it draws at each of its frames. That costs more
+/// power, so only until the picture has not moved for this long.
+const MOVING: Duration = Duration::from_secs(1);
+/// Drawn so much slower or faster than the display is said to be, the video
+/// itself would go slower or faster: then it goes on as when nothing moves.
+const OUT_OF_STEP: f64 = 0.15;
+const MISSES: u32 = 3;
+
 /// Marks the reply to setting the filters.
 const VF: u64 = 7;
 /// The same for the end of what is set while mpv waits with a file.
@@ -269,6 +287,7 @@ const OBSERVED: &[&str] = &[
     "video-params/scene-max-r",
     "edition-list",
     "disc-menu-active",
+    "estimated-display-fps",
 ];
 
 /// Does what has to be done before any other thread runs: says where the
@@ -373,6 +392,9 @@ impl Player {
             enhancements: Enhancements::default(),
             view: View::default(),
             can_view,
+            moved: None,
+            out_of_step: false,
+            misses: 0,
             audio_language: String::new(),
             subtitle_language: String::new(),
             applied: HashMap::new(),
@@ -523,6 +545,8 @@ impl Player {
         self.source = s.clone();
         self.playing = s.url.clone();
         self.view = View::default();
+        self.moved = None;
+        self.misses = 0;
         self.last_error.clear();
         self.state = State {
             open: true,
@@ -845,6 +869,7 @@ impl Player {
 
     pub fn set_enhancements(&mut self, e: &Enhancements) {
         self.enhancements = *e;
+        self.misses = 0;
         self.apply();
     }
 
@@ -902,6 +927,11 @@ impl Player {
             // (Phones' decoders keep to themselves what Dolby Vision says.)
             if name == "hwdec" && cfg!(target_os = "android") && self.own_colours() {
                 value = "no".into();
+            }
+            // (The sound stays as it is; blending frames does this already.)
+            if name == "video-sync" && value == "audio" && self.moved.is_some() && !self.out_of_step
+            {
+                value = "display-vdrop".into();
             }
             // Without a file there is no size to crop.
             if name == "video-crop" && !known {
@@ -995,11 +1025,20 @@ impl Player {
     pub fn set_view(&mut self, v: View) {
         let whole = self.view.changed() == v.changed() && self.view.lenses == v.lenses;
         self.view = v;
-        if whole {
+        let resting = self.moved.replace(Instant::now()).is_none();
+        if resting {
+            self.out_of_step = self.misses >= MISSES;
+        }
+        if whole && !resting {
             self.apply_view();
         } else {
             self.apply();
         }
+    }
+
+    /// It is being moved, or was just now.
+    pub fn moving(&self) -> bool {
+        self.moved.is_some()
     }
 
     /// While frames are blended on a phone, what the picture leaves free of
@@ -1071,6 +1110,10 @@ impl Player {
     /// Takes in what happened since the last call.
     pub fn poll(&mut self) -> Vec<Event> {
         let mut out = Vec::new();
+        if self.moved.is_some_and(|t| t.elapsed() > MOVING) {
+            self.moved = None;
+            self.apply();
+        }
         loop {
             let e = unsafe { &*(self.core.api.wait_event)(self.core.handle, 0.0) };
             match e.id {
@@ -1245,6 +1288,14 @@ impl Player {
             "video-params/scene-max-r" => s.bright_scenes |= number.is_some_and(|v| v > 0.0),
             "edition-list" => s.titles = value.map(titles).unwrap_or_default(),
             "disc-menu-active" => s.in_menu = yes,
+            "estimated-display-fps" => {
+                let off = |v: f64| (v / self.refresh - 1.0).abs() > OUT_OF_STEP;
+                if self.moved.is_some() && !self.out_of_step && number.is_some_and(off) {
+                    self.out_of_step = true;
+                    self.misses += 1;
+                    self.apply();
+                }
+            }
             "estimated-vf-fps" => s.shown_fps = number.unwrap_or(0.0),
             "track-list" => {
                 let new = value.map(tracks).unwrap_or_default();
