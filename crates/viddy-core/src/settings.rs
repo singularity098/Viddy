@@ -41,6 +41,8 @@ pub struct Settings {
     /// Close Viddy when the video ends.
     pub close_at_end: bool,
     pub hardware_decoding: bool,
+    /// Android: a video plays on (its sound) with another app in front.
+    pub play_in_background: bool,
     pub subtitle_size: f32,
     pub enhancements: Enhancements,
     pub download_dir: Option<PathBuf>,
@@ -82,6 +84,7 @@ impl Default for Settings {
             repeat: false,
             close_at_end: false,
             hardware_decoding: true,
+            play_in_background: false,
             subtitle_size: 1.0,
             enhancements: Enhancements::default(),
             download_dir: None,

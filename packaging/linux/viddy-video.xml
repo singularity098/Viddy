@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Viddy's icons for the video types the system knows, and the types it does
+     not (raw streams), or lumps together (M4V, MTS, VOB). -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="video/x-matroska">
+    <icon name="viddy-mkv"/>
+  </mime-type>
+  <mime-type type="video/x-matroska-3d">
+    <icon name="viddy-mkv"/>
+  </mime-type>
+  <mime-type type="video/mp4">
+    <icon name="viddy-mp4"/>
+  </mime-type>
+  <mime-type type="video/x-msvideo">
+    <icon name="viddy-avi"/>
+  </mime-type>
+  <mime-type type="video/vnd.avi">
+    <icon name="viddy-avi"/>
+  </mime-type>
+  <mime-type type="video/quicktime">
+    <icon name="viddy-mov"/>
+  </mime-type>
+  <mime-type type="video/webm">
+    <icon name="viddy-webm"/>
+  </mime-type>
+  <mime-type type="video/x-ms-wmv">
+    <icon name="viddy-wmv"/>
+  </mime-type>
+  <mime-type type="video/x-flv">
+    <icon name="viddy-flv"/>
+  </mime-type>
+  <mime-type type="video/mpeg">
+    <icon name="viddy-mpg"/>
+  </mime-type>
+  <mime-type type="video/mp2t">
+    <icon name="viddy-ts"/>
+  </mime-type>
+  <mime-type type="video/3gpp">
+    <icon name="viddy-3gp"/>
+  </mime-type>
+  <mime-type type="video/3gpp2">
+    <icon name="viddy-3gp"/>
+  </mime-type>
+  <mime-type type="video/x-viddy-h264">
+    <comment>H.264 video</comment>
+    <generic-icon name="video-x-generic"/>
+    <icon name="viddy-h264"/>
+    <glob pattern="*.h264" weight="50"/>
+    <glob pattern="*.264" weight="50"/>
+    <glob pattern="*.avc" weight="50"/>
+  </mime-type>
+  <mime-type type="video/x-viddy-h265">
+    <comment>H.265 video</comment>
+    <generic-icon name="video-x-generic"/>
+    <icon name="viddy-h265"/>
+    <glob pattern="*.h265" weight="50"/>
+    <glob pattern="*.265" weight="50"/>
+    <glob pattern="*.hevc" weight="50"/>
+  </mime-type>
+  <mime-type type="video/x-viddy-av1">
+    <comment>AV1 video</comment>
+    <generic-icon name="video-x-generic"/>
+    <icon name="viddy-av1"/>
+    <glob pattern="*.av1" weight="50"/>
+    <glob pattern="*.obu" weight="50"/>
+    <glob pattern="*.ivf" weight="50"/>
+  </mime-type>
+  <mime-type type="video/x-viddy-m4v">
+    <comment>M4V video</comment>
+    <sub-class-of type="video/mp4"/>
+    <generic-icon name="video-x-generic"/>
+    <icon name="viddy-m4v"/>
+    <glob pattern="*.m4v" weight="60"/>
+  </mime-type>
+  <mime-type type="video/x-viddy-mts">
+    <comment>AVCHD video</comment>
+    <sub-class-of type="video/mp2t"/>
+    <generic-icon name="video-x-generic"/>
+    <icon name="viddy-mts"/>
+    <glob pattern="*.mts" weight="60"/>
+    <glob pattern="*.m2ts" weight="60"/>
+    <glob pattern="*.m2t" weight="60"/>
+  </mime-type>
+  <mime-type type="video/x-viddy-vob">
+    <comment>DVD video</comment>
+    <sub-class-of type="video/mpeg"/>
+    <generic-icon name="video-x-generic"/>
+    <icon name="viddy-vob"/>
+    <glob pattern="*.vob" weight="60"/>
+  </mime-type>
+</mime-info>

@@ -147,6 +147,9 @@ unsafe fn open(path: impl AsRef<std::ffi::OsStr>, global: bool) -> Result<libloa
 
 fn load() -> Result<Api> {
     unsafe {
+        #[cfg(target_os = "android")]
+        let lib = None;
+        #[cfg(not(target_os = "android"))]
         let mut lib = None;
         #[cfg(not(target_os = "android"))]
         if let Some(b) = viddy_core::tools::bundle_dir() {

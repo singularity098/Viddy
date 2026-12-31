@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What the share button may hand to other apps, one file at a time. -->
+<paths>
+    <external-path name="storage" path="." />
+    <root-path name="cards" path="storage/" />
+</paths>

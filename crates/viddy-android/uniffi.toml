@@ -1,0 +1,3 @@
+[bindings.kotlin]
+package_name = "io.github.singularity098.viddy.core"
+cdylib_name = "viddy_android"

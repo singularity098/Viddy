@@ -1,0 +1,118 @@
+name: Linux
+
+# Builds one Linux package (x86_64 .tar.gz) on every push, kept as a
+# workflow artifact on the run's page. It also runs the tests and the Android
+# build, then publishes: main to the "dev" pre-release, a v* tag as a release.
+# The package carries mpv, FFmpeg, RIFE and yt-dlp (packaging/build-native.sh),
+# so it does not depend on what the system has.
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Which build this is: the run number, and release for a v* tag, else dev. The workflows called
+# below share it.
+env:
+  APP_BUILD: ${{ github.run_number }}
+  APP_CHANNEL: ${{ github.ref_type == 'tag' && 'release' || 'dev' }}
+
+jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+
+  android:
+    uses: ./.github/workflows/android.yml
+    secrets: inherit
+
+  build:
+    # The oldest supported runner, so the binary runs on older distributions
+    # too (glibc is linked dynamically: 2.35 or newer).
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: System dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake clang nasm ninja-build patchelf pkg-config python3-pip \
+            glslang-tools libvulkan-dev libass-dev libasound2-dev libpulse-dev libva-dev libdrm-dev \
+            libgl-dev libegl-dev libxkbcommon-dev libfontconfig-dev zlib1g-dev
+          # (mpv needs a newer Meson than this Ubuntu has.)
+          sudo pip3 install "meson==1.6.1" jinja2 markupsafe
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: linux
+      - name: Cache mpv, FFmpeg and the tools
+        uses: actions/cache@v4
+        with:
+          path: build/native/linux
+          key: linux-native-ubuntu-22.04-${{ hashFiles('packaging/build-native.sh', 'native/**') }}
+      - name: mpv, FFmpeg and the tools
+        run: |
+          if [ ! -f build/native/linux/lib/libmpv.so.2 ]; then packaging/build-native.sh; fi
+          # yt-dlp has to be of today: sites change often.
+          url=https://github.com/yt-dlp/yt-dlp/releases/latest/download
+          curl -fsSL --retry 4 --retry-all-errors -o yt-dlp_linux "$url/yt-dlp_linux"
+          curl -fsSL --retry 4 --retry-all-errors "$url/SHA2-256SUMS" | grep '  yt-dlp_linux$' | sha256sum -c -
+          install -m 755 yt-dlp_linux build/native/linux/bin/yt-dlp
+      - name: Build
+        run: cargo build --release --locked -p viddy
+      - name: Package
+        id: package
+        run: |
+          # <App>-<version>-<platform>-<architecture>: a tag's version, or
+          # the crate's and the commit for builds between releases.
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)-$(git rev-parse --short HEAD)"
+          fi
+          name="Viddy-${version}-linux-x86_64"
+          packaging/package-linux.sh "$name"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+      - name: Check the libraries it needs
+        # Only libraries every Linux desktop has, or that come with it.
+        run: packaging/check-package.sh "dist/${{ steps.package.outputs.name }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.package.outputs.name }}
+          path: dist/${{ steps.package.outputs.name }}.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+
+  # A passing main replaces the files of the rolling "dev" pre-release; a v* tag becomes a release.
+  # It only publishes what was built above (.github/scripts/publish-release.sh).
+  publish:
+    needs: [test, build, android]
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency:
+      group: publish-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Gather
+        run: |
+          mkdir dist
+          cp artifacts/Viddy-*-linux-x86_64/*.tar.gz artifacts/Viddy-*.apk/*.apk dist/
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          APP_NAME: Viddy
+        run: |
+          APP_VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          export APP_VERSION
+          .github/scripts/publish-release.sh \
+            "Linux (x86_64)=dist/*-linux-x86_64.tar.gz" \
+            "Android (arm64)=dist/*.apk"

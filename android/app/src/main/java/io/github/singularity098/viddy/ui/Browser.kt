@@ -1,0 +1,271 @@
+package io.github.singularity098.viddy.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import io.github.singularity098.viddy.Store
+import io.github.singularity098.viddy.core.FileKind
+import io.github.singularity098.viddy.core.FileRow
+import io.github.singularity098.viddy.core.Folder
+import io.github.singularity098.viddy.core.SettingsState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+private fun FileKind.icon() = when (this) {
+    FileKind.FOLDER -> ViddyIcons.Folder
+    FileKind.VIDEO -> ViddyIcons.Film
+    FileKind.SOUND -> ViddyIcons.Note
+    FileKind.SUBTITLE -> ViddyIcons.Subs
+    FileKind.OTHER -> ViddyIcons.File
+}
+
+/** The folders of the device: a tap opens a folder or plays a file, a long press offers more. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@Composable
+fun BrowserScreen(
+    store: Store,
+    settings: SettingsState?,
+    playing: String?,
+    storageChanged: Int,
+    onClose: () -> Unit,
+    onAddress: () -> Unit,
+    onOpenFile: () -> Unit,
+    onExport: () -> Unit,
+    onShare: (String) -> Unit,
+) {
+    val home = settings?.videoDirs?.firstOrNull { it.home }?.path ?: return
+    // Where it was the last time: beside what plays, else home.
+    var path by rememberSaveable { mutableStateOf(playing?.substringBeforeLast('/') ?: home) }
+    // Folders opened since: Back goes through them, then closes the browser.
+    var trail by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    var folder by remember { mutableStateOf<Folder?>(null) }
+    var text by rememberSaveable { mutableStateOf("") }
+    // What was found below the folder, once searched.
+    var found by remember { mutableStateOf<List<FileRow>?>(null) }
+    var searching by remember { mutableStateOf<String?>(null) }
+    var again by remember { mutableIntStateOf(0) }
+    var refreshing by remember { mutableStateOf(false) }
+    val list = rememberLazyListState()
+    val focus = LocalFocusManager.current
+    val haptics = LocalHapticFeedback.current
+
+    // (Straight to the engine, past the queue of calls: a big folder is slow.)
+    suspend fun <T> read(f: io.github.singularity098.viddy.core.Engine.() -> T): T? =
+        withContext(Dispatchers.IO) { runCatching { store.engine?.f() }.getOrNull() }
+    LaunchedEffect(path, settings.showAll, storageChanged, again) {
+        val other = folder?.path != path
+        folder = read { list(path) }
+        refreshing = false
+        if (other) {
+            text = ""
+            found = null
+            val at = folder?.files?.indexOfFirst { it.path == playing } ?: -1
+            list.scrollToItem((at - 2).coerceAtLeast(0))
+        }
+    }
+    LaunchedEffect(searching) {
+        val words = searching ?: return@LaunchedEffect
+        found = read { search(path, words) }.orEmpty()
+        searching = null
+    }
+    fun go(to: String) {
+        trail = trail + path
+        path = to
+        focus.clearFocus()
+    }
+    BackHandler {
+        when {
+            text.isNotEmpty() || found != null -> {
+                text = ""
+                found = null
+            }
+            trail.isNotEmpty() -> {
+                path = trail.last()
+                trail = trail.dropLast(1)
+            }
+            else -> onClose()
+        }
+    }
+
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).statusBarsPadding()) {
+        Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { folder?.parent?.let(::go) }, enabled = folder?.parent != null) {
+                Icon(ViddyIcons.Up, "The folder above")
+            }
+            IconButton(onClick = { go(home) }, enabled = path != home) { Icon(ViddyIcons.Home, "Home") }
+            Column(Modifier.weight(1f)) {
+                Text(folder?.name.orEmpty(), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    // (The start says nothing: it is the same for all.)
+                    path.removePrefix("/storage/emulated/0").ifEmpty { "/" },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            IconButton(onClick = onOpenFile) { Icon(ViddyIcons.Open, "Open a file from anywhere") }
+            IconButton(onClick = onAddress) { Icon(ViddyIcons.Globe, "Open an address") }
+        }
+        if (settings.videoDirs.size > 1) {
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                settings.videoDirs.forEach { d ->
+                    FilterChip(path == d.path || path.startsWith(d.path + "/"), { go(d.path) }, { Text(d.label) })
+                }
+            }
+        }
+        OutlinedTextField(
+            text,
+            {
+                text = it
+                found = null
+            },
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+            singleLine = true,
+            placeholder = { Text("Filter; Enter searches below") },
+            leadingIcon = { Icon(ViddyIcons.Search, null) },
+            trailingIcon = if (text.isNotEmpty()) {
+                {
+                    IconButton(onClick = {
+                        text = ""
+                        found = null
+                    }) { Icon(ViddyIcons.Close, "Clear") }
+                }
+            } else null,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = {
+                focus.clearFocus()
+                if (text.isNotBlank()) searching = text
+            }),
+        )
+        val rows = found ?: folder?.files.orEmpty().filter { text.isBlank() || it.name.contains(text.trim(), ignoreCase = true) }
+        PullToRefreshBox(
+            refreshing,
+            {
+                refreshing = true
+                again++
+            },
+            Modifier.weight(1f).navigationBarsPadding(),
+        ) {
+            LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(bottom = 16.dp)) {
+                if (searching != null) {
+                    item { Box(Modifier.fillMaxWidth().padding(24.dp), Alignment.Center) { CircularProgressIndicator() } }
+                } else if (rows.isEmpty() && folder != null) {
+                    item {
+                        val error = folder?.error.orEmpty()
+                        EmptyMessage(
+                            ViddyIcons.Folder,
+                            when {
+                                error.isNotEmpty() -> "This folder can't be read"
+                                found != null || text.isNotBlank() -> "Nothing found"
+                                else -> "No videos here"
+                            },
+                            error,
+                        )
+                    }
+                }
+                itemsIndexed(rows, key = { _, r -> r.path }) { _, r ->
+                    var menu by remember { mutableStateOf(false) }
+                    val isPlaying = r.path == playing
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .background(if (isPlaying) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface)
+                            .combinedClickable(
+                                onLongClick = {
+                                    if (r.kind != FileKind.FOLDER) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        menu = true
+                                    }
+                                },
+                            ) {
+                                if (r.kind == FileKind.FOLDER) {
+                                    go(r.path)
+                                } else {
+                                    store.send { open(r.path) }
+                                    onClose()
+                                }
+                            }
+                            .padding(horizontal = 16.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        if (r.kind == FileKind.FOLDER) PaintedIcon(r.kind.icon())
+                        else Icon(r.kind.icon(), null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Column(Modifier.weight(1f)) {
+                            Text(r.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            if (r.detail.isNotEmpty()) {
+                                Text(r.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        DropdownMenu(menu, { menu = false }) {
+                            DropdownMenuItem({ Text("Play") }, leadingIcon = { Icon(ViddyIcons.Play, null) }, onClick = {
+                                menu = false
+                                store.send { open(r.path) }
+                                onClose()
+                            })
+                            if (r.kind == FileKind.VIDEO || r.kind == FileKind.SOUND) {
+                                DropdownMenuItem({ Text("Export…") }, leadingIcon = { Icon(ViddyIcons.Export, null) }, onClick = {
+                                    menu = false
+                                    store.send { open(r.path) }
+                                    onExport()
+                                })
+                            }
+                            DropdownMenuItem({ Text("Share") }, leadingIcon = { Icon(ViddyIcons.Share, null) }, onClick = {
+                                menu = false
+                                onShare(r.path)
+                            })
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

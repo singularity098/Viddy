@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 12 grows the launcher's icon into a splash screen: dark from
+         the first frame, behind the icon and around it (otherwise the
+         system may use white). -->
+    <style name="Theme.Viddy" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/viddy_bg</item>
+        <item name="android:colorBackground">@color/viddy_bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowSplashScreenBackground">@color/viddy_bg</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/viddy_icon_bg</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+    </style>
+</resources>

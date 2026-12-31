@@ -95,6 +95,7 @@ enum JobNews {
     Address(u32, Result<Media, String>),
     Progress(i32, f32, String),
     Done(i32, Result<(PathBuf, Option<String>), String>),
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     Caps(Caps, Option<String>),
 }
 
@@ -254,6 +255,33 @@ impl Session {
         }
     }
 
+    pub fn remove_video_dir(&mut self, i: usize) {
+        let s = &mut self.settings;
+        if i < s.video_dirs.len() {
+            s.video_dirs.remove(i);
+            if s.home > i || s.home >= s.video_dirs.len() {
+                s.home = s.home.saturating_sub(1);
+            }
+            self.changed();
+        }
+    }
+
+    /// Up (-1) or down (1) the list.
+    pub fn move_video_dir(&mut self, i: usize, d: i32) {
+        let s = &mut self.settings;
+        let to = i as i32 + d;
+        if i < s.video_dirs.len() && to >= 0 && (to as usize) < s.video_dirs.len() {
+            let to = to as usize;
+            s.video_dirs.swap(i, to);
+            if s.home == i {
+                s.home = to;
+            } else if s.home == to {
+                s.home = i;
+            }
+            self.changed();
+        }
+    }
+
     /// Before the app goes (or may be stopped at any time, on Android).
     pub fn leave(&mut self) {
         self.note_place();
@@ -320,6 +348,24 @@ impl Session {
             online_subs: Vec::new(),
         });
         Ok(())
+    }
+
+    /// Plays an address as it is, without looking it up.
+    pub fn open_url(&mut self, url: &str, title: &str) {
+        self.start(Current {
+            source: Source {
+                url: url.into(),
+                ..Source::default()
+            },
+            // (A number another app's file got says nothing the next time.)
+            id: if url.starts_with("fdclose:") {
+                format!("lent:{title}")
+            } else {
+                url.into()
+            },
+            title: title.into(),
+            ..Current::default()
+        });
     }
 
     /// Streams what was found at an address. `v` and `a` as in
@@ -555,6 +601,9 @@ impl Session {
         let works = self.interpolations()[e.interpolation as usize].enabled;
         match e.interpolation {
             _ if !e.enabled => return "The enhancements are switched off above.".into(),
+            Interpolation::Motion if !self.caps.filters => {
+                out.push("The motion is followed when exporting".into());
+            }
             Interpolation::Motion | Interpolation::Rife if works && s.shape.fps > 0.0 => {
                 let to = s.shape.fps * e.factor as f64;
                 out.push(format!(
@@ -811,6 +860,12 @@ impl Session {
         if cur.source.url.starts_with("edl://") {
             return Some(
                 "This stream comes in pieces: save it to disk, then export the file".into(),
+            );
+        }
+        if cur.source.url.starts_with("fdclose://") {
+            return Some(
+                "Another app only lends this file: save it to a folder, then open it from there"
+                    .into(),
             );
         }
         let to = c.container();

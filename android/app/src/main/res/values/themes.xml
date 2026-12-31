@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Dark, without a title bar, the window the colour of Viddy's
+         background so nothing flashes while it starts. The bars are made
+         transparent by the activity (edge to edge); Compose draws the rest. -->
+    <style name="Theme.Viddy" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/viddy_bg</item>
+        <item name="android:colorBackground">@color/viddy_bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+    <color name="viddy_bg">#15151a</color>
+    <color name="viddy_icon_bg">#0c1220</color>
+</resources>

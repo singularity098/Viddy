@@ -1,0 +1,151 @@
+// Viddy's Android app: a Jetpack Compose UI (Kotlin) over the Rust engine,
+// which cargo-ndk builds into src/main/jniLibs and UniFFI gives Kotlin
+// bindings for, in build/generated/uniffi (both by build-apk.sh).
+plugins {
+    id "com.android.application"
+    id "org.jetbrains.kotlin.android"
+    id "org.jetbrains.kotlin.plugin.compose"
+}
+
+// The version: VIDDY_VERSION_NAME when CI sets it (a v* tag's number),
+// otherwise the Cargo workspace's version and the commit built, so every
+// APK, local or from CI, says what it is in its name and in the app.
+def cargoVersion = (rootProject.file("../Cargo.toml").text =~ /(?m)^version\s*=\s*"([^"]+)"/)[0][1]
+def commit = ""
+try {
+    def git = ["git", "-C", rootDir.path, "rev-parse", "--short", "HEAD"].execute()
+    def out = git.text.trim()
+    if (git.waitFor() == 0) commit = out
+} catch (ignored) {
+    // No git: the version alone.
+}
+def appVersion = System.getenv("VIDDY_VERSION_NAME") ?: [cargoVersion, commit].findAll().join("-")
+// What About says: CI's build number (APP_BUILD) and channel (APP_CHANNEL), or a local build.
+def appBuild = System.getenv("APP_BUILD")
+def versionLine = "Version " + (System.getenv("VIDDY_VERSION_NAME") ?: cargoVersion) + " · " +
+        (appBuild ? "Build " + appBuild + (System.getenv("APP_CHANNEL") == "dev" ? " · Dev" : "") : "Local build")
+
+// The release key: the repository's secrets (ANDROID_KEYSTORE_BASE64 and friends), which the CI
+// workflow decodes into a keystore file and passes here as ANDROID_KEYSTORE_PATH. Without one (a
+// build by hand) the APK is signed with the debug key, and won't install over a released one.
+def keystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
+def hasReleaseKey = keystorePath != null && !keystorePath.isEmpty() && file(keystorePath).exists()
+
+// arm64-v8a, or for an emulator x86_64 (build-apk.sh).
+def abi = System.getenv("VIDDY_ABI") ?: "arm64-v8a"
+def arch = abi == "arm64-v8a" ? "arm64" : abi
+
+android {
+    namespace "io.github.singularity098.viddy"
+    compileSdk 35
+    buildToolsVersion "35.0.0"
+
+    defaultConfig {
+        resValue "string", "version_line", versionLine
+        applicationId "io.github.singularity098.viddy"
+        minSdk 26
+        targetSdk 35
+        versionCode Integer.parseInt(System.getenv("VIDDY_VERSION_CODE") ?: "1")
+        versionName appVersion
+        ndk {
+            abiFilters abi
+        }
+    }
+
+    signingConfigs {
+        if (hasReleaseKey) {
+            release {
+                storeFile file(keystorePath)
+                storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("ANDROID_KEY_ALIAS")
+                keyPassword System.getenv("ANDROID_KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig hasReleaseKey ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+
+    buildFeatures {
+        compose true
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+
+    sourceSets {
+        // The engine's Kotlin bindings, generated from the Rust library.
+        main.java.srcDirs += "build/generated/uniffi"
+        // mpv and its FFmpeg (unpackMpv, below).
+        main.jniLibs.srcDirs += "build/generated/mpv"
+    }
+
+    // Viddy-<version>-android-arm64.apk (and ...-arm64-debug.apk) instead of app-release.apk:
+    // packages are named <App>-<version>-<platform>-<architecture>.
+    applicationVariants.all { variant ->
+        variant.outputs.all {
+            def type = variant.buildType.name == "release" ? "" : "-${variant.buildType.name}"
+            outputFileName = "Viddy-${variant.versionName}-android-${arch}${type}.apk"
+        }
+    }
+
+    packagingOptions {
+        jniLibs {
+            // Unpacked when installed: yt-dlp's Python, QuickJS and FFmpeg are
+            // programs (named like libraries), which only run as files.
+            useLegacyPackaging true
+            // Python and FFmpeg come as archives with a library's name.
+            keepDebugSymbols += ["**/*.zip.so"]
+            pickFirsts += ["**/libc++_shared.so"]
+        }
+    }
+}
+
+// Only the native libraries of mpv's package: the Rust engine calls libmpv
+// itself, so its Java part (which wants a newer SDK) stays out.
+configurations {
+    mpv
+}
+def unpackMpv = tasks.register("unpackMpv", Sync) {
+    inputs.property("abi", abi)
+    from({ zipTree(configurations.mpv.singleFile) }) {
+        include "jni/${abi}/*.so"
+        exclude "**/libplayer.so"
+    }
+    eachFile { path = path.replaceFirst("^jni/", "") }
+    includeEmptyDirs = false
+    into layout.buildDirectory.dir("generated/mpv")
+}
+preBuild.dependsOn unpackMpv
+
+dependencies {
+    def composeBom = platform("androidx.compose:compose-bom:2024.12.01")
+    implementation composeBom
+    implementation "androidx.compose.ui:ui"
+    implementation "androidx.compose.ui:ui-graphics"
+    implementation "androidx.compose.foundation:foundation"
+    implementation "androidx.compose.material3:material3"
+    implementation "androidx.compose.animation:animation"
+    implementation "androidx.activity:activity-compose:1.9.3"
+    implementation "androidx.core:core-ktx:1.15.0"
+    implementation "androidx.lifecycle:lifecycle-runtime-ktx:2.8.7"
+    implementation "androidx.lifecycle:lifecycle-runtime-compose:2.8.7"
+    implementation "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0"
+    // UniFFI's Kotlin bindings call the Rust library through JNA.
+    // mpv, with its FFmpeg: what plays.
+    mpv "dev.jdtech.mpv:libmpv:1.1.0@aar"
+    // yt-dlp with Python and QuickJS, and a whole FFmpeg for exports.
+    implementation "io.github.junkfood02.youtubedl-android:library:0.18.1"
+    implementation "io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1"
+    implementation "net.java.dev.jna:jna:5.15.0@aar"
+}

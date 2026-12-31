@@ -4,7 +4,7 @@ members = [
     "crates/viddy-core",
     "crates/viddy-player",
     "crates/viddy",
-    #A
+    "crates/viddy-android",
     "crates/uniffi-bindgen",
 ]
 default-members = ["crates/viddy", "crates/viddy-core", "crates/viddy-player"]

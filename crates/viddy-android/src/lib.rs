@@ -1,0 +1,1027 @@
+//! Viddy's session (`viddy_player::session`) for the Kotlin app: calls go
+//! in through [`Engine`], and what there is to show comes back through the
+//! [`Listener`], each part only when it has changed.
+
+#[cfg(target_os = "android")]
+mod java;
+
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{channel, Sender};
+use std::sync::{Arc, Mutex, MutexGuard};
+use viddy_core::enhance::{self, Caps, Interpolation, Upscaler, INTERPOLATION_HEIGHTS, SLIDERS};
+use viddy_core::export::{Container, VideoCodec, HEIGHTS, QUALITIES};
+use viddy_core::formats::{self, Kind};
+use viddy_core::online::{Cookies, SAVE_AS};
+use viddy_core::process::Cancel;
+use viddy_core::settings::{pitch_label, speed_label};
+use viddy_core::tools::{self, Tool, Tools};
+use viddy_core::{browse, time};
+use viddy_player::session::{slider_at, slider_value, ExportChoices, JobState, Notice, Session};
+
+uniffi::setup_scaffolding!();
+
+#[derive(Debug, uniffi::Error)]
+#[uniffi(flat_error)]
+pub enum Failure {
+    Failed(String),
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Failure::Failed(t) = self;
+        f.write_str(t)
+    }
+}
+
+impl From<anyhow::Error> for Failure {
+    fn from(e: anyhow::Error) -> Self {
+        Failure::Failed(format!("{e:#}"))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+pub enum PlayState {
+    Closed,
+    Playing,
+    Paused,
+}
+
+/// What plays. (The labels are ready to show.)
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct NowState {
+    pub state: PlayState,
+    pub title: String,
+    pub info: String,
+    pub path: Option<String>,
+    pub has_video: bool,
+    pub buffering: bool,
+    /// Seconds.
+    pub position: f64,
+    pub duration: f64,
+    pub elapsed: String,
+    pub total: String,
+    pub seekable: bool,
+    /// Width over height, 0 when not known.
+    pub aspect: f64,
+    pub a: Option<f64>,
+    pub b: Option<f64>,
+    pub muted: bool,
+    pub volume: f32,
+    pub repeat: bool,
+    pub speed: f64,
+    pub speed_text: String,
+    pub pitch: i32,
+    pub pitch_text: String,
+    pub sounds: Vec<String>,
+    pub sound: i32,
+    pub subtitle: i32,
+    pub sub_delay: String,
+    pub sub_size: String,
+    pub sound_delay: String,
+    pub enhanced: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct Slider {
+    pub label: String,
+    /// 0..1 along its way, and where it rests.
+    pub value: f32,
+    pub rest: f32,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct OptionRow {
+    pub label: String,
+    pub detail: String,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct EnhanceState {
+    pub enabled: bool,
+    pub sliders: Vec<Slider>,
+    pub upscalers: Vec<OptionRow>,
+    pub upscaler: u32,
+    pub interpolations: Vec<OptionRow>,
+    pub interpolation: u32,
+    pub factor: u32,
+    pub heights: Vec<String>,
+    pub height: u32,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct JobRow {
+    pub id: i32,
+    pub title: String,
+    pub text: String,
+    pub fraction: f32,
+    pub running: bool,
+    pub failed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct FormatRow {
+    pub label: String,
+    pub with_sound: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct AddressState {
+    pub busy: bool,
+    pub error: String,
+    pub found: bool,
+    pub title: String,
+    pub detail: String,
+    /// A playlist's videos: (title, address).
+    pub entries: Vec<EntryRow>,
+    pub videos: Vec<FormatRow>,
+    pub first_video: i32,
+    pub sounds: Vec<String>,
+    pub containers: Vec<String>,
+    pub has_subtitles: bool,
+    pub folder: String,
+    pub recent: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct EntryRow {
+    pub title: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct DirRow {
+    pub label: String,
+    pub path: String,
+    pub home: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct SettingsState {
+    pub video_dirs: Vec<DirRow>,
+    pub show_all: bool,
+    pub resume: bool,
+    pub close_at_end: bool,
+    pub hardware: bool,
+    pub background: bool,
+    pub theme: String,
+    pub download_dir: String,
+    pub version: String,
+    pub config_path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+pub enum FileKind {
+    Folder,
+    Video,
+    Sound,
+    Subtitle,
+    Other,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct FileRow {
+    pub name: String,
+    pub path: String,
+    pub kind: FileKind,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct Folder {
+    pub path: String,
+    pub name: String,
+    pub parent: Option<String>,
+    pub files: Vec<FileRow>,
+    pub error: String,
+}
+
+/// What the export dialog offers and starts with.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct ExportOptions {
+    pub containers: Vec<String>,
+    pub extensions: Vec<String>,
+    /// Which of them hold only sound.
+    pub sound_only: Vec<bool>,
+    pub codecs: Vec<String>,
+    pub qualities: Vec<String>,
+    pub heights: Vec<String>,
+    /// "0:10 to 0:25", or "" without A and B.
+    pub range: String,
+    pub enhancements: String,
+    pub pick: ExportPick,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct ExportPick {
+    pub encode: bool,
+    pub container: u32,
+    pub codec: u32,
+    pub quality: u32,
+    pub height: u32,
+    pub hardware: bool,
+    pub range: bool,
+    pub name: String,
+    pub folder: String,
+}
+
+impl ExportPick {
+    fn choices(&self) -> ExportChoices {
+        ExportChoices {
+            encode: self.encode,
+            container: self.container as usize,
+            codec: self.codec as usize,
+            quality: self.quality as usize,
+            height: self.height as usize,
+            hardware: self.hardware,
+            range: self.range,
+            name: self.name.clone(),
+            dir: PathBuf::from(&self.folder),
+        }
+    }
+}
+
+/// A program of the app's package: what to run it with.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct Program {
+    pub program: String,
+    pub args: Vec<String>,
+}
+
+#[uniffi::export(callback_interface)]
+pub trait Listener: Send + Sync {
+    fn now(&self, state: NowState);
+    fn enhance(&self, state: EnhanceState);
+    fn jobs(&self, rows: Vec<JobRow>);
+    fn address(&self, state: AddressState);
+    fn settings(&self, state: SettingsState);
+    fn toast(&self, text: String, error: bool);
+    /// The video has ended, and the app is to close then.
+    fn close(&self);
+}
+
+#[derive(Default)]
+struct Sent {
+    now: Option<NowState>,
+    enhance: Option<EnhanceState>,
+    jobs: Option<Vec<JobRow>>,
+    address: Option<AddressState>,
+    settings: Option<SettingsState>,
+}
+
+struct Inner {
+    session: Session,
+    listener: Box<dyn Listener>,
+    sent: Sent,
+}
+
+#[derive(uniffi::Object)]
+pub struct Engine {
+    inner: Arc<Mutex<Inner>>,
+    /// Kept so the poll thread goes on.
+    _poke: Sender<()>,
+}
+
+/// The formats Android's own font folder has for scripts, for subtitles.
+fn fonts(dir: &Path) {
+    let link = |from: &str, to: PathBuf| {
+        #[cfg(unix)]
+        if Path::new(from).is_file() && !to.exists() {
+            let _ = std::os::unix::fs::symlink(from, to);
+        }
+    };
+    let _ = std::fs::create_dir_all(dir.join("fonts"));
+    link(
+        "/system/fonts/Roboto-Regular.ttf",
+        dir.join("fonts/Roboto-Regular.ttf"),
+    );
+    // What Roboto lacks: this one has the most scripts.
+    link(
+        "/system/fonts/NotoSansCJK-Regular.ttc",
+        dir.join("subfont.ttf"),
+    );
+}
+
+/// The certificates the system trusts, in one file, as FFmpeg wants them.
+fn certificates(to: &Path) -> bool {
+    let mut all = String::new();
+    for dir in [
+        "/apex/com.android.conscrypt/cacerts",
+        "/system/etc/security/cacerts",
+    ] {
+        for f in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let text = std::fs::read(f.path()).unwrap_or_default();
+            let text = String::from_utf8_lossy(&text);
+            const END: &str = "-----END CERTIFICATE-----";
+            if let (Some(a), Some(b)) = (text.find("-----BEGIN CERTIFICATE-----"), text.find(END)) {
+                all.push_str(&text[a..b + END.len()]);
+                all.push('\n');
+            }
+        }
+        if !all.is_empty() {
+            break;
+        }
+    }
+    !all.is_empty() && std::fs::write(to, all).is_ok()
+}
+
+fn options(files: &Path) -> Vec<(String, String)> {
+    let mpv = files.join("mpv");
+    fonts(&mpv);
+    let pem = mpv.join("cacert.pem");
+    let path = |p: &Path| p.to_string_lossy().into_owned();
+    let mut out: Vec<(String, String)> = [
+        ("vo", "null"),
+        ("gpu-context", "android"),
+        ("opengl-es", "yes"),
+        ("ao", "audiotrack,opensles"),
+        ("force-window", "no"),
+        ("sub-font", "Roboto"),
+        // Phones are easily asked too much with the desktop's.
+        ("scale", "spline36"),
+        ("demuxer-max-bytes", "64MiB"),
+        ("demuxer-max-back-bytes", "32MiB"),
+        ("config", "yes"),
+    ]
+    .map(|(k, v)| (k.to_string(), v.to_string()))
+    .to_vec();
+    out.push(("config-dir".into(), path(&mpv)));
+    out.push(("sub-fonts-dir".into(), path(&mpv.join("fonts"))));
+    if certificates(&pem) {
+        out.push(("tls-ca-file".into(), path(&pem)));
+        out.push(("tls-verify".into(), "yes".into()));
+    }
+    out
+}
+
+#[uniffi::export]
+impl Engine {
+    /// `files`: the app's own folder; `storage`: the shared storage.
+    #[uniffi::constructor]
+    pub fn new(
+        files: String,
+        storage: String,
+        listener: Box<dyn Listener>,
+    ) -> Result<Arc<Engine>, Failure> {
+        #[cfg(target_os = "android")]
+        android_logger::init_once(
+            android_logger::Config::default()
+                .with_max_level(log::LevelFilter::Info)
+                .with_tag("viddy"),
+        );
+        let files = PathBuf::from(files);
+        viddy_core::settings::set_home(&files);
+        let first = !viddy_core::settings::Settings::path().exists();
+        let (poke, poked) = channel::<()>();
+        let wake = Mutex::new(poke.clone());
+        let mut session = Session::new(
+            Arc::new(move || {
+                let _ = wake.lock().unwrap().send(());
+            }),
+            options(&files),
+            // (Its FFmpeg has no filters.)
+            Caps::default(),
+        )?;
+        let storage = PathBuf::from(storage);
+        let s = &mut session.settings;
+        if first {
+            // (The phone's own volume keys do this.)
+            s.volume = 1.0;
+            s.video_dirs = ["Movies", "DCIM", "Download"]
+                .iter()
+                .map(|d| storage.join(d))
+                .collect();
+        }
+        if s.video_dirs.is_empty() {
+            s.video_dirs.push(storage.clone());
+        }
+        s.download_dir.get_or_insert_with(|| storage.join("Movies"));
+        let inner = Arc::new(Mutex::new(Inner {
+            session,
+            listener,
+            sent: Sent::default(),
+        }));
+        inner.lock().unwrap().push();
+        // What the player and the jobs tell of, on a thread of its own:
+        // mpv calls `wake` in the middle of things.
+        let weak = Arc::downgrade(&inner);
+        std::thread::spawn(move || {
+            while poked.recv().is_ok() {
+                while poked.try_recv().is_ok() {}
+                let Some(inner) = weak.upgrade() else { return };
+                lock(&inner).poll();
+                std::thread::sleep(std::time::Duration::from_millis(15));
+            }
+        });
+        Ok(Arc::new(Engine { inner, _poke: poke }))
+    }
+
+    /// Where the programs of the app's package are; `env` for all of them.
+    pub fn set_tools(
+        &self,
+        ffmpeg: String,
+        ffprobe: String,
+        ytdlp: Program,
+        qjs: String,
+        env: std::collections::HashMap<String, String>,
+    ) {
+        let env: Vec<_> = env.into_iter().collect();
+        let tool = |program: String, args| {
+            Some(Tool {
+                program: program.into(),
+                args,
+                env: env.clone(),
+            })
+        };
+        tools::set(Tools {
+            ffmpeg: tool(ffmpeg, Vec::new()),
+            ffprobe: tool(ffprobe, Vec::new()),
+            ytdlp: tool(ytdlp.program, ytdlp.args),
+            qjs: Some(qjs.into()),
+        });
+    }
+
+    pub fn ytdlp_version(&self) -> Option<String> {
+        tools::ytdlp_version()
+    }
+
+    /// The surface to draw on (from `Native.hold`), or 0 for none: when this
+    /// returns, the one before is no longer used.
+    pub fn set_surface(&self, held: i64) {
+        #[cfg(target_os = "android")]
+        self.with(|s| s.player.set_surface(java::raw(held), "gpu"));
+        #[cfg(not(target_os = "android"))]
+        let _ = held;
+    }
+
+    pub fn set_surface_size(&self, w: i32, h: i32) {
+        #[cfg(target_os = "android")]
+        self.with(|s| s.player.set_surface_size(w, h));
+        #[cfg(not(target_os = "android"))]
+        let _ = (w, h);
+    }
+
+    pub fn set_refresh_rate(&self, hz: f64) {
+        self.with(|s| s.player.set_refresh_rate(hz));
+    }
+
+    // --------------------------------------------------------- the files
+
+    pub fn list(&self, dir: String) -> Folder {
+        let all = lock(&self.inner).session.settings.show_all_files;
+        let p = Path::new(&dir);
+        let (files, error) = match browse::list(p, all) {
+            Ok(e) => (e.into_iter().map(row).collect(), String::new()),
+            Err(e) => (Vec::new(), e.to_string()),
+        };
+        Folder {
+            name: name(p),
+            parent: p.parent().map(|p| p.to_string_lossy().into_owned()),
+            path: dir,
+            files,
+            error,
+        }
+    }
+
+    /// What is below `dir` with these words in its name (a folder's files'
+    /// detail is where they are).
+    pub fn search(&self, dir: String, words: String) -> Vec<FileRow> {
+        let mut out = Vec::new();
+        let top = Path::new(&dir);
+        browse::search(top, &words, 500, &Cancel::default(), |e| {
+            let at = e.path.parent().and_then(|p| p.strip_prefix(top).ok());
+            let at = at.map(|p| p.to_string_lossy().into_owned());
+            let mut r = row(e);
+            r.detail = at.unwrap_or_default();
+            out.push(r);
+        });
+        out
+    }
+
+    // ----------------------------------------------------------- playing
+
+    pub fn open(&self, path: String) {
+        self.attempt(|s| s.open_path(Path::new(&path)));
+    }
+
+    /// Something other apps hand over that is no file we can read by path.
+    pub fn open_stream(&self, url: String, title: String) {
+        self.with(|s| s.open_url(&url, &title));
+    }
+
+    pub fn next(&self) {
+        self.attempt(|s| s.step_file(1));
+    }
+    pub fn previous(&self) {
+        self.attempt(|s| s.step_file(-1));
+    }
+    pub fn stop(&self) {
+        self.with(|s| s.stop());
+    }
+    pub fn play_pause(&self) {
+        self.with(|s| s.player.play_pause());
+    }
+    pub fn set_paused(&self, paused: bool) {
+        self.with(|s| s.player.pause(paused));
+    }
+    pub fn seek(&self, seconds: f64) {
+        self.with(|s| s.player.seek(seconds));
+    }
+    pub fn seek_roughly(&self, seconds: f64) {
+        self.with(|s| s.player.seek_roughly(seconds));
+    }
+    pub fn seek_by(&self, seconds: f64) {
+        self.with(|s| s.player.seek_by(seconds));
+    }
+    pub fn step_frame(&self, back: bool) {
+        self.with(|s| s.player.step(back));
+    }
+    pub fn cycle_ab(&self) {
+        self.with(|s| s.player.cycle_ab());
+    }
+    pub fn toggle_repeat(&self) {
+        self.with(|s| s.toggle_repeat());
+    }
+    pub fn set_volume(&self, v: f32) {
+        self.with(|s| s.set_volume(v));
+    }
+    pub fn toggle_mute(&self) {
+        self.with(|s| s.toggle_mute());
+    }
+    pub fn set_speed(&self, v: f64) {
+        self.with(|s| s.set_speed(v));
+    }
+    pub fn set_pitch(&self, v: i32) {
+        self.with(|s| s.set_pitch(v));
+    }
+
+    // ----------------------------------------------- subtitles and sound
+
+    pub fn subtitles(&self) -> Vec<String> {
+        let inner = lock(&self.inner);
+        inner.session.subtitles().into_iter().map(|s| s.0).collect()
+    }
+    /// Below 0: none.
+    pub fn pick_subtitle(&self, i: i32) {
+        self.with(|s| s.pick_subtitle(usize::try_from(i).ok()));
+    }
+    pub fn add_subtitle(&self, path: String) {
+        self.with(|s| s.add_subtitle_file(Path::new(&path)));
+    }
+    pub fn pick_sound(&self, i: u32) {
+        self.with(|s| s.pick_sound(i as usize));
+    }
+    pub fn step_sub_delay(&self, d: i32) {
+        self.with(|s| s.step_sub_delay(d));
+    }
+    pub fn step_sub_size(&self, d: i32) {
+        self.with(|s| s.step_sub_size(d));
+    }
+    pub fn step_sound_delay(&self, d: i32) {
+        self.with(|s| s.step_audio_delay(d));
+    }
+
+    // ------------------------------------------------------ enhancements
+
+    pub fn set_enhanced(&self, on: bool) {
+        self.with(|s| s.enhance(|e| e.enabled = on));
+    }
+    pub fn set_slider(&self, i: u32, at: f32) {
+        let i = i as usize;
+        self.with(|s| s.enhance(|e| e.set(SLIDERS[i].0, slider_value(i, at))));
+    }
+    pub fn reset_slider(&self, i: u32) {
+        self.with(|s| s.enhance(|e| e.reset(SLIDERS[i as usize].0)));
+    }
+    pub fn reset_effects(&self) {
+        self.with(|s| s.enhance(|e| e.reset_effects()));
+    }
+    pub fn pick_upscaler(&self, i: u32) {
+        self.with(|s| s.enhance(|e| e.upscaler = Upscaler::ALL[i as usize]));
+    }
+    pub fn pick_interpolation(&self, i: u32) {
+        self.with(|s| s.enhance(|e| e.interpolation = Interpolation::ALL[i as usize]));
+    }
+    pub fn set_factor(&self, n: u32) {
+        self.with(|s| s.enhance(|e| e.factor = n));
+    }
+    pub fn set_height(&self, i: u32) {
+        self.with(|s| s.enhance(|e| e.interpolation_height = INTERPOLATION_HEIGHTS[i as usize]));
+    }
+
+    // -------------------------------------------------------- an address
+
+    /// `cookies`: a cookies.txt file, or "".
+    pub fn look_up(&self, url: String, cookies: String) {
+        let c = if cookies.is_empty() {
+            Cookies::None
+        } else {
+            Cookies::File(cookies.into())
+        };
+        self.with(|s| s.look_up(&url, c));
+    }
+    pub fn forget_address(&self) {
+        self.with(|s| s.forget_address());
+    }
+    /// Below 0: none.
+    pub fn stream_address(&self, video: i32, sound: i32, subtitles: bool) {
+        let (v, a) = (usize::try_from(video).ok(), usize::try_from(sound).ok());
+        self.attempt(|s| s.stream_address(v, a, subtitles));
+    }
+    pub fn save_address(&self, video: i32, sound: i32, container: u32, subtitles: bool) {
+        let (v, a) = (usize::try_from(video).ok(), usize::try_from(sound).ok());
+        self.attempt(|s| s.save_address(v, a, container as usize, subtitles));
+    }
+
+    // -------------------------------------------------- exports and jobs
+
+    pub fn export_options(&self) -> ExportOptions {
+        let inner = lock(&self.inner);
+        let s = &inner.session;
+        let c = s.export_choices();
+        ExportOptions {
+            containers: Container::ALL.map(|c| c.label().to_string()).to_vec(),
+            extensions: Container::ALL.map(|c| c.ext().to_string()).to_vec(),
+            sound_only: Container::ALL.map(|c| c.audio_only()).to_vec(),
+            codecs: VideoCodec::ALL.map(|c| c.label().to_string()).to_vec(),
+            qualities: QUALITIES.iter().map(|q| q.to_string()).collect(),
+            heights: HEIGHTS
+                .iter()
+                .map(|h| match h {
+                    0 => "The video's own".into(),
+                    h => format!("{h}p"),
+                })
+                .collect(),
+            range: s.ab_range().map_or(String::new(), |(a, b)| {
+                format!("{} to {}", time::clock(a), time::clock(b))
+            }),
+            enhancements: s.export_summary(),
+            pick: ExportPick {
+                encode: c.encode,
+                container: c.container as u32,
+                codec: c.codec as u32,
+                quality: c.quality as u32,
+                height: c.height as u32,
+                hardware: c.hardware,
+                range: c.range,
+                name: c.name,
+                folder: c.dir.to_string_lossy().into_owned(),
+            },
+        }
+    }
+
+    /// Why it can't be exported like this, or "".
+    pub fn export_problem(&self, pick: ExportPick) -> String {
+        let inner = lock(&self.inner);
+        let p = inner.session.export_problem(&pick.choices());
+        p.unwrap_or_default()
+    }
+
+    /// False (and a message) when it can't.
+    pub fn start_export(&self, pick: ExportPick) -> bool {
+        self.attempt(|s| s.start_export(&pick.choices()))
+    }
+
+    pub fn close_job(&self, id: i32) {
+        self.with(|s| s.close_job(id));
+    }
+
+    pub fn job_file(&self, id: i32) -> Option<String> {
+        let f = lock(&self.inner).session.job_file(id)?;
+        Some(f.to_string_lossy().into_owned())
+    }
+
+    // ---------------------------------------------------------- settings
+
+    pub fn set_flag(&self, id: String, v: bool) {
+        self.with(|s| {
+            match id.as_str() {
+                "show-all" => s.settings.show_all_files = v,
+                "resume" => s.settings.resume = v,
+                "close-at-end" => s.settings.close_at_end = v,
+                "hardware" => {
+                    s.settings.hardware_decoding = v;
+                    s.player.set_hardware_decoding(v);
+                }
+                "background" => s.settings.play_in_background = v,
+                _ => log::warn!("no setting {id}"),
+            }
+            s.changed();
+        });
+    }
+
+    pub fn set_theme(&self, name: String) {
+        self.with(|s| {
+            s.settings.theme = name;
+            s.changed();
+        });
+    }
+
+    pub fn set_download_dir(&self, dir: String) {
+        self.with(|s| {
+            s.settings.download_dir = Some(dir.into());
+            s.changed();
+        });
+    }
+
+    pub fn add_video_dir(&self, dir: String) {
+        self.with(|s| {
+            let d = PathBuf::from(dir);
+            if !s.settings.video_dirs.contains(&d) {
+                s.settings.video_dirs.push(d);
+            }
+            s.changed();
+        });
+    }
+
+    pub fn remove_video_dir(&self, i: u32) {
+        self.with(|s| s.remove_video_dir(i as usize));
+    }
+
+    pub fn move_video_dir(&self, i: u32, d: i32) {
+        self.with(|s| s.move_video_dir(i as usize, d));
+    }
+
+    pub fn set_home_dir(&self, i: u32) {
+        self.with(|s| {
+            s.settings.home = i as usize;
+            s.changed();
+        });
+    }
+
+    /// Android may end the app at any time from here on.
+    pub fn save(&self) {
+        self.with(|s| s.leave());
+    }
+
+    /// The app ends.
+    pub fn shutdown(&self) {
+        self.with(|s| {
+            s.leave();
+            s.stop_jobs();
+        });
+    }
+}
+
+impl Engine {
+    fn with<T>(&self, f: impl FnOnce(&mut Session) -> T) -> T {
+        let mut inner = lock(&self.inner);
+        let r = f(&mut inner.session);
+        inner.push();
+        r
+    }
+
+    fn attempt(&self, f: impl FnOnce(&mut Session) -> anyhow::Result<()>) -> bool {
+        let mut inner = lock(&self.inner);
+        let r = f(&mut inner.session);
+        if let Err(e) = &r {
+            inner.listener.toast(format!("{e:#}"), true);
+        }
+        inner.push();
+        r.is_ok()
+    }
+}
+
+/// (A panic elsewhere must not end the app for good.)
+fn lock(m: &Mutex<Inner>) -> MutexGuard<'_, Inner> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn name(p: &Path) -> String {
+    p.file_name()
+        .map_or("/".into(), |n| n.to_string_lossy().into_owned())
+}
+
+fn row(e: browse::Entry) -> FileRow {
+    FileRow {
+        detail: match e.kind {
+            Kind::Folder => String::new(),
+            _ => time::size(e.size),
+        },
+        kind: match e.kind {
+            Kind::Folder => FileKind::Folder,
+            Kind::Video => FileKind::Video,
+            Kind::Audio => FileKind::Sound,
+            Kind::Subtitle => FileKind::Subtitle,
+            Kind::Other => FileKind::Other,
+        },
+        path: e.path.to_string_lossy().into_owned(),
+        name: e.name,
+    }
+}
+
+/// Whether text is an address to look up.
+#[uniffi::export]
+pub fn is_address(text: String) -> bool {
+    formats::is_url(&text)
+}
+
+/// "1:02:03".
+#[uniffi::export]
+pub fn clock(seconds: f64) -> String {
+    time::clock(seconds)
+}
+
+impl Inner {
+    fn poll(&mut self) {
+        for n in self.session.poll() {
+            match n {
+                Notice::Toast(t, e) => self.listener.toast(t, e),
+                Notice::Close => self.listener.close(),
+            }
+        }
+        self.session.save_if_due();
+        self.push();
+    }
+
+    /// Tells the app what has changed.
+    fn push(&mut self) {
+        macro_rules! push {
+            ($field:ident, $new:expr) => {
+                let new = $new;
+                if self.sent.$field.as_ref() != Some(&new) {
+                    self.sent.$field = Some(new.clone());
+                    self.listener.$field(new);
+                }
+            };
+        }
+        push!(now, self.now());
+        push!(enhance, self.enhance());
+        push!(jobs, self.jobs());
+        push!(address, self.address());
+        push!(settings, self.settings());
+    }
+
+    fn now(&self) -> NowState {
+        let s = &self.session;
+        let p = s.player.state();
+        NowState {
+            state: match (p.open, p.paused || p.ended) {
+                (false, _) => PlayState::Closed,
+                (_, true) => PlayState::Paused,
+                _ => PlayState::Playing,
+            },
+            title: s.title(),
+            info: s.info(),
+            path: s.file().map(|f| f.to_string_lossy().into_owned()),
+            has_video: p.has_video(),
+            buffering: p.open && (!p.loaded || p.buffering),
+            // Told ten times a second, unless it is looked at frame by frame.
+            position: if p.paused {
+                p.position
+            } else {
+                (p.position * 10.0).floor() / 10.0
+            },
+            duration: p.duration,
+            elapsed: time::clock(p.position),
+            total: if p.loaded && p.duration <= 0.0 {
+                "live".into()
+            } else {
+                time::clock(p.duration)
+            },
+            seekable: p.seekable && p.duration > 0.0,
+            aspect: p.aspect,
+            a: p.ab.0,
+            b: p.ab.1,
+            muted: s.settings.muted,
+            volume: s.settings.volume,
+            repeat: s.settings.repeat,
+            speed: s.speed(),
+            speed_text: speed_label(s.speed()),
+            pitch: s.pitch(),
+            pitch_text: pitch_label(s.pitch()),
+            sounds: s.sounds(),
+            sound: s.sound().map_or(-1, |i| i as i32),
+            subtitle: s.subtitle().map_or(-1, |i| i as i32),
+            sub_delay: format!("{:.1} s", s.sub_delay()),
+            sub_size: format!("{:.0} %", s.settings.subtitle_size * 100.0),
+            sound_delay: format!("{:.2} s", s.audio_delay()),
+            enhanced: s.settings.enhancements.active(),
+        }
+    }
+
+    fn enhance(&self) -> EnhanceState {
+        let s = &self.session;
+        let e = &s.settings.enhancements;
+        let rest = enhance::Enhancements::default();
+        let options = |c: Vec<viddy_player::session::Choice>| {
+            c.into_iter()
+                .map(|c| OptionRow {
+                    label: c.label.into(),
+                    detail: c.detail,
+                    enabled: c.enabled,
+                })
+                .collect()
+        };
+        EnhanceState {
+            enabled: e.enabled,
+            sliders: SLIDERS
+                .iter()
+                .enumerate()
+                .map(|(i, s)| Slider {
+                    label: s.1.into(),
+                    value: slider_at(i, e.get(s.0)),
+                    rest: slider_at(i, rest.get(s.0)),
+                    text: enhance::value_label(s.0, e.get(s.0)),
+                })
+                .collect(),
+            upscalers: options(s.upscalers()),
+            upscaler: e.upscaler as u32,
+            interpolations: options(s.interpolations()),
+            interpolation: e.interpolation as u32,
+            factor: e.factor,
+            heights: INTERPOLATION_HEIGHTS
+                .iter()
+                .map(|h| match h {
+                    0 => "Its own".into(),
+                    h => format!("{h}p"),
+                })
+                .collect(),
+            height: s.interpolation_height_index() as u32,
+            status: s.enhance_status(),
+        }
+    }
+
+    fn jobs(&self) -> Vec<JobRow> {
+        let jobs = self.session.jobs().iter();
+        jobs.map(|j| JobRow {
+            id: j.id,
+            title: j.title.clone(),
+            text: j.text.clone(),
+            fraction: j.fraction,
+            running: j.state == JobState::Running,
+            failed: j.state == JobState::Failed,
+        })
+        .collect()
+    }
+
+    fn address(&self) -> AddressState {
+        let s = &self.session;
+        let a = s.address();
+        let m = a.media.as_ref();
+        AddressState {
+            busy: a.busy,
+            error: a.error.clone(),
+            found: m.is_some(),
+            title: m.map(|m| m.title.clone()).unwrap_or_default(),
+            detail: a.detail(),
+            entries: m.map_or(Vec::new(), |m| {
+                let e = m.entries.iter();
+                e.map(|e| EntryRow {
+                    title: e.0.clone(),
+                    url: e.1.clone(),
+                })
+                .collect()
+            }),
+            videos: m.map_or(Vec::new(), |m| {
+                let v = m.videos().into_iter();
+                v.map(|f| FormatRow {
+                    label: f.label.clone(),
+                    with_sound: f.audio,
+                })
+                .collect()
+            }),
+            first_video: a.first_video().map_or(-1, |i| i as i32),
+            sounds: m.map_or(Vec::new(), |m| {
+                m.sounds().into_iter().map(|f| f.label.clone()).collect()
+            }),
+            containers: SAVE_AS.iter().map(|c| c.to_string()).collect(),
+            has_subtitles: m.is_some_and(|m| !m.subtitles.is_empty()),
+            folder: s
+                .settings
+                .save_dir(&s.settings.download_dir)
+                .to_string_lossy()
+                .into_owned(),
+            recent: s.settings.recent_urls.clone(),
+        }
+    }
+
+    fn settings(&self) -> SettingsState {
+        let s = &self.session.settings;
+        SettingsState {
+            video_dirs: s
+                .video_dirs
+                .iter()
+                .enumerate()
+                .map(|(i, d)| DirRow {
+                    label: name(d),
+                    path: d.to_string_lossy().into_owned(),
+                    home: i == s.home,
+                })
+                .collect(),
+            show_all: s.show_all_files,
+            resume: s.resume,
+            close_at_end: s.close_at_end,
+            hardware: s.hardware_decoding,
+            background: s.play_in_background,
+            theme: s.theme.clone(),
+            download_dir: s.save_dir(&s.download_dir).to_string_lossy().into_owned(),
+            version: viddy_core::version_line(),
+            config_path: viddy_core::settings::Settings::path()
+                .to_string_lossy()
+                .into_owned(),
+        }
+    }
+}

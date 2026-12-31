@@ -53,9 +53,7 @@ impl Renderer {
             })
             .next();
         #[cfg(unix)]
-        let render_fd = drm
-            .as_ref()
-            .map_or(-1, |f| std::os::fd::AsRawFd::as_raw_fd(f));
+        let render_fd = drm.as_ref().map_or(-1, std::os::fd::AsRawFd::as_raw_fd);
         #[cfg(not(unix))]
         let render_fd = -1;
         let mut request = std::ptr::null_mut();

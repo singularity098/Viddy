@@ -375,31 +375,12 @@ impl App {
     }
 
     pub(crate) fn remove_video_dir(&mut self, i: i32) {
-        let s = &mut self.session.settings;
-        let i = i.max(0) as usize;
-        if i < s.video_dirs.len() {
-            s.video_dirs.remove(i);
-            if s.home > i || s.home >= s.video_dirs.len() {
-                s.home = s.home.saturating_sub(1);
-            }
-            self.session.changed();
-            self.sync_dirs();
-        }
+        self.session.remove_video_dir(i.max(0) as usize);
+        self.sync_dirs();
     }
 
     pub(crate) fn move_video_dir(&mut self, i: i32, d: i32) {
-        let s = &mut self.session.settings;
-        let (a, b) = (i, i + d);
-        if a >= 0 && b >= 0 && (a.max(b) as usize) < s.video_dirs.len() {
-            let (a, b) = (a as usize, b as usize);
-            s.video_dirs.swap(a, b);
-            if s.home == a {
-                s.home = b;
-            } else if s.home == b {
-                s.home = a;
-            }
-            self.session.changed();
-            self.sync_dirs();
-        }
+        self.session.move_video_dir(i.max(0) as usize, d);
+        self.sync_dirs();
     }
 }

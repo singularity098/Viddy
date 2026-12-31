@@ -28,9 +28,10 @@ fi
 mkdir -p "$WORK"
 WORK="$(cd "$WORK" && pwd)"
 
-FFMPEG_TAG=autobuild-2026-12-30-12-43
-FFMPEG_NAME=ffmpeg-n8.1.4-54-gc9f829d653-linux64-gpl-shared-8.1
-FFMPEG_SHA=5f7588b1031db32f98703dfe3dadbcbe274f9e793eac88408ecaeb7dddc80a55
+# (BtbN keeps the last build of each month for two years, others two weeks.)
+FFMPEG_TAG=autobuild-2026-11-30-12-45
+FFMPEG_NAME=ffmpeg-n8.1.3-1018-g945159fc5b-linux64-gpl-shared-8.1
+FFMPEG_SHA=e74164b65c9ea1487ace76af2c1ff7b3b1476bd4d62bd584b0fd986e0a8f3222
 MPV_TAG=v0.42.0
 PLACEBO_TAG=v7.387.0
 RIFE_COMMIT=a7532fc3f9f8f008cd6eecd6f2ffe2a9698e0cf7
