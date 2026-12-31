@@ -1,5 +1,6 @@
 package io.github.singularity098.viddy
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.util.Log
 import com.yausername.ffmpeg.FFmpeg
@@ -25,6 +26,11 @@ object Helpers {
             return
         }
         val base = File(context.noBackupFilesDir, "youtubedl-android")
+        try {
+            renew(context, File(base, "yt-dlp/yt-dlp"))
+        } catch (e: Exception) {
+            Log.w("viddy", "the newer yt-dlp can't be unpacked", e)
+        }
         val python = File(base, "packages/python/usr")
         val ffmpeg = File(base, "packages/ffmpeg/usr")
         val bin = context.applicationInfo.nativeLibraryDir
@@ -43,6 +49,30 @@ object Helpers {
                 "XDG_CACHE_HOME" to context.cacheDir.path,
             ),
         )
+    }
+
+    /**
+     * After an update of Viddy, the yt-dlp that came with it, if that is
+     * newer than the one unpacked before or fetched since.
+     */
+    @SuppressLint("DiscouragedApi")
+    private fun renew(context: Context, ytdlp: File) {
+        // (By name: a debug build made without a connection has none.)
+        val id = context.resources.getIdentifier("ytdlp_version", "raw", context.packageName)
+        if (id == 0) return
+        val ours = context.resources.openRawResource(id).bufferedReader().use { it.readText().trim() }
+        val mark = File(ytdlp.parentFile, "unpacked")
+        val unpacked = if (mark.exists()) mark.readText() else ""
+        val fetched = YoutubeDL.getInstance().version(context).orEmpty()
+        // (Dates, as 2026.12.12.)
+        if (ours <= maxOf(unpacked, fetched)) return
+        val new = File(ytdlp.parentFile, "new")
+        context.resources.openRawResource(com.yausername.youtubedl_android.R.raw.ytdlp).use { from ->
+            new.outputStream().use { from.copyTo(it) }
+        }
+        check(new.renameTo(ytdlp))
+        mark.writeText(ours)
+        Log.i("viddy", "yt-dlp is now $ours")
     }
 
     /** Fetches the newest yt-dlp; its version, or null when it failed. Slow. */

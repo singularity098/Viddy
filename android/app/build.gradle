@@ -88,6 +88,8 @@ android {
         main.java.srcDirs += "build/generated/uniffi"
         // mpv and its FFmpeg (unpackMpv, below).
         main.jniLibs.srcDirs += "build/generated/mpv"
+        // The newest yt-dlp, over the one in youtubedl-android (build-apk.sh).
+        main.res.srcDirs += "build/generated/ytdlp"
     }
 
     // Viddy-<version>-android-arm64.apk (and ...-arm64-debug.apk) instead of app-release.apk:
