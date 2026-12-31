@@ -129,6 +129,13 @@ build_esrgan() {
   cmake -S "$ROOT/native/esrgan" -B "$WORK/esrgan-build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DNCNN_SRC="$WORK/ncnn"
   ninja -C "$WORK/esrgan-build" viddy_esrgan
+  # It has to run on every x86-64, also one without AVX.
+  local avx
+  avx="$(objdump -d "$WORK/esrgan-build/viddy_esrgan.so" | grep -c '%[yz]mm' || true)"
+  if [ "$avx" != 0 ]; then
+    echo "viddy_esrgan.so has $avx AVX instructions: it would crash on processors without them" >&2
+    exit 1
+  fi
 }
 get_esrgan() { # name file checksum
   mkdir -p "$WORK/esrgan"

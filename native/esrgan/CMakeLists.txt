@@ -15,6 +15,12 @@ foreach(off NCNN_INSTALL_SDK NCNN_PIXEL NCNN_PIXEL_ROTATE NCNN_PIXEL_AFFINE NCNN
         NCNN_INT8 NCNN_BF16 NCNN_OPENMP NCNN_SHARED_LIB NCNN_RUNTIME_CPU)
     set(${off} OFF CACHE BOOL "" FORCE)
 endforeach()
+# Without NCNN_RUNTIME_CPU ncnn is built throughout for the best processor it
+# knows, and is an illegal instruction on any other (AVX-512, on most). The GPU
+# does the work here, so what every x86-64 has will do.
+foreach(off NCNN_AVX NCNN_FMA NCNN_FMA4 NCNN_AVX512)
+    set(${off} OFF CACHE BOOL "" FORCE)
+endforeach()
 set(NCNN_SIMPLEOMP ON CACHE BOOL "" FORCE)
 set(NCNN_VULKAN ON CACHE BOOL "" FORCE)
 # (With its own Vulkan headers, and the system's loader looked for as it runs.)
