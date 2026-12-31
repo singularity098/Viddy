@@ -246,6 +246,9 @@ export component MainWindow inherits Window {
     callback toggle-maximize;
     callback close-window;
     callback toggle-fullscreen;
+    // Puts the mouse pointer away, or brings it back (in Rust: Slint changes
+    // a cursor only when the mouse moves).
+    callback show-pointer(bool);
     // Ctrl+plus (1), Ctrl+minus (-1), Ctrl+0 (0); and the system's scale
     // changed (the zoom goes on top of it). Both from Rust.
     callback zoom-by(int);
@@ -289,20 +292,37 @@ export component MainWindow inherits Window {
     // plays.
     property <bool> resting;
     property <bool> bar-shown: root.docked || !root.resting || Now.state != 1 || !Now.has-video || Panels.shown > 0 || root.left-pos > 0 || root.right-pos > 0;
-    property <length> pointer-y;
+    property <length> pointer-x: -1px;
+    property <length> pointer-y: -1px;
+    // Quarters of a second the mouse has rested: after four the pointer goes
+    // from a playing video, after ten the bar too.
     property <int> rest-ticks;
     Timer {
-        interval: 500ms;
-        running: root.fullscreen && !root.resting;
+        interval: 250ms;
+        running: root.rest-ticks < 10;
         triggered => {
             root.rest-ticks = root.rest-ticks + 1;
-            if root.rest-ticks >= 5 && root.pointer-y < root.height - root.bottom-height { root.resting = true; }
+            if root.rest-ticks >= 10 && root.fullscreen && root.pointer-y < root.height - root.bottom-height { root.resting = true; }
         }
     }
     function awake() {
         root.rest-ticks = 0;
         root.resting = false;
     }
+    // The right-click menu came up under a pointer that has not moved since.
+    property <bool> menu-up;
+    // Over the picture itself: not over the bars, a panel or a menu.
+    property <bool> pointer-on-video:
+        root.pointer-x >= root.edge-inset && root.pointer-x < root.width - root.edge-inset
+        && root.pointer-y >= root.top-inset
+        && root.pointer-y < (!root.fullscreen ? root.top-inset + root.mid-height : root.bar-shown ? root.height - root.bottom-height : root.height)
+        && !(root.top-pos > 0 && root.pointer-y < root.top-bar-height)
+        && !(root.left-pos > 0 && root.over-left(root.pointer-x, root.pointer-y))
+        && !(root.right-pos > 0 && root.over-right(root.pointer-x, root.pointer-y))
+        && Panels.shown == 0 && !root.menu-up;
+    property <bool> pointer-hidden: root.rest-ticks >= 4 && Now.state == 1 && Now.has-video
+        && !Discs.in-menu && root.pointer-on-video;
+    changed pointer-hidden => { root.show-pointer(!root.pointer-hidden); }
 
     public function open-left() {
         root.left-pos = 1; root.right-pos = 0; root.left-by-hover = false; root.right-by-hover = false;
@@ -320,13 +340,27 @@ export component MainWindow inherits Window {
 
     // Every pointer move and press, seen before any element (from Rust).
     public function pointer-moved(x: length, y: length) {
-        root.pointer-y = y;
-        root.awake();
+        // (Some systems tell of a pointer that has not moved.)
+        if x != root.pointer-x || y != root.pointer-y {
+            root.pointer-x = x;
+            root.pointer-y = y;
+            root.menu-up = false;
+            root.awake();
+        }
         if root.top-by-hover && root.top-pos > 0 && y > root.top-bar-height + 6px { root.hide-top(); }
         if root.left-by-hover && root.left-pos > 0 && !root.left-dragging && !root.left-resizing && !root.over-left(x, y) { root.close-left(); }
         if root.right-by-hover && root.right-pos > 0 && !root.right-dragging && !root.over-right(x, y) { root.close-right(); }
     }
+    public function pointer-left() {
+        root.pointer-x = -1px;
+        root.pointer-y = -1px;
+        root.awake();
+    }
     public function pointer-pressed(x: length, y: length) {
+        root.pointer-x = x;
+        root.pointer-y = y;
+        root.menu-up = false;
+        root.awake();
         if root.top-pos > 0 {
             if y < root.top-bar-height { root.top-by-hover = false; } else if !root.top-by-hover { root.hide-top(); }
         }
@@ -335,7 +369,7 @@ export component MainWindow inherits Window {
     }
 
     changed left-pos => { Tips.hide(); }
-    changed top-pops => { root.hide-top(); root.resting = false; }
+    changed top-pops => { root.hide-top(); root.awake(); }
     changed right-pos => { Tips.hide(); }
 
     forward-focus: keys;
@@ -409,7 +443,8 @@ export component MainWindow inherits Window {
         y: root.top-inset;
         width: root.width;
         height: root.fullscreen ? root.height : root.mid-height;
-        hide-pointer: root.fullscreen && !root.bar-shown;
+        hide-pointer: root.pointer-hidden;
+        hide-overlays: root.fullscreen && !root.bar-shown;
         clicked => {
             keys.focus();
             // A click beside an open panel puts it away.
@@ -417,7 +452,7 @@ export component MainWindow inherits Window {
         }
         double-clicked => { root.toggle-fullscreen(); }
         start-drag => { if !root.fullscreen { root.start-drag(); } }
-        menu(x, y) => { root.menu-x = x; root.menu-y = y + root.top-inset; video-menu.show(); }
+        menu(x, y) => { root.menu-up = true; root.menu-x = x; root.menu-y = y + root.top-inset; video-menu.show(); }
         scrolled(d) => { root.volume-by(d); }
     }
     video-menu := PopupWindow {

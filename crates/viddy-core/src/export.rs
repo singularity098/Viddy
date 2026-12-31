@@ -852,6 +852,7 @@ mod tests {
                 filters: true,
                 rife: true,
                 esrgan: true,
+                esrgan_speed: [0; 2],
                 compute: true,
                 dolby_vision: true,
             },
@@ -885,7 +886,7 @@ mod tests {
     #[test]
     fn encodes_with_the_enhancements() {
         let mut e = encode();
-        e.enhancements.grain = 40.0;
+        e.enhancements.noise = 40.0;
         e.enhancements.interpolation = Interpolation::Rife;
         e.enhancements.crop_top = 10.0;
         e.speed = 1.5;
@@ -895,7 +896,7 @@ mod tests {
             "{l}"
         );
         assert!(
-            l.contains("noise=alls=") && l.contains("setpts=PTS/1.5000"),
+            l.contains("noise=c0s=") && l.contains("setpts=PTS/1.5000"),
             "{l}"
         );
         assert!(

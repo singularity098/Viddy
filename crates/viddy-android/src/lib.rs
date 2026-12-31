@@ -53,6 +53,8 @@ pub struct NowState {
     pub state: PlayState,
     pub title: String,
     pub info: String,
+    /// "Upscaling on the GPU", while there is any.
+    pub worked_out: String,
     pub path: Option<String>,
     /// Counts up with every one opened, also the same again.
     pub opened: u32,
@@ -1047,6 +1049,7 @@ impl Inner {
             },
             title: s.title(),
             info: s.info(),
+            worked_out: s.worked_out(),
             path: s.file().map(|f| f.to_string_lossy().into_owned()),
             opened: s.opened(),
             has_video: p.has_video(),

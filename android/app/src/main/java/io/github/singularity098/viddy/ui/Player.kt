@@ -76,7 +76,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -90,8 +94,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.singularity098.viddy.Store
-import io.github.singularity098.viddy.core.JobRow
 import io.github.singularity098.viddy.core.Edges
+import io.github.singularity098.viddy.core.JobRow
 import io.github.singularity098.viddy.core.LookState
 import io.github.singularity098.viddy.core.NowState
 import io.github.singularity098.viddy.core.PlayState
@@ -157,6 +161,16 @@ fun PlayerScreen(
     }
     val controls = !small && (!watching || wanted)
     LaunchedEffect(controls) { onControls(controls) }
+    // A mouse's pointer leaves a playing video once it has rested a second.
+    var mouseMoves by remember { mutableIntStateOf(0) }
+    var pointerHidden by remember { mutableStateOf(false) }
+    LaunchedEffect(mouseMoves, playing, watching, controls) {
+        pointerHidden = false
+        if (playing && watching && !controls) {
+            delay(1000)
+            pointerHidden = true
+        }
+    }
     val broken by store.broken.collectAsStateWithLifecycle()
     val isWatching by rememberUpdatedState(watching)
     val turns by rememberUpdatedState(canTurn)
@@ -170,6 +184,19 @@ fun PlayerScreen(
     BoxWithConstraints(
         modifier
             .then(black)
+            .pointerHoverIcon(
+                if (pointerHidden) PointerIcon(android.view.PointerIcon.TYPE_NULL) else PointerIcon.Default,
+                overrideDescendants = pointerHidden,
+            )
+            .pointerInput(Unit) {
+                // (Looked at only: the gestures below still get everything.)
+                awaitPointerEventScope {
+                    while (true) {
+                        val e = awaitPointerEvent(PointerEventPass.Initial)
+                        if (e.changes.any { it.type == PointerType.Mouse }) mouseMoves++
+                    }
+                }
+            }
             .pointerInput(Unit) {
                 detectTapGestures(
                     onDoubleTap = { at ->
@@ -355,6 +382,15 @@ private fun TitleLines(now: NowState?, dim: Color) {
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
     )
+    if (!now?.workedOut.isNullOrEmpty()) {
+        Text(
+            now?.workedOut.orEmpty(),
+            style = MaterialTheme.typography.bodySmall,
+            color = LocalLook.current.accent,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
 }
 
 @Composable

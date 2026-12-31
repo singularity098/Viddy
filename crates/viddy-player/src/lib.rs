@@ -186,6 +186,8 @@ pub(crate) struct Core {
     handle: mpv::Handle,
     /// Compute shaders can draw in the OpenGL shown with.
     computes: AtomicBool,
+    /// What draws is no graphics card: the processor does it all.
+    on_cpu: AtomicBool,
 }
 // libmpv's handle may be used from any thread.
 unsafe impl Send for Core {}
@@ -341,10 +343,34 @@ pub fn find_caps() -> (Caps, std::result::Result<String, String>) {
         esrgan: gpu.is_ok()
             && viddy_core::tools::bundle_dir()
                 .is_some_and(|b| b.join("lib/viddy_esrgan.so").is_file()),
+        esrgan_speed: [0; 2],
         compute: true,
         dolby_vision: placebo.join().unwrap_or(false),
     };
     (caps, gpu)
+}
+
+/// How many thousand pixels of a video a second Real-ESRGAN redraws here, with
+/// its network for drawn video or the one for film (at least 1: it was tried).
+#[cfg(not(target_os = "android"))]
+pub fn try_esrgan(drawn: bool) -> u32 {
+    let speed = mpv::esrgan_speed(drawn).unwrap_or_else(|e| {
+        log::warn!("Real-ESRGAN's filter: {e:#}");
+        0.0
+    });
+    log::info!(
+        "Real-ESRGAN redraws {:.1} million pixels a second",
+        speed / 1e6
+    );
+    ((speed / 1000.0) as u32).max(1)
+}
+
+/// It is one of the drivers that have the processor do a GPU's work.
+pub(crate) fn is_cpu(gpu: &str) -> bool {
+    let gpu = gpu.to_lowercase();
+    ["llvmpipe", "lavapipe", "softpipe", "swiftshader", "swrast"]
+        .iter()
+        .any(|n| gpu.contains(n))
 }
 
 #[cfg(not(target_os = "android"))]
@@ -394,6 +420,7 @@ impl Player {
             api,
             handle,
             computes: AtomicBool::new(!cfg!(target_os = "android")),
+            on_cpu: AtomicBool::new(false),
         });
         let mut options: Vec<(String, String)> = [
             ("config", "no"),
@@ -677,14 +704,35 @@ impl Player {
         } else if let Some(r) = &self.rounds {
             match r.of(to) {
                 // (Exact, or it might show what is before A.)
-                Some(t) => self.command(&["seek", &format!("{t:.3}"), "absolute+exact"]),
+                Some(t) => {
+                    self.upscale_from(Some(t));
+                    self.command(&["seek", &format!("{t:.3}"), "absolute+exact"])
+                }
                 None => self.leave_rounds(to),
             }
         } else {
+            self.upscale_from(how.ends_with("exact").then_some(to));
             self.command(&["seek", &format!("{to:.3}"), how]);
         }
         self.state.position = to;
         self.state.ended = false;
+    }
+
+    /// Before an exact seek: Real-ESRGAN need not draw the frames on the way
+    /// there, which are not shown. (None: it draws all there are.)
+    fn upscale_from(&self, time: Option<f64>) {
+        if self.applied.get("vf").is_some_and(|v| !v.is_empty()) {
+            self.draw_from(time);
+        }
+    }
+
+    fn draw_from(&self, _time: Option<f64>) {
+        #[cfg(not(target_os = "android"))]
+        if self.enhancements.upscaler.filters() {
+            if let Err(e) = mpv::esrgan_from(_time.unwrap_or(f64::MIN)) {
+                log::warn!("{e:#}");
+            }
+        }
     }
 
     pub fn seek_by(&mut self, d: f64) {
@@ -702,6 +750,7 @@ impl Player {
         if self.state.playing() {
             self.pause(true);
         } else if back {
+            self.upscale_from(Some(self.state.position - 1.0));
             self.command(&["frame-back-step"]);
         } else if !self.state.ended {
             self.command(&["frame-step"]);
@@ -967,6 +1016,11 @@ impl Player {
         self.core.computes.load(Ordering::Relaxed)
     }
 
+    /// The processor draws the picture, shaders and all, for want of a GPU.
+    pub fn draws_on_cpu(&self) -> bool {
+        self.core.on_cpu.load(Ordering::Relaxed)
+    }
+
     fn apply(&mut self) {
         let known = self.state.shape.width > 0;
         let caps = Caps {
@@ -1024,6 +1078,12 @@ impl Player {
             self.apply_one(name, value);
         }
         if known || self.held.is_some() || vf.is_empty() {
+            if self.applied.get("vf") != Some(&vf) {
+                // mpv goes back to the last whole picture for a new filter too.
+                let at = self.state.position;
+                let at = self.rounds.as_ref().map_or(Some(at), |r| r.of(at));
+                self.draw_from(at.map(|t| t - 0.5));
+            }
             self.apply_one("vf", vf);
         }
         #[cfg(target_os = "android")]

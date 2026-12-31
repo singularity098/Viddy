@@ -56,6 +56,7 @@ fn plays_seeks_steps_and_repeats() {
             filters: true,
             rife: false,
             esrgan: false,
+            esrgan_speed: [0; 2],
             compute: true,
             dolby_vision: false,
         },

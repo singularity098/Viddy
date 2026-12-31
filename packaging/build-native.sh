@@ -36,6 +36,8 @@ FFMPEG_SHA=e74164b65c9ea1487ace76af2c1ff7b3b1476bd4d62bd584b0fd986e0a8f3222
 MPV_TAG=v0.42.0
 PLACEBO_TAG=v7.387.0
 RIFE_COMMIT=a7532fc3f9f8f008cd6eecd6f2ffe2a9698e0cf7
+# (For Real-ESRGAN; RIFE comes with an older one it was written for.)
+NCNN_COMMIT=7e36d25cb153092ba87a60530455c7376fedf452 # 20261020
 ESRGAN_URL=https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0
 ESRGAN_FILM_SHA=8dc7edb9ac80ccdc30c3a5dca6616509367f05fbc184ad95b731f05bece96292
 ESRGAN_DRAWN_SHA=b8a8376811077954d82ca3fcf476f1ac3da3e8a68a4f4d71363008000a18b75d
@@ -120,7 +122,13 @@ build_rife() {
   mkdir -p "$WORK/rife-build"
   (cd "$WORK/rife-build" && cmake -S "$ROOT/native/rife" -B . -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DRIFE_SRC="$WORK/rife/src" -DCMAKE_POLICY_VERSION_MINIMUM=3.5)
-  ninja -C "$WORK/rife-build" viddy_rife viddy_esrgan
+  ninja -C "$WORK/rife-build" viddy_rife
+}
+build_esrgan() {
+  clone https://github.com/Tencent/ncnn "$NCNN_COMMIT" "$WORK/ncnn"
+  cmake -S "$ROOT/native/esrgan" -B "$WORK/esrgan-build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    -DNCNN_SRC="$WORK/ncnn"
+  ninja -C "$WORK/esrgan-build" viddy_esrgan
 }
 get_esrgan() { # name file checksum
   mkdir -p "$WORK/esrgan"
@@ -139,7 +147,8 @@ get_tools() {
 }
 
 echo "== libmpv"; build_mpv
-echo "== RIFE and Real-ESRGAN"; build_rife
+echo "== RIFE"; build_rife
+echo "== Real-ESRGAN"; build_esrgan
 get_esrgan film realesr-general-x4v3.pth "$ESRGAN_FILM_SHA"
 get_esrgan drawn realesr-animevideov3.pth "$ESRGAN_DRAWN_SHA"
 echo "== tools"; get_tools
@@ -153,7 +162,7 @@ for l in avcodec avdevice avfilter avformat avutil swresample swscale; do
   so="$(ls "$FF"/lib/lib$l.so.* | awk '{ print length, $0 }' | sort -n | head -1 | cut -d' ' -f2-)"
   cp -L "$so" "$OUT/lib/"
 done
-cp "$WORK/rife-build/viddy_rife.so" "$WORK/rife-build/viddy_esrgan.so" "$OUT/lib/"
+cp "$WORK/rife-build/viddy_rife.so" "$WORK/esrgan-build/viddy_esrgan.so" "$OUT/lib/"
 cp -r "$WORK/rife/models/rife-v4.6" "$OUT/models/rife"
 cp "$WORK/rife/LICENSE" "$OUT/models/rife/LICENSE"
 mkdir "$OUT/models/esrgan"

@@ -19,10 +19,10 @@ pub enum Upscaler {
     /// ArtCNN, small and large: networks for film and drawn video alike.
     ArtCnn,
     ArtCnnHq,
-    /// Real-ESRGAN's compact networks, for film and for drawn video: they
+    /// Real-ESRGAN's compact networks, for drawn video and for film: they
     /// restore the picture too, and need a graphics card with Vulkan.
-    EsrganFilm,
     EsrganDrawn,
+    EsrganFilm,
     /// FSRCNNX: a network for film and TV.
     Fsrcnnx,
     /// Anime4K: a network for drawn video.
@@ -33,21 +33,22 @@ impl Upscaler {
     pub const ALL: [Upscaler; 8] = [
         Upscaler::Off,
         Upscaler::Fsr1,
+        Upscaler::Anime4k,
+        Upscaler::Fsrcnnx,
         Upscaler::ArtCnn,
         Upscaler::ArtCnnHq,
-        Upscaler::EsrganFilm,
         Upscaler::EsrganDrawn,
-        Upscaler::Fsrcnnx,
-        Upscaler::Anime4k,
+        Upscaler::EsrganFilm,
     ];
-    /// As they are chosen from: versions of the same one together.
+    /// As they are chosen from: versions of the same one together, and what
+    /// asks the least of the GPU first.
     pub const FAMILIES: [&'static [Upscaler]; 6] = [
         &[Upscaler::Off],
         &[Upscaler::Fsr1],
-        &[Upscaler::ArtCnn, Upscaler::ArtCnnHq],
-        &[Upscaler::EsrganFilm, Upscaler::EsrganDrawn],
-        &[Upscaler::Fsrcnnx],
         &[Upscaler::Anime4k],
+        &[Upscaler::Fsrcnnx],
+        &[Upscaler::ArtCnn, Upscaler::ArtCnnHq],
+        &[Upscaler::EsrganDrawn, Upscaler::EsrganFilm],
     ];
     /// Which of the `FAMILIES` it is in, and which version there.
     pub fn place(self) -> (usize, usize) {
@@ -57,10 +58,14 @@ impl Upscaler {
             .find_map(|(f, all)| Some((f, all.iter().position(|u| *u == self)?)))
             .unwrap_or_default()
     }
-    /// A family chosen: its first version, unless one of it is on already.
+    /// A family chosen: its usual version, unless one of it is on already.
     pub fn pick(self, family: usize) -> Upscaler {
         match Self::FAMILIES.get(family) {
-            Some(all) if !all.contains(&self) => all[0],
+            Some(all) if !all.contains(&self) => match all[0] {
+                // (Most videos are filmed.)
+                Upscaler::EsrganDrawn => Upscaler::EsrganFilm,
+                u => u,
+            },
             _ => self,
         }
     }
@@ -126,6 +131,13 @@ impl Upscaler {
     pub fn computes(self) -> bool {
         matches!(self, Upscaler::ArtCnn | Upscaler::ArtCnnHq)
     }
+    /// Its shader works where the video is shown this much larger than it is.
+    pub fn works_from(self) -> f64 {
+        match self {
+            Upscaler::Anime4k | Upscaler::Fsrcnnx => 1.2,
+            _ => 1.05,
+        }
+    }
     /// It is an FFmpeg filter, not a shader.
     pub fn filters(self) -> bool {
         matches!(self, Upscaler::EsrganFilm | Upscaler::EsrganDrawn)
@@ -155,6 +167,7 @@ pub enum Interpolation {
 }
 
 impl Interpolation {
+    /// What asks the least of the computer first.
     pub const ALL: [Interpolation; 4] = [
         Interpolation::Off,
         Interpolation::Blend,
@@ -192,7 +205,7 @@ impl Interpolation {
     }
 }
 
-/// What this device can do; set once at the start.
+/// What this device can do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Caps {
     /// The player can run FFmpeg filters (Android's can't).
@@ -201,6 +214,9 @@ pub struct Caps {
     pub rife: bool,
     /// The Real-ESRGAN filter is there, with a GPU for it.
     pub esrgan: bool,
+    /// How many thousand pixels of a video a second its networks redraw here,
+    /// the one for film and the one for drawn video; 0 before it was tried.
+    pub esrgan_speed: [u32; 2],
     /// Compute shaders can draw (OpenGL ES, which phones have, can't).
     pub compute: bool,
     /// Filters can make usual colours of Dolby Vision's own (on the GPU).
@@ -213,9 +229,7 @@ pub struct Enhancements {
     /// Off, everything below is kept but not applied (to compare).
     pub enabled: bool,
     /// 0..100.
-    pub grain: f32,
-    /// In pixels of a picture 1080 high, 1..4.
-    pub grain_size: f32,
+    pub noise: f32,
     pub sharpen: f32,
     pub deband: f32,
     /// -100..100.
@@ -231,13 +245,14 @@ pub struct Enhancements {
     pub crop_bottom: f32,
 
     pub upscaler: Upscaler,
-    /// Real-ESRGAN gets the video this tall at most, and makes it twice that.
+    /// Real-ESRGAN gets the video this tall at most, and makes it twice that
+    /// (0: as tall as the GPU can keep up with).
     pub upscale_height: u32,
     pub interpolation: Interpolation,
     /// Frames for each one of the video: 2..4.
     pub factor: u32,
-    /// RIFE looks for motion at half size: faster.
-    pub rife_half: bool,
+    /// RIFE looks for motion at full size, not at half: slower.
+    pub rife_full: bool,
     /// The video is made this tall at most before interpolating (0: as it is).
     pub interpolation_height: u32,
 }
@@ -246,8 +261,7 @@ impl Default for Enhancements {
     fn default() -> Self {
         Enhancements {
             enabled: true,
-            grain: 0.0,
-            grain_size: 1.5,
+            noise: 0.0,
             sharpen: 0.0,
             deband: 0.0,
             hue: 0.0,
@@ -260,21 +274,18 @@ impl Default for Enhancements {
             crop_top: 0.0,
             crop_bottom: 0.0,
             upscaler: Upscaler::Off,
-            upscale_height: 720,
+            upscale_height: 0,
             interpolation: Interpolation::Off,
             factor: 2,
-            rife_half: false,
+            rife_full: false,
             interpolation_height: 1080,
         }
     }
 }
 
-/// The sliders of the effects tab: id, name, least, most.
+/// The sliders of the effects tab: id, name, least, most. What asks the least
+/// of the GPU comes first: the colours and the crop next to nothing.
 pub const SLIDERS: &[(&str, &str, f32, f32)] = &[
-    ("grain", "Film grain", 0.0, 100.0),
-    ("grain-size", "Grain size", 1.0, 4.0),
-    ("sharpen", "Sharpening", 0.0, 100.0),
-    ("deband", "Banding removal", 0.0, 100.0),
     ("brightness", "Brightness", -100.0, 100.0),
     ("contrast", "Contrast", -100.0, 100.0),
     ("saturation", "Saturation", -100.0, 100.0),
@@ -284,6 +295,9 @@ pub const SLIDERS: &[(&str, &str, f32, f32)] = &[
     ("crop-right", "Crop right", 0.0, 45.0),
     ("crop-top", "Crop top", 0.0, 45.0),
     ("crop-bottom", "Crop bottom", 0.0, 45.0),
+    ("noise", "Noise", 0.0, 100.0),
+    ("sharpen", "Sharpening", 0.0, 100.0),
+    ("deband", "Banding removal", 0.0, 100.0),
 ];
 
 /// The playing video, as far as the enhancements depend on it.
@@ -314,8 +328,7 @@ pub struct Playback {
 impl Enhancements {
     pub fn get(&self, id: &str) -> f32 {
         match id {
-            "grain" => self.grain,
-            "grain-size" => self.grain_size,
+            "noise" => self.noise,
             "sharpen" => self.sharpen,
             "deband" => self.deband,
             "hue" => self.hue,
@@ -335,16 +348,9 @@ impl Enhancements {
         let Some(&(_, _, lo, hi)) = SLIDERS.iter().find(|s| s.0 == id) else {
             return;
         };
-        let v = if v.is_finite() { v.clamp(lo, hi) } else { lo };
-        // (Whole steps, but for the grain's size.)
-        let v = if hi > 10.0 {
-            v.round()
-        } else {
-            (v * 10.0).round() / 10.0
-        };
+        let v = if v.is_finite() { v.clamp(lo, hi) } else { lo }.round();
         *match id {
-            "grain" => &mut self.grain,
-            "grain-size" => &mut self.grain_size,
+            "noise" => &mut self.noise,
             "sharpen" => &mut self.sharpen,
             "deband" => &mut self.deband,
             "hue" => &mut self.hue,
@@ -372,9 +378,7 @@ impl Enhancements {
 
     /// Any of the standard effects is on.
     pub fn effects_on(&self) -> bool {
-        SLIDERS
-            .iter()
-            .any(|s| s.0 != "grain-size" && self.get(s.0) != 0.0)
+        SLIDERS.iter().any(|s| self.get(s.0) != 0.0)
     }
 
     pub fn ai_on(&self) -> bool {
@@ -386,14 +390,14 @@ impl Enhancements {
         self.enabled && (self.effects_on() || self.ai_on())
     }
 
-    /// What is on, in words: "Film grain 40 · RIFE (AI) 2×"; "" for nothing.
+    /// What is on, in words: "Noise 40 · RIFE (AI) 2×"; "" for nothing.
     pub fn summary(&self) -> String {
         if !self.enabled {
             return String::new();
         }
         let mut out: Vec<String> = SLIDERS
             .iter()
-            .filter(|s| s.0 != "grain-size" && self.get(s.0) != 0.0)
+            .filter(|s| self.get(s.0) != 0.0)
             .map(|s| format!("{} {}", s.1, value_label(s.0, self.get(s.0))))
             .collect();
         if self.upscaler != Upscaler::Off {
@@ -422,10 +426,7 @@ impl Enhancements {
 
     fn shaders(&self) -> Vec<Shader> {
         let mut out = Vec::new();
-        let fill = |code: &str, amount: f32, size: f32| {
-            code.replace("float(AMOUNT)", &format!("{amount:.5}"))
-                .replace("float(SIZE)", &format!("{size:.2}"))
-        };
+        let fill = |code: &str, amount: f32| code.replace("float(AMOUNT)", &format!("{amount:.5}"));
         if let Some(code) = self.upscaler.shader() {
             out.push(Shader {
                 name: format!("up-{:?}.glsl", self.upscaler),
@@ -441,24 +442,56 @@ impl Enhancements {
         if self.sharpen > 0.0 {
             out.push(Shader {
                 name: format!("sharpen-{:.0}.glsl", self.sharpen),
-                code: fill(
-                    include_str!("../shaders/sharpen.glsl"),
-                    self.sharpen * 0.03,
-                    1.0,
-                ),
+                code: fill(include_str!("../shaders/sharpen.glsl"), self.sharpen * 0.03),
             });
         }
-        if self.grain > 0.0 {
+        if self.noise > 0.0 {
             out.push(Shader {
-                name: format!("grain-{:.0}-{:.1}.glsl", self.grain, self.grain_size),
-                code: fill(
-                    include_str!("../shaders/grain.glsl"),
-                    0.11 * self.grain / 100.0,
-                    self.grain_size,
-                ),
+                name: format!("noise-{:.0}.glsl", self.noise),
+                code: fill(include_str!("../shaders/noise.glsl"), self.noise_strays()),
             });
         }
         out
+    }
+
+    /// How far the noise strays (its standard deviation), of black to white.
+    fn noise_strays(&self) -> f32 {
+        0.12 * self.noise / 100.0
+    }
+
+    /// How tall Real-ESRGAN gets a video that is `height` at most: as chosen,
+    /// or as the GPU keeps up with, if that can gain anything.
+    fn upscale_limit(&self, v: &VideoShape, caps: Caps) -> u32 {
+        if self.upscale_height > 0 {
+            return self.upscale_height;
+        }
+        let speed = caps.esrgan_speed[(self.upscaler == Upscaler::EsrganDrawn) as usize];
+        if speed == 0 {
+            return UPSCALE_UNTRIED;
+        }
+        // (RIFE needs the same GPU, and so does everything else on the screen.)
+        let rife = caps.rife && self.interpolation == Interpolation::Rife;
+        let speed = speed as f64 * 1000.0 * if rife { 0.4 } else { 0.7 };
+        let fps = if v.fps > 0.0 { v.fps } else { 30.0 };
+        let sizes = UPSCALE_HEIGHTS.iter().copied().filter(|h| *h > 0);
+        let mut gains = sizes.filter(|h| h * 2 >= v.height);
+        let least = gains.clone().next_back();
+        gains
+            .find(|h| {
+                let h = v.height.min(*h) as f64;
+                h * h * v.width as f64 / v.height as f64 * fps <= speed
+            })
+            .or(least)
+            .unwrap_or(UPSCALE_UNTRIED)
+    }
+
+    /// The GPU is too slow for the size chosen, or for any that is of use.
+    /// None: that is not known.
+    pub fn upscale_keeps_up(&self, v: &VideoShape, caps: Caps) -> Option<bool> {
+        let speed = caps.esrgan_speed[(self.upscaler == Upscaler::EsrganDrawn) as usize];
+        let (w, h) = self.redrawn(v, caps)?;
+        (speed > 0 && v.fps > 0.0)
+            .then_some((w / 2) as f64 * (h / 2) as f64 * v.fps <= speed as f64 * 1000.0)
     }
 
     /// The size Real-ESRGAN makes of a video, if it is on and that is not
@@ -470,7 +503,7 @@ impl Enhancements {
         if v.width < 8 || v.height < 8 {
             return None;
         }
-        let h = v.height.min(self.upscale_height.max(8));
+        let h = v.height.min(self.upscale_limit(v, caps).max(8));
         if h * 2 < v.height {
             return None;
         }
@@ -479,7 +512,10 @@ impl Enhancements {
     }
 
     /// The filters that do that. Its filter gives a picture as large as it
-    /// takes: it is handed one with each pixel repeated.
+    /// takes, so it is handed the small one in a corner of one that large. And
+    /// it gives each `UPSCALE_DELAY` pictures later, to have several under way:
+    /// so the last is repeated that often, each gets the time of the one it was
+    /// made from, and the first, which are nothing yet, are left out.
     fn upscale_filters(&self, v: &VideoShape, caps: Caps) -> Vec<String> {
         let Some((w, h)) = self.redrawn(v, caps) else {
             return Vec::new();
@@ -489,7 +525,9 @@ impl Enhancements {
             out.push(format!("scale={}:{}:flags=bicubic", w / 2, h / 2));
         }
         out.push("format=rgba".into());
-        out.push(format!("scale={w}:{h}:flags=neighbor"));
+        const D: usize = UPSCALE_DELAY;
+        out.push(format!("tpad=stop={D}:stop_mode=clone"));
+        out.push(format!("pad={w}:{h}:0:0"));
         out.push(format!(
             "frei0r=filter_name=viddy_esrgan:filter_params={}",
             if self.upscaler == Upscaler::EsrganDrawn {
@@ -498,6 +536,13 @@ impl Enhancements {
                 "n"
             }
         ));
+        // (Its registers 1 to D + 1 hold the last times, the newest first.)
+        let times: String = (1..=D)
+            .rev()
+            .map(|i| format!("st({},ld({i}));", i + 1))
+            .collect();
+        out.push(format!("setpts='{times}st(1,PTS);ld({})'", D + 1));
+        out.push(format!("select='gte(n,{D})'"));
         out
     }
 
@@ -529,7 +574,7 @@ impl Enhancements {
             out.push(format!("fps={fps:.6}"));
             out.push(format!(
                 "frei0r=filter_name=viddy_rife:filter_params={n}|{}",
-                if self.rife_half { "y" } else { "n" }
+                if self.rife_full { "n" } else { "y" }
             ));
             out.push(format!("setpts=PTS-{}/({fps:.6}*TB)", n - 1));
         } else {
@@ -636,11 +681,15 @@ impl Enhancements {
         gpu: Option<&Path>,
         ten_bit: bool,
     ) -> Vec<String> {
-        let e = if self.enabled {
+        let mut e = if self.enabled {
             *self
         } else {
             Enhancements::default()
         };
+        if e.upscale_height == 0 {
+            // (There is time.)
+            e.upscale_height = UPSCALE_EXPORT;
+        }
         let mut out = Vec::new();
         let mut shape = *video;
         if e.cropped() {
@@ -712,10 +761,12 @@ impl Enhancements {
         if e.hue != 0.0 {
             out.push(format!("hue=h={:.2}", hue.to_degrees()));
         }
-        if e.grain > 0.0 {
+        if e.noise > 0.0 {
+            // (On the brightness alone, 16..235, and as strong as its
+            // deviation times the root of 3.)
             out.push(format!(
-                "noise=alls={:.0}:allf=t+u",
-                (60.0 * (e.grain / 100.0).powf(1.3)).max(1.0)
+                "format=yuv420p,noise=c0s={:.0}:c0f=t",
+                (e.noise_strays() * 219.0 * 3f32.sqrt()).max(1.0)
             ));
         }
         out.push(format!("format={format}"));
@@ -734,10 +785,9 @@ impl Enhancements {
     }
 }
 
-/// A slider's value as it reads: "40", "+12", "1.5", "10 %".
+/// A slider's value as it reads: "40", "+12", "10 %".
 pub fn value_label(id: &str, v: f32) -> String {
     match id {
-        "grain-size" => format!("{v:.1}"),
         id if id.starts_with("crop") => format!("{v:.0} %"),
         id if SLIDERS.iter().any(|s| s.0 == id && s.2 < 0.0) && v > 0.0 => format!("+{v:.0}"),
         _ if v < 0.0 => format!("−{:.0}", -v),
@@ -748,8 +798,13 @@ pub fn value_label(id: &str, v: f32) -> String {
 /// The heights the video may be made before interpolating (0: its own).
 pub const INTERPOLATION_HEIGHTS: [u32; 5] = [0, 1080, 720, 540, 480];
 
-/// The heights Real-ESRGAN may get the video in.
-pub const UPSCALE_HEIGHTS: [u32; 5] = [1080, 720, 540, 480, 360];
+/// The heights Real-ESRGAN may get the video in (0: what the GPU can do).
+pub const UPSCALE_HEIGHTS: [u32; 6] = [0, 1080, 720, 540, 480, 360];
+/// Until it is known what the GPU can do, and in an export.
+const UPSCALE_UNTRIED: u32 = 540;
+const UPSCALE_EXPORT: u32 = 720;
+/// How many pictures its filter is behind (DELAY in `viddy_esrgan.cpp`).
+const UPSCALE_DELAY: usize = 3;
 
 /// A value inside a filter graph: quoted against both the option's and the
 /// graph's own special characters.
@@ -784,6 +839,7 @@ mod tests {
         filters: true,
         rife: true,
         esrgan: true,
+        esrgan_speed: [0; 2],
         compute: true,
         dolby_vision: true,
     };
@@ -841,7 +897,7 @@ mod tests {
         assert_eq!(
             p.vf,
             "@viddy:lavfi=[scale=-2:720:flags=bicubic,fps=47.952000,\
-             frei0r=filter_name=viddy_rife:filter_params=2|n,setpts=PTS-1/(47.952000*TB)]"
+             frei0r=filter_name=viddy_rife:filter_params=2|y,setpts=PTS-1/(47.952000*TB)]"
         );
         assert_eq!(prop(&p, "hwdec"), "auto-copy");
         assert!(e.playback(&HD, Caps::default()).vf.is_empty());
@@ -868,6 +924,15 @@ mod tests {
     }
 
     #[test]
+    fn shaders_work_from_where_they_say() {
+        for u in Upscaler::ALL {
+            let Some(code) = u.shader() else { continue };
+            let when = code.lines().find(|l| l.starts_with("//!WHEN")).unwrap();
+            assert!(when.contains(&u.works_from().to_string()), "{u:?}: {when}");
+        }
+    }
+
+    #[test]
     fn every_upscaler_can_be_chosen() {
         for u in Upscaler::ALL {
             let (family, version) = u.place();
@@ -886,6 +951,7 @@ mod tests {
     fn esrgan_draws_twice_the_size() {
         let mut e = Enhancements {
             upscaler: Upscaler::EsrganDrawn,
+            upscale_height: 720,
             crop_left: 10.0,
             ..Default::default()
         };
@@ -898,7 +964,9 @@ mod tests {
         assert_eq!(
             p.vf,
             "@viddy:lavfi=[format=rgba,\
-             scale=1708:960:flags=neighbor,frei0r=filter_name=viddy_esrgan:filter_params=y]"
+             tpad=stop=3:stop_mode=clone,pad=1708:960:0:0,\
+             frei0r=filter_name=viddy_esrgan:filter_params=y,\
+             setpts='st(4,ld(3));st(3,ld(2));st(2,ld(1));st(1,PTS);ld(4)',select='gte(n,3)']"
         );
         assert_eq!(prop(&p, "video-crop"), "1538x960+170+0");
         // What is made smaller first must not end up smaller than it was.
@@ -924,11 +992,53 @@ mod tests {
     }
 
     #[test]
+    fn esrgan_takes_what_the_gpu_can_do() {
+        let e = Enhancements {
+            upscaler: Upscaler::EsrganFilm,
+            ..Default::default()
+        };
+        let sd = VideoShape {
+            width: 854,
+            height: 480,
+            fps: 25.0,
+        };
+        let height = |e: &Enhancements, v: &VideoShape, speed: u32| {
+            let caps = Caps {
+                esrgan_speed: [speed, 0],
+                ..FULL
+            };
+            let h = e.redrawn(v, caps).unwrap().1 / 2;
+            (h, e.upscale_keeps_up(v, caps))
+        };
+        // Not tried yet; much too fast a GPU; one for 720 lines; none at all.
+        assert_eq!(height(&e, &HD, 0), (540, None));
+        assert_eq!(height(&e, &HD, 1_000_000), (1080, Some(true)));
+        assert_eq!(height(&e, &HD, 40_000), (720, Some(true)));
+        assert_eq!(height(&e, &HD, 1_000), (540, Some(false)));
+        // Never more than the video has; less only where that is of use.
+        assert_eq!(height(&e, &sd, 1_000_000), (480, Some(true)));
+        assert_eq!(height(&e, &sd, 9_000), (360, Some(true)));
+        // Beside RIFE there is less for it.
+        let both = Enhancements {
+            interpolation: Interpolation::Rife,
+            ..e
+        };
+        assert_eq!(height(&both, &HD, 40_000).0, 540);
+        // An export takes its time.
+        let slow = Caps {
+            esrgan_speed: [1; 2],
+            ..FULL
+        };
+        let out = e.export_filters(&HD, (1920, 1080), slow, None, false);
+        assert!(out.contains(&"pad=2560:1440:0:0".to_string()), "{out:?}");
+    }
+
+    #[test]
     fn switched_off_is_off() {
         let mut e = Enhancements {
             enabled: false,
             upscaler: Upscaler::Fsr1,
-            grain: 50.0,
+            noise: 50.0,
             crop_left: 10.0,
             ..Default::default()
         };

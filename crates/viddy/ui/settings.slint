@@ -16,6 +16,7 @@ export global Prefs {
     in property <bool> single-click;
     in property <bool> hover-opens;
     in property <bool> resume;
+    in property <bool> full-volume;
     in property <bool> close-at-end;
     in property <bool> close-only-outside;
     in property <bool> hardware;
@@ -229,6 +230,11 @@ export component SettingsPanel inherits Rectangle {
                             label: "Go on where you left off";
                             detail: "A video opened again starts where it was stopped.";
                             Toggle { checked: Prefs.resume; toggled(v) => { root.interacted(); Prefs.set-flag("resume", v); } }
+                        }
+                        SettingRow {
+                            label: "Start at full volume";
+                            detail: "Each time Viddy starts, the volume is at 100 %. Otherwise it is as you left it.";
+                            Toggle { checked: Prefs.full-volume; toggled(v) => { root.interacted(); Prefs.set-flag("full-volume", v); } }
                         }
                         SettingRow {
                             label: "Close at the end";

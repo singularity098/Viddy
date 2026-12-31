@@ -67,6 +67,7 @@ fn speaks_the_language_wanted() {
             filters: true,
             rife: false,
             esrgan: false,
+            esrgan_speed: [0; 2],
             compute: true,
             dolby_vision: false,
         },

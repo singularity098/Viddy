@@ -115,6 +115,9 @@ enum JobNews {
     Subtitle(String, Subtitle, Result<PathBuf, String>),
     #[cfg_attr(target_os = "android", allow(dead_code))]
     Caps(Caps, std::result::Result<String, String>),
+    /// How fast Real-ESRGAN is, the network for drawn video or for film.
+    #[cfg_attr(target_os = "android", allow(dead_code))]
+    Speed(bool, u32),
 }
 
 /// What the export dialog holds.
@@ -183,6 +186,8 @@ pub struct Session {
     /// For RIFE; or why there is none.
     gpu: std::result::Result<String, String>,
     caps_known: bool,
+    /// How fast Real-ESRGAN is, is being tried.
+    trying: bool,
     address: Address,
     estimate: Estimate,
     jobs: Vec<JobInfo>,
@@ -257,6 +262,7 @@ impl Session {
             caps,
             gpu: Err(String::new()),
             caps_known: true,
+            trying: false,
             address: Address::default(),
             estimate: Estimate::default(),
             jobs: Vec::new(),
@@ -977,9 +983,39 @@ impl Session {
 
     pub fn enhance(&mut self, f: impl FnOnce(&mut Enhancements)) {
         f(&mut self.settings.enhancements);
-        let e = self.settings.enhancements;
-        self.player.set_enhancements(&e);
+        self.tell_enhancements();
         self.changed();
+    }
+
+    /// To the player. How fast Real-ESRGAN is here is tried first, when it is
+    /// first wanted, and it starts once that is known.
+    fn tell_enhancements(&mut self) {
+        let mut e = self.settings.enhancements;
+        let untried = self.untried();
+        #[cfg(not(target_os = "android"))]
+        if untried && !self.trying {
+            self.trying = true;
+            let drawn = e.upscaler == Upscaler::EsrganDrawn;
+            let (tx, wake) = (self.news_tx.clone(), self.wake.clone());
+            std::thread::spawn(move || {
+                let _ = tx.send(JobNews::Speed(drawn, crate::try_esrgan(drawn)));
+                wake();
+            });
+        }
+        if untried {
+            e.upscaler = Upscaler::Off;
+        }
+        self.player.set_enhancements(&e);
+    }
+
+    /// Real-ESRGAN is on, and how fast it is here is not known yet.
+    fn untried(&self) -> bool {
+        let e = &self.settings.enhancements;
+        let drawn = e.upscaler == Upscaler::EsrganDrawn;
+        e.enabled
+            && e.upscaler.filters()
+            && self.caps.esrgan
+            && self.caps.esrgan_speed[drawn as usize] == 0
     }
 
     /// All of them off, as every session starts.
@@ -1047,7 +1083,7 @@ impl Session {
 
     pub fn upscale_height_index(&self) -> usize {
         let on = self.settings.enhancements.upscale_height;
-        UPSCALE_HEIGHTS.iter().position(|h| *h == on).unwrap_or(1)
+        UPSCALE_HEIGHTS.iter().position(|h| *h == on).unwrap_or(0)
     }
 
     pub fn interpolations(&self) -> Vec<Choice> {
@@ -1111,11 +1147,15 @@ impl Session {
         }
         if e.upscaler.filters() && self.caps.esrgan && s.shape.height > 0 {
             match e.redrawn(&s.shape, self.caps) {
+                Some(_) if self.untried() => {
+                    out.push("Trying how fast Real-ESRGAN is on this GPU…".into());
+                }
                 Some((w, h)) => {
-                    out.push(format!(
-                        "{}×{} → {w}×{h}. If it stutters, choose a smaller picture",
-                        s.shape.width, s.shape.height
-                    ));
+                    let to = format!("Redrawn from {} to {h} lines ({w}×{h})", h / 2);
+                    out.push(match e.upscale_keeps_up(&s.shape, self.caps) {
+                        Some(false) => format!("{to}: more than this GPU can do as it plays"),
+                        _ => to,
+                    });
                 }
                 None => out.push(
                     "This video is too large to gain from it: choose a larger one to redraw".into(),
@@ -1360,7 +1400,7 @@ impl Session {
     }
 
     /// What changes in an export, with the enhancements or without them:
-    /// "Film grain 40 · RIFE 2× · speed 1.25×".
+    /// "Noise 40 · RIFE 2× · speed 1.25×".
     pub fn export_summary(&self, enhance: bool) -> String {
         let mut parts = Vec::new();
         let e = Enhancements {
@@ -1665,7 +1705,14 @@ impl Session {
                     self.gpu = gpu;
                     self.caps_known = true;
                     self.player.set_caps(caps);
+                    self.tell_enhancements();
                     self.player.go_on();
+                }
+                JobNews::Speed(drawn, speed) => {
+                    self.trying = false;
+                    self.caps.esrgan_speed[drawn as usize] = speed;
+                    self.player.set_caps(self.caps);
+                    self.tell_enhancements();
                 }
                 JobNews::Address(n, r) if n == self.address.number => {
                     self.address.busy = false;
@@ -1771,7 +1818,7 @@ impl Session {
             let e = &self.settings.enhancements;
             let size = format!("{}×{}", s.shape.width, s.shape.height);
             let upscales = if e.upscaler.filters() {
-                e.redrawn(&s.shape, self.caps).is_some()
+                e.redrawn(&s.shape, self.caps).is_some() && !self.untried()
             } else {
                 e.enabled && e.upscaler != Upscaler::Off
             };
@@ -1802,6 +1849,64 @@ impl Session {
         parts.retain(|p| !p.is_empty());
         parts.join(" · ")
     }
+
+    /// Where the upscaling and the motion are worked out at the moment:
+    /// "Upscaling on the GPU · motion on the CPU"; "" for neither.
+    pub fn worked_out(&self) -> String {
+        let s = self.player.state();
+        let e = &self.settings.enhancements;
+        if !e.enabled || !s.has_video() || s.shape.height == 0 {
+            return String::new();
+        }
+        let on = |cpu: bool| if cpu { "CPU" } else { "GPU" };
+        // (Real-ESRGAN and RIFE by Vulkan, the shaders by OpenGL.)
+        let vulkan = on(self.gpu.as_deref().is_ok_and(crate::is_cpu));
+        let opengl = on(self.player.draws_on_cpu());
+        let u = e.upscaler;
+        let upscaling = if u == Upscaler::Off || self.upscaler_missing(u).is_some() {
+            None
+        } else if u.filters() {
+            (e.redrawn(&s.shape, self.caps).is_some() && !self.untried()).then_some(vulkan)
+        } else if self.enlarged(u) {
+            Some(opengl)
+        } else {
+            Some("")
+        };
+        let motion = match e.interpolation {
+            Interpolation::Blend => Some(opengl),
+            i if e.moves(&s.shape, self.caps) => Some(match i {
+                Interpolation::Rife => vulkan,
+                _ => "CPU",
+            }),
+            _ => None,
+        };
+        match (upscaling, motion) {
+            (None, None) => String::new(),
+            (Some(""), None) => "Not enlarged: no upscaling".into(),
+            (Some(""), Some(m)) => format!("Motion on the {m} · not enlarged: no upscaling"),
+            (Some(u), None) => format!("Upscaling on the {u}"),
+            (None, Some(m)) => format!("Motion on the {m}"),
+            (Some(u), Some(m)) if u == m => format!("Upscaling and motion on the {u}"),
+            (Some(u), Some(m)) => format!("Upscaling on the {u} · motion on the {m}"),
+        }
+    }
+
+    /// The video is shown so much larger than it is that this shader works.
+    fn enlarged(&self, u: Upscaler) -> bool {
+        let s = self.player.state();
+        let [l, t, r, b] = s.margins;
+        let (w, h) = (s.window[0] - l - r, s.window[1] - t - b);
+        if w <= 0 || h <= 0 {
+            return true;
+        }
+        let e = &self.settings.enhancements;
+        let (mut vw, mut vh, _, _) = e.crop_rect(s.shape.width, s.shape.height);
+        if s.turned % 180 == 90 {
+            (vw, vh) = (vh, vw);
+        }
+        let least = u.works_from();
+        w as f64 > vw as f64 * least && h as f64 > vh as f64 * least
+    }
 }
 
 /// "About 120 MB (the original: 340 MB)".
@@ -1829,7 +1934,6 @@ pub fn slider_at(index: usize, v: f32) -> f32 {
 pub fn slider_step(index: usize) -> f32 {
     let (id, _, lo, hi) = enhance::SLIDERS[index];
     let step = match id {
-        "grain-size" => 0.2,
         id if id.starts_with("crop") => 1.0,
         _ => 2.0,
     };

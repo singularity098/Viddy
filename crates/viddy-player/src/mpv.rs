@@ -209,19 +209,51 @@ pub fn api() -> Result<&'static Api> {
         .map_err(|e| anyhow::anyhow!("{e}"))
 }
 
+/// One of the package's filters. It stays loaded: a Vulkan driver does not like
+/// being unloaded.
+#[cfg(not(target_os = "android"))]
+unsafe fn filter(file: &str) -> Result<&'static libloading::Library> {
+    let dir = viddy_core::tools::bundle_dir().context("Viddy's package is missing")?;
+    Ok(Box::leak(Box::new(open(
+        dir.join("lib").join(file),
+        false,
+    )?)))
+}
+
 /// The name of the GPU the RIFE filter would use, if it is there and there
 /// is one.
 #[cfg(not(target_os = "android"))]
 pub fn rife_gpu() -> Result<Option<String>> {
-    let dir = viddy_core::tools::bundle_dir().context("Viddy's package is missing")?;
     unsafe {
-        let lib = open(dir.join("lib/viddy_rife.so"), false)?;
         let f: libloading::Symbol<unsafe extern "C" fn() -> *const c_char> =
-            lib.get(b"viddy_rife_gpu\0")?;
+            filter("viddy_rife.so")?.get(b"viddy_rife_gpu\0")?;
         let name = f();
-        let name = (!name.is_null()).then(|| text(name));
-        // (A Vulkan driver does not like being unloaded.)
-        std::mem::forget(lib);
-        Ok(name)
+        Ok((!name.is_null()).then(|| text(name)))
+    }
+}
+
+/// Real-ESRGAN's filter, when it is next made (as by each seek), leaves alone
+/// what comes before this time.
+#[cfg(not(target_os = "android"))]
+pub fn esrgan_from(time: f64) -> Result<()> {
+    static LIB: OnceLock<Option<&'static libloading::Library>> = OnceLock::new();
+    let lib = LIB.get_or_init(|| unsafe { filter("viddy_esrgan.so") }.ok());
+    unsafe {
+        let f: libloading::Symbol<unsafe extern "C" fn(f64)> = lib
+            .context("Real-ESRGAN's filter can't be loaded")?
+            .get(b"viddy_esrgan_from\0")?;
+        f(time);
+    }
+    Ok(())
+}
+
+/// How many pixels a second Real-ESRGAN's network for film, or for drawn
+/// video, redraws on this GPU. Takes a moment: the GPU does it to find out.
+#[cfg(not(target_os = "android"))]
+pub fn esrgan_speed(drawn: bool) -> Result<f64> {
+    unsafe {
+        let f: libloading::Symbol<unsafe extern "C" fn(c_int) -> f64> =
+            filter("viddy_esrgan.so")?.get(b"viddy_esrgan_speed\0")?;
+        Ok(f(drawn as c_int))
     }
 }

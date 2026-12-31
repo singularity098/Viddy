@@ -14,6 +14,8 @@ export global Now {
     in property <string> title;
     // "1080p · H.264 · 23.976 fps · VA-API".
     in property <string> info;
+    // "Upscaling on the GPU", while there is any.
+    in property <string> worked-out;
     // 0 nothing open, 1 playing, 2 paused.
     in property <int> state;
     in property <bool> open;
@@ -125,8 +127,8 @@ export global Enhance {
     callback pick-interpolation(int);
     in property <int> factor: 2;
     callback set-factor(int);
-    in property <bool> half;
-    callback set-half(bool);
+    in property <bool> full;
+    callback set-full(bool);
     in property <[string]> heights;
     in property <int> height;
     callback set-height(int);
@@ -591,9 +593,9 @@ export component EnhancePanel inherits Panel {
             }
             Row {
                 height: 48px;
-                text: "Quick RIFE";
-                detail: "Looks for the motion at half the size";
-                Toggle { enabled: Enhance.interpolation == 3; checked: Enhance.half; toggled(v) => { Enhance.set-half(v); } }
+                text: "Full RIFE";
+                detail: "Looks for the motion at full size: finer, much slower";
+                Toggle { enabled: Enhance.interpolation == 3; checked: Enhance.full; toggled(v) => { Enhance.set-full(v); } }
             }
             Text { height: 40px; text: Enhance.status; color: Theme.text-dim; font-size: Theme.font-small; wrap: word-wrap; vertical-alignment: center; }
             HorizontalLayout {
@@ -615,6 +617,8 @@ export component VideoArea inherits Rectangle {
     callback moved;
     callback scrolled(float);
     in property <bool> hide-pointer;
+    // What is drawn over the picture goes with the fullscreen bar.
+    in property <bool> hide-overlays;
     background: Now.has-frame && Now.open ? black : transparent;
     if Now.open && Now.has-frame: Image {
         width: 100%;
@@ -678,8 +682,9 @@ export component VideoArea inherits Rectangle {
         scroll-event(e) => {
             // (With Shift, some systems turn the wheel on its side.)
             if e.delta-y == 0 && !(e.delta-x != 0 && e.modifiers.shift) { return reject; }
-            if Now.has-video && (e.modifiers.shift || e.modifiers.alt || Look.inside) {
-                Look.nearer(e.delta-y + e.delta-x > 0 ? 1.15 : 1 / 1.15, self.mouse-x - self.width / 2, self.mouse-y - self.height / 2, self.width, self.height);
+            if Now.has-video && (e.modifiers.control || e.modifiers.shift || e.modifiers.alt || Look.inside) {
+                // A notch of the wheel is 60; a touchpad gives many small steps.
+                Look.nearer(pow(1.15, max(-1, min(1, (e.delta-y + e.delta-x) / 60px))), self.mouse-x - self.width / 2, self.mouse-y - self.height / 2, self.width, self.height);
             } else {
                 root.scrolled(e.delta-y > 0 ? 0.05 : -0.05);
             }
@@ -705,7 +710,7 @@ export component VideoArea inherits Rectangle {
         }
     }
     // How near one is; a click goes back.
-    if Look.movable && Now.has-frame && !root.hide-pointer: Rectangle {
+    if Look.movable && Now.has-frame && !root.hide-overlays: Rectangle {
         x: root.width - self.width - 30px;
         y: 14px;
         width: near.preferred-width + 28px;
@@ -757,6 +762,7 @@ export component BottomBar inherits Rectangle {
             spacing: 2px;
             Text { text: Now.open ? Now.title : "Not playing"; color: Theme.text; font-size: Theme.font + 1px; font-weight: Theme.regular; overflow: elide; }
             Text { text: Now.info; color: root.quiet; font-size: Theme.font-small; overflow: elide; }
+            if Now.open && Now.worked-out != "": Text { text: Now.worked-out; color: Theme.accent; font-size: Theme.font-small; overflow: elide; }
         }
 
         VerticalLayout {

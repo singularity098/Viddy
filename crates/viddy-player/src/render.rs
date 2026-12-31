@@ -44,13 +44,15 @@ impl Renderer {
     ) -> Result<Renderer> {
         let gl = unsafe { glow::Context::from_loader_function_cstr(|n| get(n)) };
         let v = gl.version();
+        let name = unsafe { gl.get_parameter_string(glow::RENDERER) };
         let computes = !v.is_embedded && (v.major, v.minor) >= (4, 3);
         log::info!(
-            "drawing with OpenGL{} {}.{}",
+            "drawing with OpenGL{} {}.{} on {name}",
             if v.is_embedded { " ES" } else { "" },
             v.major,
             v.minor
         );
+        core.on_cpu.store(crate::is_cpu(&name), Ordering::Relaxed);
         core.computes.store(computes, Ordering::Relaxed);
         // The GPU's own device, for frames that stay on it (VA-API).
         let drm = (128..136)
