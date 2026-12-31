@@ -94,7 +94,7 @@ pub struct State {
     pub bright_scenes: bool,
     /// How it is decoded ("vaapi", "no").
     pub hwdec: String,
-    /// The shape of the picture as shown.
+    /// The shape of the picture, before it is turned.
     pub aspect: f64,
     /// Frames a second after the filters.
     pub shown_fps: f64,
@@ -124,6 +124,15 @@ impl State {
         self.tracks
             .iter()
             .any(|t| t.kind == "video" && t.selected && !t.art)
+    }
+    /// The shape of the picture as shown (a phone held upright films lying
+    /// pictures, to be turned), 0 when not known.
+    pub fn shown_aspect(&self) -> f64 {
+        if self.turned % 180 == 90 && self.aspect > 0.0 {
+            1.0 / self.aspect
+        } else {
+            self.aspect
+        }
     }
     /// The video shown, not a cover.
     pub fn video(&self) -> Option<&Track> {
@@ -271,6 +280,8 @@ const OBSERVED: &[&str] = &[
     "container-fps",
     "width",
     "height",
+    // (Told in this order: which way up, before how wide.)
+    "video-params/rotate",
     "video-params/aspect",
     "estimated-vf-fps",
     "video-codec",
@@ -279,7 +290,6 @@ const OBSERVED: &[&str] = &[
     "demuxer-start-time",
     "file-format",
     "video-params/stereo-in",
-    "video-params/rotate",
     "video-params/par",
     "osd-dimensions",
     "video-params/gamma",

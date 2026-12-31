@@ -119,10 +119,11 @@ mpv, FFmpeg and yt-dlp are inside both packages.
 ### Touch (Android)
 
 A video fills the screen, black around it. The controls are hidden while it
-plays: tap for them, and they go again by themselves. The button makes a wide
-video fullscreen, on its side, and back. With Android's auto-rotate switched
-on, turning the phone does the same; switched off, only the button does. On
-its side, the picture turns over with the phone either way.
+plays: tap for them, and they go again by themselves. A wide video opens
+fullscreen, on its side; the button leaves that, and goes back to it. With
+Android's auto-rotate switched on, turning the phone does the same; switched
+off, only the button does. On its side, the picture turns over with the phone
+either way.
 Two fingers zoom into any video, one then moves it about, or looks around in a
 VR video; the button at the top right shows all of it again.
 Double-tap the left or right third for 10 seconds back or on, the middle for
@@ -212,6 +213,7 @@ The desktop and Android versions do the same, except:
 | Cookies | from Firefox | from a `cookies.txt` file | Android keeps apps out of each other's data |
 | Your own resolvers | yes | no | Android runs no programs from an app's folders |
 | Small window over other apps | – | yes | on the desktop any window can be made small |
+| Wide videos open fullscreen | – | yes | it turns the phone's screen on its side; a desktop's is wide already |
 | Picture turned over with the device | – | yes | |
 | Volume | in the window | the phone's keys | |
 | Fullscreen, windows, single instance, Wayland, zoom, keys, hovering | yes | – | no windows there |

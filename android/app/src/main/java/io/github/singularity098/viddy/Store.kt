@@ -72,6 +72,9 @@ class Store(private val context: Context) : Listener {
     /** Counts the videos other apps handed over: the player comes to the front. */
     val arrivals = MutableStateFlow(0)
 
+    /** The last one opened (`NowState.opened`) that went fullscreen by itself, if it was wide. */
+    var laidOut = 0u
+
     /** The video ended, and Viddy is to close then. */
     val closing = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 

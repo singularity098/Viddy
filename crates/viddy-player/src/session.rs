@@ -169,6 +169,7 @@ pub struct Session {
     audio_delay: f64,
     /// What kind of 3D the video is was found out, or chosen.
     three_d_known: bool,
+    opened: u32,
     /// The 360° camera that wrote the file, and how the sphere is in it once
     /// that is known. `other`: the file with its other half was asked for.
     camera: Option<Camera>,
@@ -245,6 +246,7 @@ impl Session {
             sub_delay: 0.0,
             audio_delay: 0.0,
             three_d_known: false,
+            opened: 0,
             camera: None,
             sphere: None,
             other: false,
@@ -363,8 +365,14 @@ impl Session {
         }
     }
 
+    /// How many have been opened so far.
+    pub fn opened(&self) -> u32 {
+        self.opened
+    }
+
     fn start(&mut self, c: Current) {
         self.note_place();
+        self.opened += 1;
         let at = if self.settings.resume {
             self.resume.at(&c.id).unwrap_or(0.0)
         } else {

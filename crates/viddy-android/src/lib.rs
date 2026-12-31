@@ -54,6 +54,8 @@ pub struct NowState {
     pub title: String,
     pub info: String,
     pub path: Option<String>,
+    /// Counts up with every one opened, also the same again.
+    pub opened: u32,
     pub has_video: bool,
     pub buffering: bool,
     /// Seconds.
@@ -1031,6 +1033,7 @@ impl Inner {
             title: s.title(),
             info: s.info(),
             path: s.file().map(|f| f.to_string_lossy().into_owned()),
+            opened: s.opened(),
             has_video: p.has_video(),
             buffering: p.open && (!p.loaded || p.buffering),
             // Told ten times a second, unless it is looked at frame by frame.
@@ -1050,7 +1053,7 @@ impl Inner {
             aspect: if s.view().three_d.on {
                 s.view().aspect(&s.player.shape())
             } else {
-                p.aspect
+                p.shown_aspect()
             },
             a: p.ab.0,
             b: p.ab.1,

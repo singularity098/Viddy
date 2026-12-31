@@ -115,6 +115,14 @@ fun ViddyRoot(store: Store, host: Host) {
             }
         }
         LaunchedEffect(open) { if (!open) fullscreen = false }
+        // Opened, a wide video goes fullscreen, and the phone's screen on its
+        // side: once, so that one can leave it. (Not one opened to export it.)
+        LaunchedEffect(now?.opened, now?.hasVideo, now?.aspect, host.small) {
+            val n = now ?: return@LaunchedEffect
+            if (host.small || !n.hasVideo || n.aspect <= 0 || n.opened == store.laidOut) return@LaunchedEffect
+            store.laidOut = n.opened
+            if (n.aspect > 1.0 && !export) fullscreen = true
+        }
         // Laid on its side, the phone shows a wide video fullscreen; held
         // upright again, not. (Unless Android's own turning is switched off:
         // the pose isn't known then, and only the button does it.) Only as it is turned: a button pressed with
@@ -167,7 +175,11 @@ fun ViddyRoot(store: Store, host: Host) {
                 canTurn = wide && (phone || full || maxWidth < maxHeight),
                 Modifier
                     .fillMaxSize()
-                    .then(if (small || (full || look?.movable == true) && panel == null) Modifier else Modifier.pullPanels(pull, widthPx, { 0f }, { widthPx }, ::letGo)),
+                    .pullPanels(
+                        pull, widthPx, { 0f }, { widthPx },
+                        enabled = !small && (panel != null || !full && look?.movable != true),
+                        done = ::letGo,
+                    ),
                 onBrowser = { panel = Panel.Browser },
                 onSettings = { panel = Panel.Settings },
                 onAddress = { address = true },
@@ -187,7 +199,7 @@ fun ViddyRoot(store: Store, host: Host) {
                     Modifier
                         .fillMaxSize()
                         .background(Color.Black.copy(alpha = 0.5f * abs(shown)))
-                        .pullPanels(pull, panel to widthPx, dragOpen, { widthPx }, ::letGo)
+                        .pullPanels(pull, panel to widthPx, dragOpen, { widthPx }, done = ::letGo)
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
@@ -198,7 +210,7 @@ fun ViddyRoot(store: Store, host: Host) {
                 SidePanel(
                     left = true, width = panelWidth,
                     offsetPx = -(1f - shown.coerceAtLeast(0f)) * widthPx,
-                    drag = Modifier.pullPanels(pull, panel to widthPx, dragOpen, { widthPx }, ::letGo),
+                    drag = Modifier.pullPanels(pull, panel to widthPx, dragOpen, { widthPx }, done = ::letGo),
                 ) {
                     BrowserScreen(
                         store, settings, now?.path, host.storageChanged,
@@ -217,7 +229,7 @@ fun ViddyRoot(store: Store, host: Host) {
                 SidePanel(
                     left = false, width = panelWidth,
                     offsetPx = (1f + shown.coerceAtMost(0f)) * widthPx,
-                    drag = Modifier.pullPanels(pull, panel to widthPx, dragOpen, { widthPx }, ::letGo),
+                    drag = Modifier.pullPanels(pull, panel to widthPx, dragOpen, { widthPx }, done = ::letGo),
                 ) {
                     SettingsScreen(store, settings, onClose = { panel = null }, onPickFolder = host::pickFolder)
                 }

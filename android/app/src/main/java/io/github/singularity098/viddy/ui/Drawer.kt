@@ -80,30 +80,47 @@ class PanelPull(initial: Float, private val scope: CoroutineScope) {
  * neither); `width` the panel's in px; `done` gets the velocity let go at.
  * Drags something inside takes for itself (a slider, a scrolling row) are
  * left to it.
+ *
+ * Where there is nothing to pull for now, say so with `enabled` rather than
+ * leave this out: taken away in the middle of a gesture, it would end that for
+ * everything inside it too (a pinch, as soon as it zooms).
  */
 fun Modifier.pullPanels(
     pull: PanelPull,
     key: Any?,
     open: () -> Float,
     width: () -> Float,
+    enabled: Boolean = true,
     done: (Float) -> Unit,
-): Modifier = pointerInput(pull, key) {
+): Modifier = pointerInput(pull, key, enabled) {
+    if (!enabled) return@pointerInput
     val tracker = VelocityTracker()
     var total = 0f
-    detectHorizontalDragGestures(
-        onDragStart = {
-            tracker.resetTracking()
-            total = 0f
-            pull.grab(open())
-        },
-        onHorizontalDrag = { change, amount ->
-            change.consume()
-            total += amount
-            // The finger's travel, not its place in this (moving) panel.
-            tracker.addPosition(change.uptimeMillis, Offset(total, 0f))
-            pull.dragBy(amount, width())
-        },
-        onDragEnd = { done(tracker.calculateVelocity().x) },
-        onDragCancel = { done(0f) },
-    )
+    var dragging = false
+    fun end(velocity: Float) {
+        dragging = false
+        done(velocity)
+    }
+    try {
+        detectHorizontalDragGestures(
+            onDragStart = {
+                dragging = true
+                tracker.resetTracking()
+                total = 0f
+                pull.grab(open())
+            },
+            onHorizontalDrag = { change, amount ->
+                change.consume()
+                total += amount
+                // The finger's travel, not its place in this (moving) panel.
+                tracker.addPosition(change.uptimeMillis, Offset(total, 0f))
+                pull.dragBy(amount, width())
+            },
+            onDragEnd = { end(tracker.calculateVelocity().x) },
+            onDragCancel = { end(0f) },
+        )
+    } finally {
+        // (Disabled in the middle of a drag: no panel stays half out.)
+        if (dragging) end(0f)
+    }
 }

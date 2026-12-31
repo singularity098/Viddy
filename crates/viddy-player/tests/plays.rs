@@ -125,3 +125,43 @@ fn plays_seeks_steps_and_repeats() {
         e.iter().any(|e| matches!(e, Event::Failed(_)))
     });
 }
+
+/// Filmed with a phone held upright: stored lying, with a word on turning it.
+#[test]
+fn knows_which_way_up() {
+    viddy_player::prepare();
+    let dir = tempfile::tempdir().unwrap();
+    let o = Options {
+        wake: Box::new(|| {}),
+        mpv: vec![("vo".into(), "null".into()), ("ao".into(), "null".into())],
+        caps: Caps::default(),
+        shader_dir: dir.path().join("shaders"),
+        hardware_decoding: false,
+    };
+    let mut p = match Player::new(o) {
+        Ok(p) => p,
+        Err(e) => return eprintln!("skipped: {e:#}"),
+    };
+    let Some(lying) = make(dir.path()) else {
+        return eprintln!("skipped: no ffmpeg");
+    };
+    let upright = dir.path().join("upright.mp4");
+    let made = viddy_core::tools::get().ffmpeg.is_some_and(|f| {
+        f.command()
+            .args(["-v", "error", "-display_rotation", "90", "-i"])
+            .arg(&lying)
+            .args(["-c", "copy"])
+            .arg(&upright)
+            .status()
+            .is_ok_and(|s| s.success())
+    });
+    if !made {
+        return eprintln!("skipped: this ffmpeg can't say how a video is turned");
+    }
+    for (file, aspect) in [(&lying, 4.0 / 3.0), (&upright, 0.75)] {
+        p.open(&Source::file(file), "", 0.0, true);
+        until(&mut p, "its shape", |p, _| p.state().aspect > 0.0);
+        // Right from the first.
+        assert!((p.state().shown_aspect() - aspect).abs() < 0.01);
+    }
+}

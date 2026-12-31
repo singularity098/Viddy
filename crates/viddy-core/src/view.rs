@@ -307,8 +307,9 @@ impl View {
         let (pw, ph) = self.size(s, w, h);
         let at = (x / pw - self.pan.0, y / ph - self.pan.1);
         self.zoom = (self.zoom * by).clamp(1.0, ZOOM_MOST);
-        // (So that pinching back ends at the whole picture.)
-        if self.zoom < 1.005 {
+        // (So that pinching back ends at the whole picture. Only back: a slow
+        // pinch comes nearer by less than this at a time.)
+        if by < 1.0 && self.zoom < 1.005 {
             self.zoom = 1.0;
         }
         let (pw, ph) = self.size(s, w, h);
@@ -605,6 +606,12 @@ mod tests {
         assert_eq!(v.zoom, 64.0);
         v.nearer(1e-6, 100.0, 100.0, &HD, w, h);
         assert_eq!(v, View::default());
+        // However slowly one goes nearer, it gets there.
+        for _ in 0..500 {
+            v.nearer(1.002, 0.0, 0.0, &HD, w, h);
+        }
+        assert!(v.zoom > 2.0);
+        v.reset();
         // Where there are bars, it stays in the middle until it fills them.
         v.nearer(1.5, 0.0, 300.0, &HD, 900.0, 1600.0);
         assert_eq!(v.pan.1, 0.0);
