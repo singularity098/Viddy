@@ -23,7 +23,8 @@
 // Changed for Viddy: mpv's OpenGL renderer took none of it on strict drivers
 // (Mesa). No 16-bit floats, whose #extension may not stand in the middle of a
 // shader; signed indices; no "const" on what is not constant; and the last
-// pass gives one component, the luma.
+// pass gives one component, the luma. And they run from 1.05 times the size on,
+// not from 1.3.
 
 //!DESC ArtCNN C4F16 (Conv2D)
 //!COMPUTE 24 32 12 16
@@ -33,7 +34,7 @@
 //!WIDTH LUMA.w 2.0 *
 //!HEIGHT LUMA.h 2.0 *
 //!COMPONENTS 4
-//!WHEN OUTPUT.w LUMA.w / 1.3 > OUTPUT.h LUMA.h / 1.3 > *
+//!WHEN OUTPUT.w LUMA.w / 1.05 > OUTPUT.h LUMA.h / 1.05 > *
 #define V4 vec4
 #define M4 mat4
 #define F float
@@ -118,7 +119,7 @@ void hook() {
 //!WIDTH LUMA.w 2.0 *
 //!HEIGHT LUMA.h 2.0 *
 //!COMPONENTS 4
-//!WHEN OUTPUT.w LUMA.w / 1.3 > OUTPUT.h LUMA.h / 1.3 > *
+//!WHEN OUTPUT.w LUMA.w / 1.05 > OUTPUT.h LUMA.h / 1.05 > *
 #define V4 vec4
 #define M4 mat4
 #define F float
@@ -341,7 +342,7 @@ void hook() {
 //!WIDTH LUMA.w 2.0 *
 //!HEIGHT LUMA.h 2.0 *
 //!COMPONENTS 4
-//!WHEN OUTPUT.w LUMA.w / 1.3 > OUTPUT.h LUMA.h / 1.3 > *
+//!WHEN OUTPUT.w LUMA.w / 1.05 > OUTPUT.h LUMA.h / 1.05 > *
 #define V4 vec4
 #define M4 mat4
 #define F float
@@ -564,7 +565,7 @@ void hook() {
 //!WIDTH LUMA.w 2.0 *
 //!HEIGHT LUMA.h 2.0 *
 //!COMPONENTS 4
-//!WHEN OUTPUT.w LUMA.w / 1.3 > OUTPUT.h LUMA.h / 1.3 > *
+//!WHEN OUTPUT.w LUMA.w / 1.05 > OUTPUT.h LUMA.h / 1.05 > *
 #define V4 vec4
 #define M4 mat4
 #define F float
@@ -787,7 +788,7 @@ void hook() {
 //!WIDTH LUMA.w 2.0 *
 //!HEIGHT LUMA.h 2.0 *
 //!COMPONENTS 4
-//!WHEN OUTPUT.w LUMA.w / 1.3 > OUTPUT.h LUMA.h / 1.3 > *
+//!WHEN OUTPUT.w LUMA.w / 1.05 > OUTPUT.h LUMA.h / 1.05 > *
 #define V4 vec4
 #define M4 mat4
 #define F float
@@ -1010,7 +1011,7 @@ void hook() {
 //!WIDTH LUMA.w 2.0 *
 //!HEIGHT LUMA.h 2.0 *
 //!COMPONENTS 4
-//!WHEN OUTPUT.w LUMA.w / 1.3 > OUTPUT.h LUMA.h / 1.3 > *
+//!WHEN OUTPUT.w LUMA.w / 1.05 > OUTPUT.h LUMA.h / 1.05 > *
 #define V4 vec4
 #define M4 mat4
 #define F float
@@ -1234,7 +1235,7 @@ void hook() {
 //!WIDTH LUMA.w 1.0 *
 //!HEIGHT LUMA.h 1.0 *
 //!COMPONENTS 4
-//!WHEN OUTPUT.w LUMA.w / 1.3 > OUTPUT.h LUMA.h / 1.3 > *
+//!WHEN OUTPUT.w LUMA.w / 1.05 > OUTPUT.h LUMA.h / 1.05 > *
 #define V4 vec4
 #define M4 mat4
 #define F float
@@ -1342,7 +1343,7 @@ void hook() {
 //!WIDTH LUMA.w 2.0 *
 //!HEIGHT LUMA.h 2.0 *
 //!COMPONENTS 1
-//!WHEN OUTPUT.w LUMA.w / 1.3 > OUTPUT.h LUMA.h / 1.3 > *
+//!WHEN OUTPUT.w LUMA.w / 1.05 > OUTPUT.h LUMA.h / 1.05 > *
 #define V4 vec4
 #define M4 mat4
 #define F float

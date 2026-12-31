@@ -3,8 +3,9 @@
 //! filters), so that an export looks like what was on screen.
 //!
 //! Standard effects are cheap. The AI ones are not: upscaling with a neural
-//! network runs as GPU shaders at the screen's size; RIFE motion
-//! interpolation runs as an FFmpeg filter (`native/rife`).
+//! network runs as GPU shaders at the screen's size, or, for the larger
+//! Real-ESRGAN, as an FFmpeg filter (`native/esrgan`), as RIFE's motion
+//! interpolation does (`native/rife`).
 
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -18,6 +19,10 @@ pub enum Upscaler {
     /// ArtCNN, small and large: networks for film and drawn video alike.
     ArtCnn,
     ArtCnnHq,
+    /// Real-ESRGAN's compact networks, for film and for drawn video: they
+    /// restore the picture too, and need a graphics card with Vulkan.
+    EsrganFilm,
+    EsrganDrawn,
     /// FSRCNNX: a network for film and TV.
     Fsrcnnx,
     /// Anime4K: a network for drawn video.
@@ -25,20 +30,71 @@ pub enum Upscaler {
 }
 
 impl Upscaler {
-    pub const ALL: [Upscaler; 6] = [
+    pub const ALL: [Upscaler; 8] = [
         Upscaler::Off,
         Upscaler::Fsr1,
         Upscaler::ArtCnn,
         Upscaler::ArtCnnHq,
+        Upscaler::EsrganFilm,
+        Upscaler::EsrganDrawn,
         Upscaler::Fsrcnnx,
         Upscaler::Anime4k,
     ];
+    /// As they are chosen from: versions of the same one together.
+    pub const FAMILIES: [&'static [Upscaler]; 6] = [
+        &[Upscaler::Off],
+        &[Upscaler::Fsr1],
+        &[Upscaler::ArtCnn, Upscaler::ArtCnnHq],
+        &[Upscaler::EsrganFilm, Upscaler::EsrganDrawn],
+        &[Upscaler::Fsrcnnx],
+        &[Upscaler::Anime4k],
+    ];
+    /// Which of the `FAMILIES` it is in, and which version there.
+    pub fn place(self) -> (usize, usize) {
+        Self::FAMILIES
+            .iter()
+            .enumerate()
+            .find_map(|(f, all)| Some((f, all.iter().position(|u| *u == self)?)))
+            .unwrap_or_default()
+    }
+    /// A family chosen: its first version, unless one of it is on already.
+    pub fn pick(self, family: usize) -> Upscaler {
+        match Self::FAMILIES.get(family) {
+            Some(all) if !all.contains(&self) => all[0],
+            _ => self,
+        }
+    }
+    /// Another version of the same.
+    pub fn pick_version(self, version: usize) -> Upscaler {
+        let all = Self::FAMILIES[self.place().0];
+        *all.get(version).unwrap_or(&self)
+    }
+    /// What all its versions are called.
+    pub fn family(self) -> &'static str {
+        match self {
+            Upscaler::ArtCnnHq => "ArtCNN",
+            Upscaler::EsrganFilm | Upscaler::EsrganDrawn => "Real-ESRGAN",
+            u => u.label(),
+        }
+    }
+    /// Its name among them.
+    pub fn version(self) -> &'static str {
+        match self {
+            Upscaler::ArtCnn => "Standard",
+            Upscaler::ArtCnnHq => "HQ",
+            Upscaler::EsrganFilm => "Film",
+            Upscaler::EsrganDrawn => "Drawn",
+            _ => "",
+        }
+    }
     pub fn label(self) -> &'static str {
         match self {
             Upscaler::Off => "Off",
             Upscaler::Fsr1 => "AMD FSR 1",
             Upscaler::ArtCnn => "ArtCNN",
             Upscaler::ArtCnnHq => "ArtCNN HQ",
+            Upscaler::EsrganFilm => "Real-ESRGAN (film)",
+            Upscaler::EsrganDrawn => "Real-ESRGAN (drawn)",
             Upscaler::Fsrcnnx => "FSRCNNX",
             Upscaler::Anime4k => "Anime4K",
         }
@@ -56,8 +112,12 @@ impl Upscaler {
             Upscaler::Fsr1 => {
                 "Edge-aware upscaling and sharpening. The lightest: runs on anything."
             }
-            Upscaler::ArtCnn => "A neural network for film and animation alike.",
-            Upscaler::ArtCnnHq => "The larger ArtCNN: more detail, for a fast GPU.",
+            Upscaler::ArtCnn => "A neural network for film and animation alike, then sharpening.",
+            Upscaler::ArtCnnHq => "The larger network: finer lines, for a fast GPU.",
+            Upscaler::EsrganFilm => "Redraws film and TV, and cleans it up. For a strong GPU.",
+            Upscaler::EsrganDrawn => {
+                "Redraws anime and cartoons, and cleans them up. Half the work."
+            }
             Upscaler::Fsrcnnx => "A neural network trained on photographs: film and TV.",
             Upscaler::Anime4k => "A neural network for anime and other drawn video.",
         }
@@ -66,9 +126,13 @@ impl Upscaler {
     pub fn computes(self) -> bool {
         matches!(self, Upscaler::ArtCnn | Upscaler::ArtCnnHq)
     }
+    /// It is an FFmpeg filter, not a shader.
+    pub fn filters(self) -> bool {
+        matches!(self, Upscaler::EsrganFilm | Upscaler::EsrganDrawn)
+    }
     fn shader(self) -> Option<&'static str> {
         match self {
-            Upscaler::Off => None,
+            Upscaler::Off | Upscaler::EsrganFilm | Upscaler::EsrganDrawn => None,
             Upscaler::Fsr1 => Some(include_str!("../shaders/fsr1.glsl")),
             Upscaler::ArtCnn => Some(include_str!("../shaders/ArtCNN_C4F16.glsl")),
             Upscaler::ArtCnnHq => Some(include_str!("../shaders/ArtCNN_C4F32.glsl")),
@@ -135,6 +199,8 @@ pub struct Caps {
     pub filters: bool,
     /// The RIFE filter is there, with a GPU for it.
     pub rife: bool,
+    /// The Real-ESRGAN filter is there, with a GPU for it.
+    pub esrgan: bool,
     /// Compute shaders can draw (OpenGL ES, which phones have, can't).
     pub compute: bool,
     /// Filters can make usual colours of Dolby Vision's own (on the GPU).
@@ -165,6 +231,8 @@ pub struct Enhancements {
     pub crop_bottom: f32,
 
     pub upscaler: Upscaler,
+    /// Real-ESRGAN gets the video this tall at most, and makes it twice that.
+    pub upscale_height: u32,
     pub interpolation: Interpolation,
     /// Frames for each one of the video: 2..4.
     pub factor: u32,
@@ -192,6 +260,7 @@ impl Default for Enhancements {
             crop_top: 0.0,
             crop_bottom: 0.0,
             upscaler: Upscaler::Off,
+            upscale_height: 720,
             interpolation: Interpolation::Off,
             factor: 2,
             rife_half: false,
@@ -363,6 +432,12 @@ impl Enhancements {
                 code: code.to_string(),
             });
         }
+        if self.upscaler.computes() {
+            out.push(Shader {
+                name: "crisp.glsl".into(),
+                code: include_str!("../shaders/crisp.glsl").into(),
+            });
+        }
         if self.sharpen > 0.0 {
             out.push(Shader {
                 name: format!("sharpen-{:.0}.glsl", self.sharpen),
@@ -383,6 +458,46 @@ impl Enhancements {
                 ),
             });
         }
+        out
+    }
+
+    /// The size Real-ESRGAN makes of a video, if it is on and that is not
+    /// smaller than the video is.
+    pub fn redrawn(&self, v: &VideoShape, caps: Caps) -> Option<(u32, u32)> {
+        if !self.enabled || !self.upscaler.filters() || !caps.esrgan {
+            return None;
+        }
+        if v.width < 8 || v.height < 8 {
+            return None;
+        }
+        let h = v.height.min(self.upscale_height.max(8));
+        if h * 2 < v.height {
+            return None;
+        }
+        let w = (v.width as f64 * h as f64 / v.height as f64).round() as u32;
+        Some((w * 2, h * 2))
+    }
+
+    /// The filters that do that. Its filter gives a picture as large as it
+    /// takes: it is handed one with each pixel repeated.
+    fn upscale_filters(&self, v: &VideoShape, caps: Caps) -> Vec<String> {
+        let Some((w, h)) = self.redrawn(v, caps) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        if (w / 2, h / 2) != (v.width, v.height) {
+            out.push(format!("scale={}:{}:flags=bicubic", w / 2, h / 2));
+        }
+        out.push("format=rgba".into());
+        out.push(format!("scale={w}:{h}:flags=neighbor"));
+        out.push(format!(
+            "frei0r=filter_name=viddy_esrgan:filter_params={}",
+            if self.upscaler == Upscaler::EsrganDrawn {
+                "y"
+            } else {
+                "n"
+            }
+        ));
         out
     }
 
@@ -436,11 +551,18 @@ impl Enhancements {
             // (It would leave a broken picture, or none.)
             e.upscaler = Upscaler::Off;
         }
-        let vf = if caps.filters {
-            e.interpolation_filters(video, caps).join(",")
-        } else {
-            String::new()
-        };
+        // The upscaling first: it has fewer frames to do then.
+        let mut shape = *video;
+        let mut vf = Vec::new();
+        if caps.filters {
+            vf = e.upscale_filters(video, caps);
+            if let Some((w, h)) = e.redrawn(video, caps) {
+                (shape.width, shape.height) = (w, h);
+            }
+            vf.extend(e.interpolation_filters(&shape, caps));
+        }
+        let moved = caps.filters && !e.interpolation_filters(&shape, caps).is_empty();
+        let vf = vf.join(",");
         let blend = e.interpolation == Interpolation::Blend;
         let n = |v: f32| format!("{v:.0}");
         let mut props = vec![
@@ -467,8 +589,7 @@ impl Enhancements {
             ("tscale", "linear".into()),
         ];
         // The crop is in the pixels of the filtered picture.
-        let mut shape = *video;
-        if !vf.is_empty() && e.interpolation_height > 0 && shape.height > e.interpolation_height {
+        if moved && e.interpolation_height > 0 && shape.height > e.interpolation_height {
             shape.width =
                 (shape.width as f64 * e.interpolation_height as f64 / shape.height as f64 / 2.0)
                     .round() as u32
@@ -525,6 +646,10 @@ impl Enhancements {
         if e.cropped() {
             let (w, h, x, y) = e.crop_rect(video.width, video.height);
             out.push(format!("crop={w}:{h}:{x}:{y}"));
+            (shape.width, shape.height) = (w, h);
+        }
+        out.extend(e.upscale_filters(&shape, caps));
+        if let Some((w, h)) = e.redrawn(&shape, caps) {
             (shape.width, shape.height) = (w, h);
         }
         out.extend(e.interpolation_filters(&shape, caps));
@@ -623,6 +748,9 @@ pub fn value_label(id: &str, v: f32) -> String {
 /// The heights the video may be made before interpolating (0: its own).
 pub const INTERPOLATION_HEIGHTS: [u32; 5] = [0, 1080, 720, 540, 480];
 
+/// The heights Real-ESRGAN may get the video in.
+pub const UPSCALE_HEIGHTS: [u32; 5] = [1080, 720, 540, 480, 360];
+
 /// A value inside a filter graph: quoted against both the option's and the
 /// graph's own special characters.
 fn escape(s: &str) -> String {
@@ -655,6 +783,7 @@ mod tests {
     const FULL: Caps = Caps {
         filters: true,
         rife: true,
+        esrgan: true,
         compute: true,
         dolby_vision: true,
     };
@@ -731,11 +860,67 @@ mod tests {
                 ..Default::default()
             };
             let has = |c: Caps| !e.playback(&HD, c).shaders.is_empty();
-            assert_eq!(has(FULL), u != Upscaler::Off);
+            assert_eq!(has(FULL), u != Upscaler::Off && !u.filters());
             let compute = u.shader().is_some_and(|s| s.contains("//!COMPUTE"));
             assert_eq!(compute, u.computes());
-            assert_eq!(has(Caps::default()), u != Upscaler::Off && !compute);
+            assert_eq!(has(Caps::default()), has(FULL) && !compute);
         }
+    }
+
+    #[test]
+    fn every_upscaler_can_be_chosen() {
+        for u in Upscaler::ALL {
+            let (family, version) = u.place();
+            assert_eq!(Upscaler::FAMILIES[family][version], u);
+            assert_eq!(Upscaler::Off.pick(family).pick_version(version), u);
+            // (Its family chosen again, the version stays.)
+            assert_eq!(u.pick(family), u);
+            assert_eq!(
+                u.version().is_empty(),
+                Upscaler::FAMILIES[family].len() == 1
+            );
+        }
+    }
+
+    #[test]
+    fn esrgan_draws_twice_the_size() {
+        let mut e = Enhancements {
+            upscaler: Upscaler::EsrganDrawn,
+            crop_left: 10.0,
+            ..Default::default()
+        };
+        let sd = VideoShape {
+            width: 854,
+            height: 480,
+            fps: 25.0,
+        };
+        let p = e.playback(&sd, FULL);
+        assert_eq!(
+            p.vf,
+            "@viddy:lavfi=[format=rgba,\
+             scale=1708:960:flags=neighbor,frei0r=filter_name=viddy_esrgan:filter_params=y]"
+        );
+        assert_eq!(prop(&p, "video-crop"), "1538x960+170+0");
+        // What is made smaller first must not end up smaller than it was.
+        assert_eq!(e.redrawn(&HD, FULL), Some((2560, 1440)));
+        let uhd = VideoShape {
+            width: 3840,
+            height: 2160,
+            fps: 25.0,
+        };
+        assert_eq!(e.redrawn(&uhd, FULL), None);
+        e.upscale_height = 1080;
+        assert_eq!(e.redrawn(&uhd, FULL), Some((3840, 2160)));
+        // Without its filter, nothing.
+        assert!(e.playback(&sd, Caps::default()).vf.is_empty());
+        // Before the frames in between, which are of the larger picture.
+        e.interpolation = Interpolation::Rife;
+        let vf = e.playback(&HD, FULL).vf;
+        assert!(vf.find("viddy_esrgan") < vf.find("scale=-2:1080"));
+        assert!(vf.find("scale=-2:1080") < vf.find("viddy_rife"));
+        let out = e.export_filters(&sd, (1280, 720), FULL, None, false);
+        assert_eq!(out[0], "crop=770:480:84:0");
+        assert!(out.contains(&"scale=1280:720:flags=lanczos,setsar=1".to_string()));
     }
 
     #[test]

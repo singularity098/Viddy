@@ -682,7 +682,8 @@ impl Plan {
                 let f = TempFile::new("glsl");
                 std::fs::write(&f.0, e.enhancements.export_shader())?;
                 plan.shader = Some(f);
-            } else if e.enhancements.upscaler != Upscaler::Off {
+            } else if e.enhancements.upscaler != Upscaler::Off && !e.enhancements.upscaler.filters()
+            {
                 plan.note = Some(
                     "Upscaling was left out: it needs FFmpeg with Vulkan, which isn't available here"
                         .to_string(),
@@ -850,6 +851,7 @@ mod tests {
             caps: Caps {
                 filters: true,
                 rife: true,
+                esrgan: true,
                 compute: true,
                 dolby_vision: true,
             },

@@ -11,7 +11,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use viddy_core::disc::{self, Part};
-use viddy_core::enhance::{self, Interpolation, Upscaler, INTERPOLATION_HEIGHTS, SLIDERS};
+use viddy_core::enhance::{
+    self, Interpolation, Upscaler, INTERPOLATION_HEIGHTS, SLIDERS, UPSCALE_HEIGHTS,
+};
 use viddy_core::export::{Container, VideoCodec, HEIGHTS, QUALITIES};
 use viddy_core::online::{Cookies, SAVE_AS};
 use viddy_core::settings::{pitch_label, speed_label, ReplayGain, Settings};
@@ -364,7 +366,16 @@ impl App {
         on!(app, e, on_reset_effects, |a| a
             .enhance(|e| e.reset_effects()));
         on!(app, e, on_pick_upscaler, |a, i: i32| a
-            .enhance(|e| e.upscaler = Upscaler::ALL[i.max(0) as usize]));
+            .session
+            .pick_upscaler(i.max(0) as usize));
+        on!(app, e, on_pick_upscaler_version, |a, i: i32| a
+            .session
+            .pick_upscaler_version(i.max(0) as usize));
+        on!(app, e, on_set_upscale_height, |a, i: i32| a
+            .session
+            .enhance(
+                |e| e.upscale_height = UPSCALE_HEIGHTS[i.max(0) as usize]
+            ));
         on!(app, e, on_pick_interpolation, |a, i: i32| a.enhance(|e| {
             e.interpolation = Interpolation::ALL[i.max(0) as usize]
         }));
@@ -705,6 +716,8 @@ impl App {
         ));
         ui.set_fullscreen(s.fullscreen);
         ui.set_browser_width(s.browser_width);
+        ui.global::<Enhance>()
+            .set_upscale_heights(list(UPSCALE_HEIGHTS.map(|h| format!("{h}p")).to_vec()));
         ui.global::<Enhance>()
             .set_heights(list(INTERPOLATION_HEIGHTS.map(|h| {
                 if h == 0 {
@@ -1468,24 +1481,34 @@ impl App {
                         label: ss(c.label),
                         detail: ss(c.detail),
                         enabled: c.enabled,
+                        versions: ModelRc::new(VecModel::from(
+                            c.versions.into_iter().map(ss).collect::<Vec<_>>(),
+                        )),
                     })
                     .collect::<Vec<_>>(),
             ))
         };
-        if g.get_upscalers().row_count() == 0 {
-            g.set_upscalers(choices(self.session.upscalers()));
+        let same = |old: ModelRc<Choice>, new: &[viddy_player::session::Choice]| {
+            old.row_count() == new.len()
+                && old
+                    .iter()
+                    .zip(new)
+                    .all(|(a, b)| a.detail == b.detail.as_str() && a.enabled == b.enabled)
+        };
+        let upscalers = self.session.upscalers();
+        let (family, version) = e.upscaler.place();
+        g.set_versions_shown(upscalers[family].versions.len() > 1);
+        if !same(g.get_upscalers(), &upscalers) {
+            g.set_upscalers(choices(upscalers));
         }
         let interpolations = self.session.interpolations();
-        let old = g.get_interpolations();
-        let same = old.row_count() == interpolations.len()
-            && old
-                .iter()
-                .zip(&interpolations)
-                .all(|(a, b)| a.detail == b.detail.as_str() && a.enabled == b.enabled);
-        if !same {
+        if !same(g.get_interpolations(), &interpolations) {
             g.set_interpolations(choices(interpolations));
         }
-        g.set_upscaler(e.upscaler as i32);
+        g.set_upscaler(family as i32);
+        g.set_upscaler_version(version as i32);
+        g.set_upscaler_sized(e.upscaler.filters());
+        g.set_upscale_height(self.session.upscale_height_index() as i32);
         g.set_interpolation(e.interpolation as i32);
         g.set_factor(e.factor as i32);
         g.set_half(e.rife_half);

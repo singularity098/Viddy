@@ -13,7 +13,7 @@ use viddy_core::camera::{self, Camera, Sphere};
 #[cfg(not(target_os = "android"))]
 use viddy_core::disc::{self, Disc, Part};
 use viddy_core::enhance::{
-    self, Caps, Enhancements, Interpolation, Upscaler, INTERPOLATION_HEIGHTS,
+    self, Caps, Enhancements, Interpolation, Upscaler, INTERPOLATION_HEIGHTS, UPSCALE_HEIGHTS,
 };
 use viddy_core::estimate;
 use viddy_core::export::{self, Container, Encode, Job, Source, VideoCodec};
@@ -64,6 +64,8 @@ pub struct Choice {
     pub label: &'static str,
     pub detail: String,
     pub enabled: bool,
+    /// The names of its versions, if there are several.
+    pub versions: Vec<&'static str>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -985,25 +987,67 @@ impl Session {
         self.enhance(|e| *e = Enhancements::default());
     }
 
+    /// The upscalers, versions of the same one together; what is said of
+    /// those is of the one that is on, or would be.
     pub fn upscalers(&self) -> Vec<Choice> {
-        Upscaler::ALL
+        let on = self.settings.enhancements.upscaler;
+        Upscaler::FAMILIES
             .iter()
-            .map(|u| {
-                let enabled = !u.computes() || self.player.computes();
+            .enumerate()
+            .map(|(i, all)| {
+                let u = on.pick(i);
+                let missing = self.upscaler_missing(u);
                 Choice {
-                    label: u.label(),
-                    detail: if enabled {
-                        u.detail().into()
-                    } else if !cfg!(target_os = "android") {
-                        "Needs compute shaders (OpenGL 4.3), which the graphics driver doesn't have."
-                            .into()
+                    label: u.family(),
+                    enabled: missing.is_none(),
+                    detail: missing.unwrap_or_else(|| u.detail().into()),
+                    versions: if all.len() > 1 {
+                        all.iter().map(|u| u.version()).collect()
                     } else {
-                        "Not on Android: it needs compute shaders, which can't draw there.".into()
+                        Vec::new()
                     },
-                    enabled,
                 }
             })
             .collect()
+    }
+
+    /// Why an upscaler can't be had here.
+    fn upscaler_missing(&self, u: Upscaler) -> Option<String> {
+        let phone = cfg!(target_os = "android");
+        if u.computes() && !self.player.computes() {
+            return Some(if phone {
+                "Not on Android: it needs compute shaders, which can't draw there.".into()
+            } else {
+                "Needs compute shaders (OpenGL 4.3), which the graphics driver doesn't have.".into()
+            });
+        }
+        if !u.filters() {
+            return None;
+        }
+        if phone {
+            Some("On the desktop only: it is too much for phones.".into())
+        } else if !self.caps_known {
+            Some("Looking for a GPU…".into())
+        } else if !self.caps.esrgan {
+            Some(match &self.gpu {
+                Err(why) => why.clone(),
+                Ok(_) => "Its filter is missing from Viddy's package.".into(),
+            })
+        } else {
+            None
+        }
+    }
+
+    pub fn pick_upscaler(&mut self, family: usize) {
+        self.enhance(|e| e.upscaler = e.upscaler.pick(family));
+    }
+    pub fn pick_upscaler_version(&mut self, version: usize) {
+        self.enhance(|e| e.upscaler = e.upscaler.pick_version(version));
+    }
+
+    pub fn upscale_height_index(&self) -> usize {
+        let on = self.settings.enhancements.upscale_height;
+        UPSCALE_HEIGHTS.iter().position(|h| *h == on).unwrap_or(1)
     }
 
     pub fn interpolations(&self) -> Vec<Choice> {
@@ -1034,6 +1078,7 @@ impl Session {
                     label: i.label(),
                     detail,
                     enabled,
+                    versions: Vec::new(),
                 }
             })
             .collect()
@@ -1064,7 +1109,19 @@ impl Session {
             }
             _ => {}
         }
-        if e.upscaler != Upscaler::Off {
+        if e.upscaler.filters() && self.caps.esrgan && s.shape.height > 0 {
+            match e.redrawn(&s.shape, self.caps) {
+                Some((w, h)) => {
+                    out.push(format!(
+                        "{}×{} → {w}×{h}. If it stutters, choose a smaller picture",
+                        s.shape.width, s.shape.height
+                    ));
+                }
+                None => out.push(
+                    "This video is too large to gain from it: choose a larger one to redraw".into(),
+                ),
+            }
+        } else if e.upscaler != Upscaler::Off && !e.upscaler.filters() {
             out.push("Upscaling works when the video is shown larger than it is".into());
         }
         out.join(". ")
@@ -1410,6 +1467,9 @@ impl Session {
         if enhancements.interpolation == Interpolation::Rife && !self.caps.rife {
             enhancements.interpolation = Interpolation::Off;
         }
+        if enhancements.upscaler.filters() && !self.caps.esrgan {
+            enhancements.upscaler = Upscaler::Off;
+        }
         Ok(Job {
             source: cur.source.clone(),
             output,
@@ -1710,7 +1770,12 @@ impl Session {
         if s.has_video() && s.shape.height > 0 {
             let e = &self.settings.enhancements;
             let size = format!("{}×{}", s.shape.width, s.shape.height);
-            parts.push(if e.enabled && e.upscaler != Upscaler::Off {
+            let upscales = if e.upscaler.filters() {
+                e.redrawn(&s.shape, self.caps).is_some()
+            } else {
+                e.enabled && e.upscaler != Upscaler::Off
+            };
+            parts.push(if upscales {
                 format!("{size} {}", e.upscaler.short())
             } else {
                 size

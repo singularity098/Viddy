@@ -5,8 +5,8 @@
 #   packaging/package-linux.sh Viddy-<version>-linux-x86_64
 #   packaging/package-linux.sh Viddy-<version>-linux-x86_64-light
 #
-# The light one (named so) carries only RIFE, which no system has: mpv, FFmpeg
-# and yt-dlp are then the system's.
+# The light one (named so) carries only RIFE and Real-ESRGAN, which no system has:
+# mpv, FFmpeg and yt-dlp are then the system's.
 set -euo pipefail
 name="${1:?the name of the package}"
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -22,7 +22,7 @@ strip "$to/viddy"
 native=build/native/linux
 if [[ "$name" == *-light ]]; then
   mkdir "$to/lib"
-  cp "$native/lib/viddy_rife.so" "$to/lib/"
+  cp "$native"/lib/viddy_{rife,esrgan}.so "$to/lib/"
   cp -r "$native/models" "$to/"
 else
   cp -r "$native"/{lib,bin,models} "$to/"

@@ -8,7 +8,7 @@ mod java;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
-use viddy_core::enhance::{self, Caps, Interpolation, Upscaler, INTERPOLATION_HEIGHTS, SLIDERS};
+use viddy_core::enhance::{self, Caps, Interpolation, INTERPOLATION_HEIGHTS, SLIDERS};
 use viddy_core::export::{Container, VideoCodec, HEIGHTS, QUALITIES};
 use viddy_core::formats::{self, Kind};
 use viddy_core::online::{Cookies, SAVE_AS};
@@ -98,6 +98,8 @@ pub struct OptionRow {
     pub label: String,
     pub detail: String,
     pub enabled: bool,
+    /// The names of its versions, if there are several.
+    pub versions: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -106,6 +108,7 @@ pub struct EnhanceState {
     pub sliders: Vec<Slider>,
     pub upscalers: Vec<OptionRow>,
     pub upscaler: u32,
+    pub upscaler_version: u32,
     pub interpolations: Vec<OptionRow>,
     pub interpolation: u32,
     pub factor: u32,
@@ -670,7 +673,10 @@ impl Engine {
         self.with(|s| s.enhance(|e| e.reset_effects()));
     }
     pub fn pick_upscaler(&self, i: u32) {
-        self.with(|s| s.enhance(|e| e.upscaler = Upscaler::ALL[i as usize]));
+        self.with(|s| s.pick_upscaler(i as usize));
+    }
+    pub fn pick_upscaler_version(&self, i: u32) {
+        self.with(|s| s.pick_upscaler_version(i as usize));
     }
     pub fn pick_interpolation(&self, i: u32) {
         self.with(|s| s.enhance(|e| e.interpolation = Interpolation::ALL[i as usize]));
@@ -1091,6 +1097,7 @@ impl Inner {
                     label: c.label.into(),
                     detail: c.detail,
                     enabled: c.enabled,
+                    versions: c.versions.into_iter().map(Into::into).collect(),
                 })
                 .collect()
         };
@@ -1107,7 +1114,8 @@ impl Inner {
                 })
                 .collect(),
             upscalers: options(s.upscalers()),
-            upscaler: e.upscaler as u32,
+            upscaler: e.upscaler.place().0 as u32,
+            upscaler_version: e.upscaler.place().1 as u32,
             interpolations: options(s.interpolations()),
             interpolation: e.interpolation as u32,
             factor: e.factor,

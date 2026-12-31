@@ -221,7 +221,21 @@ private fun Scaling(store: Store, e: EnhanceState) {
     }
     if (e.status.isNotEmpty()) Note(e.status)
     SectionTitle("Upscaling")
-    options(e.upscalers, e.upscaler.toInt()) { i -> store.send { pickUpscaler(i) } }
+    // (Versions of the same one are chosen below it, once it is picked.)
+    e.upscalers.forEachIndexed { i, o ->
+        val picked = i == e.upscaler.toInt()
+        Choice(o.label, o.detail, picked, o.enabled) { store.send { pickUpscaler(i.toUInt()) } }
+        if (picked && o.versions.size > 1) {
+            Row(Modifier.padding(start = 60.dp, end = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                o.versions.forEachIndexed { v, name ->
+                    FilterChip(
+                        v == e.upscalerVersion.toInt(), { store.send { pickUpscalerVersion(v.toUInt()) } },
+                        { Text(name) }, enabled = o.enabled,
+                    )
+                }
+            }
+        }
+    }
     SectionTitle("Smoother motion")
     options(e.interpolations, e.interpolation.toInt()) { i -> store.send { pickInterpolation(i) } }
     if (e.interpolation.toInt() >= 2) {

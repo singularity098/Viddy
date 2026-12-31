@@ -1,5 +1,6 @@
 # The RIFE filter: rife-ncnn-vulkan's network code (RIFE_SRC, its src folder,
-# with ncnn inside) and viddy_rife.cpp, as one frei0r library.
+# with ncnn inside) and viddy_rife.cpp, as one frei0r library. With the same
+# ncnn, the Real-ESRGAN filter (../esrgan), as another.
 cmake_minimum_required(VERSION 3.16)
 project(viddy_rife CXX C)
 set(CMAKE_CXX_STANDARD 17)
@@ -17,7 +18,7 @@ foreach(off NCNN_INSTALL_SDK NCNN_PIXEL_ROTATE NCNN_PIXEL_AFFINE NCNN_PIXEL_DRAW
 endforeach()
 set(NCNN_SIMPLEOMP ON CACHE BOOL "" FORCE)
 set(NCNN_VULKAN ON CACHE BOOL "" FORCE)
-# Only the layers RIFE v4 uses.
+# Only the layers RIFE v4 uses (Real-ESRGAN needs no others).
 file(STRINGS ${RIFE_SRC}/ncnn/src/CMakeLists.txt LAYERS REGEX "^ncnn_add_layer\\(")
 set(NEEDED absval binaryop cast clip concat convolution crop deconvolution eltwise flatten
     innerproduct input interp packing padding pixelshuffle pooling prelu relu reshape sigmoid
@@ -43,6 +44,13 @@ add_library(viddy_rife MODULE viddy_rife.cpp ${RIFE_SRC}/rife.cpp ${RIFE_SRC}/wa
 set_target_properties(viddy_rife PROPERTIES PREFIX "")
 target_include_directories(viddy_rife PRIVATE ${RIFE_SRC} ${CMAKE_CURRENT_BINARY_DIR})
 target_link_libraries(viddy_rife PRIVATE ncnn Vulkan::Vulkan Threads::Threads ${CMAKE_DL_LIBS})
+
+add_library(viddy_esrgan MODULE ../esrgan/viddy_esrgan.cpp)
+set_target_properties(viddy_esrgan PROPERTIES PREFIX "")
+target_link_libraries(viddy_esrgan PRIVATE ncnn Vulkan::Vulkan Threads::Threads ${CMAKE_DL_LIBS})
+
 # FFmpeg unloads its plugins; the Vulkan driver's threads would not survive it.
-target_link_options(viddy_rife PRIVATE -Wl,-z,nodelete -Wl,--exclude-libs,ALL
-    -static-libstdc++ -static-libgcc)
+foreach(t viddy_rife viddy_esrgan)
+    target_link_options(${t} PRIVATE -Wl,-z,nodelete -Wl,--exclude-libs,ALL
+        -static-libstdc++ -static-libgcc)
+endforeach()

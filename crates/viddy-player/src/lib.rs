@@ -337,6 +337,10 @@ pub fn find_caps() -> (Caps, std::result::Result<String, String>) {
     let caps = Caps {
         filters: true,
         rife: gpu.is_ok(),
+        // (What runs the one runs the other.)
+        esrgan: gpu.is_ok()
+            && viddy_core::tools::bundle_dir()
+                .is_some_and(|b| b.join("lib/viddy_esrgan.so").is_file()),
         compute: true,
         dolby_vision: placebo.join().unwrap_or(false),
     };
@@ -1210,9 +1214,11 @@ impl Player {
                     self.apply();
                 }
                 mpv::EVENT_SET_PROPERTY_REPLY if e.error < 0 && e.userdata == VF => {
-                    out.push(Event::Trouble(
-                        "The motion interpolation could not be turned on".into(),
-                    ));
+                    out.push(Event::Trouble(if self.enhancements.upscaler.filters() {
+                        "Real-ESRGAN could not be turned on".into()
+                    } else {
+                        "The motion interpolation could not be turned on".into()
+                    }));
                 }
                 mpv::EVENT_SET_PROPERTY_REPLY | mpv::EVENT_COMMAND_REPLY if e.error < 0 => {
                     log::debug!("mpv: {}", self.core.api.error(e.error));

@@ -3,7 +3,7 @@
 //! The full Linux package carries them in `bin/` beside the program (and
 //! libraries in `lib/`); a build run from the source tree finds those of
 //! `packaging/build-native.sh`; failing that, whatever `PATH` has. The light
-//! package has only RIFE with it, and takes everything else from the system.
+//! package has only RIFE and Real-ESRGAN with it, and takes everything else from the system.
 //! On Android the app says where they are (`set`), as they come from its APK.
 
 use std::path::{Path, PathBuf};
@@ -59,7 +59,7 @@ pub fn get() -> Tools {
 }
 
 /// The folder with `bin/`, `lib/` and `models/` in it; the light package's
-/// has no `bin/`, and only RIFE in `lib/`.
+/// has no `bin/`, and only RIFE and Real-ESRGAN in `lib/`.
 pub fn bundle_dir() -> Option<PathBuf> {
     static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
     DIR.get_or_init(|| {

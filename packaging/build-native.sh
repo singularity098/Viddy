@@ -8,6 +8,7 @@
 #   lib/fallback/   libraries most desktops have (VA-API, PulseAudio...),
 #                   used only where the system lacks them; `order` lists them
 #   lib/viddy_rife.so, models/rife   the RIFE motion interpolation filter
+#   lib/viddy_esrgan.so, models/esrgan   the Real-ESRGAN upscaling filter
 #   bin/            ffmpeg, ffprobe, yt-dlp, and qjs (QuickJS, which yt-dlp
 #                   needs for YouTube)
 #
@@ -35,6 +36,9 @@ FFMPEG_SHA=e74164b65c9ea1487ace76af2c1ff7b3b1476bd4d62bd584b0fd986e0a8f3222
 MPV_TAG=v0.42.0
 PLACEBO_TAG=v7.387.0
 RIFE_COMMIT=a7532fc3f9f8f008cd6eecd6f2ffe2a9698e0cf7
+ESRGAN_URL=https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0
+ESRGAN_FILM_SHA=8dc7edb9ac80ccdc30c3a5dca6616509367f05fbc184ad95b731f05bece96292
+ESRGAN_DRAWN_SHA=b8a8376811077954d82ca3fcf476f1ac3da3e8a68a4f4d71363008000a18b75d
 QUICKJS_TAG=v0.19.0
 NVCODEC_TAG=n13.1.15.0
 # (The release as VideoLAN made it, kept by Ubuntu.)
@@ -107,7 +111,7 @@ build_mpv() {
   fi
 }
 
-# -------------------------------------------------------------------- RIFE
+# -------------------------------------------------------------------- RIFE and Real-ESRGAN
 build_rife() {
   clone https://github.com/nihui/rife-ncnn-vulkan "$RIFE_COMMIT" "$WORK/rife"
   # Its paths are cut off at 256 bytes.
@@ -116,7 +120,13 @@ build_rife() {
   mkdir -p "$WORK/rife-build"
   (cd "$WORK/rife-build" && cmake -S "$ROOT/native/rife" -B . -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DRIFE_SRC="$WORK/rife/src" -DCMAKE_POLICY_VERSION_MINIMUM=3.5)
-  ninja -C "$WORK/rife-build" viddy_rife
+  ninja -C "$WORK/rife-build" viddy_rife viddy_esrgan
+}
+get_esrgan() { # name file checksum
+  mkdir -p "$WORK/esrgan"
+  [ -f "$WORK/esrgan/$1.pth" ] || fetch "$ESRGAN_URL/$2" "$WORK/esrgan/$1.pth"
+  echo "$3  $WORK/esrgan/$1.pth" | sha256sum -c -
+  python3 -I "$ROOT/native/esrgan/convert.py" "$WORK/esrgan/$1.pth" "$WORK/esrgan/$1"
 }
 
 # ------------------------------------------------------------------- tools
@@ -129,7 +139,9 @@ get_tools() {
 }
 
 echo "== libmpv"; build_mpv
-echo "== RIFE"; build_rife
+echo "== RIFE and Real-ESRGAN"; build_rife
+get_esrgan film realesr-general-x4v3.pth "$ESRGAN_FILM_SHA"
+get_esrgan drawn realesr-animevideov3.pth "$ESRGAN_DRAWN_SHA"
 echo "== tools"; get_tools
 
 # ------------------------------------------------------------------ gather
@@ -141,9 +153,11 @@ for l in avcodec avdevice avfilter avformat avutil swresample swscale; do
   so="$(ls "$FF"/lib/lib$l.so.* | awk '{ print length, $0 }' | sort -n | head -1 | cut -d' ' -f2-)"
   cp -L "$so" "$OUT/lib/"
 done
-cp "$WORK/rife-build/viddy_rife.so" "$OUT/lib/"
+cp "$WORK/rife-build/viddy_rife.so" "$WORK/rife-build/viddy_esrgan.so" "$OUT/lib/"
 cp -r "$WORK/rife/models/rife-v4.6" "$OUT/models/rife"
 cp "$WORK/rife/LICENSE" "$OUT/models/rife/LICENSE"
+mkdir "$OUT/models/esrgan"
+cp "$WORK"/esrgan/{film,drawn}.{param,bin} "$ROOT/native/esrgan/LICENSE" "$OUT/models/esrgan/"
 cp "$FF"/bin/{ffmpeg,ffprobe} "$OUT/bin/"
 cp "$WORK/yt-dlp" "$OUT/bin/yt-dlp"
 cp "$WORK/quickjs-build/qjs" "$OUT/bin/qjs"

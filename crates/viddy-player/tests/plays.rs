@@ -55,6 +55,7 @@ fn plays_seeks_steps_and_repeats() {
         caps: Caps {
             filters: true,
             rife: false,
+            esrgan: false,
             compute: true,
             dolby_vision: false,
         },

@@ -48,6 +48,8 @@ export struct Choice {
     label: string,
     detail: string,
     enabled: bool,
+    // The names of its versions, if there are several.
+    versions: [string],
 }
 
 // A download or an export under way (or just over).

@@ -37,9 +37,9 @@ Files are named `Viddy-<version>-<platform>-<architecture>`:
 
       sudo pacman -S --needed mpv ffmpeg yt-dlp quickjs-ng
 
-  Then unpack it and run it or `./install.sh`, as above. RIFE is inside, as no
-  distribution has it. What else works is up to those packages: Viddy wants
-  mpv 0.42 or newer, and an FFmpeg with frei0r (for RIFE) and libplacebo (for
+  Then unpack it and run it or `./install.sh`, as above. RIFE and
+  Real-ESRGAN are inside, as no distribution has them. What else works is up to those packages: Viddy wants
+  mpv 0.42 or newer, and an FFmpeg with frei0r (for those two) and libplacebo (for
   exporting Dolby Vision profile 5).
 - **Android** 8 or newer (`…-android-arm64.apk`).
 
@@ -63,9 +63,10 @@ mpv, FFmpeg and yt-dlp are inside the other two.
 - **Enhancements**, changed while the video plays:
   - *Effects*: film grain, sharpening, hue, brightness, contrast, saturation,
     gamma, removal of colour bands, crop.
-  - *Upscaling & motion*: upscaling (the neural networks ArtCNN, FSRCNNX and
-    Anime4K, or AMD's FSR 1, which is none but very quick), and more frames a
-    second (RIFE, a neural network too, or FFmpeg's motion estimation).
+  - *Upscaling & motion*: upscaling (the neural networks ArtCNN,
+    Real-ESRGAN, FSRCNNX and Anime4K, or AMD's FSR 1, which is none but very
+    quick), and more frames a second (RIFE, a neural network too, or FFmpeg's
+    motion estimation).
   - What makes the picture larger or smoother is told beside its size and
     frame rate: "1920×1080 FSRCNNX · 30→60 fps RIFE · H.264".
   - All of them are off again each time Viddy starts.
@@ -205,6 +206,16 @@ RIFE needs a graphics card with Vulkan, and a good one: it works out whole
 pictures between the video's. If it stutters, let it work on a smaller picture
 (*Worked out at*), or use it when exporting, where time does not matter.
 
+Real-ESRGAN needs such a card too, and works it harder than anything else here.
+It does not only enlarge the video but redraws it, twice the size, and cleans up
+what compression left. *Film* is for what was filmed, *Drawn* for anime and
+cartoons, with half the work. A video taller than *Largest picture to redraw* is
+made that small first: choose less if it stutters, or use it when exporting. It
+draws each picture by itself, so fine detail may shimmer, and skin or grain may
+come out smoother than it was. The other upscalers are much lighter.
+
+- **RelayVSR** and others that make video anew with a large model need 14 GB of
+  graphics memory and more, and are not quick enough to play with on usual cards.
 - **SVP** is not in it: its motion library is closed and may not be passed on.
   RIFE does the same job.
 - **AMD Fluid Motion Frames 2.1** is part of AMD's Windows driver and works on
@@ -222,6 +233,7 @@ The desktop and Android versions do the same, except:
 | RIFE | playing and exporting | no | the model is too slow for phones so far |
 | Motion estimation | playing and exporting | exporting | the player's FFmpeg there has no filters, and phones are too slow for it live |
 | Upscaling in exports | yes | no | the FFmpeg there can't use the graphics chip for it |
+| Real-ESRGAN | playing and exporting | no | far too much work for phones |
 | ArtCNN | yes | no | it is made of compute shaders, which can't draw pictures in the OpenGL ES of phones; FSRCNNX and Anime4K do much the same |
 | Dragging the video, the wheel on sliders | moves the window; moves the slider | – | no windows and no wheel there; a tap shows the controls |
 | Discs | yes | no | phones have no disc drives |
@@ -252,6 +264,7 @@ videos can't be exported.
     crates/viddy-android   the session for Kotlin (UniFFI)
     android/               the Android app (Jetpack Compose)
     native/rife            RIFE (ncnn, Vulkan) as a filter for FFmpeg
+    native/esrgan          Real-ESRGAN, the same way
 
 `viddy_player::session::Session` knows nothing of windows, mice or touch, and
 the player draws into whatever OpenGL texture it is given (`render.rs`): a VR
@@ -261,11 +274,11 @@ app would hang that in its scene and drive the same session.
 
 Desktop, on Ubuntu (see `.github/workflows/release.yml` for the packages needed):
 
-    packaging/build-native.sh        # once: mpv, FFmpeg, RIFE, yt-dlp
+    packaging/build-native.sh        # once: mpv, FFmpeg, RIFE, Real-ESRGAN, yt-dlp
     cargo run --release -p viddy
 
 Without the first step the system's libmpv, FFmpeg and yt-dlp are used, and
-there is no RIFE. `packaging/package-linux.sh` makes the packages, the light one
+there is no RIFE and no Real-ESRGAN. `packaging/package-linux.sh` makes the packages, the light one
 if the name it is given ends in `-light`.
 
 Android, with the SDK, the NDK, `cargo-ndk`, Gradle, and make (one small part of

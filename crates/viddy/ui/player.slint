@@ -111,6 +111,15 @@ export global Enhance {
     in property <[Choice]> upscalers;
     in property <int> upscaler;
     callback pick-upscaler(int);
+    // Which version of it.
+    in property <int> upscaler-version;
+    callback pick-upscaler-version(int);
+    // It is given the video in a size to choose.
+    in property <bool> upscaler-sized;
+    in property <bool> versions-shown;
+    in property <[string]> upscale-heights;
+    in property <int> upscale-height;
+    callback set-upscale-height(int);
     in property <[Choice]> interpolations;
     in property <int> interpolation;
     callback pick-interpolation(int);
@@ -459,12 +468,18 @@ component EffectRow inherits HorizontalLayout {
 component ChoiceRow inherits Rectangle {
     in property <Choice> choice;
     in property <bool> picked;
+    // Its versions show once it is picked.
+    in property <int> version;
     callback clicked;
-    height: 50px;
+    callback version-picked(int);
+    private property <bool> open: root.picked && root.choice.versions.length > 1;
+    height: root.open ? 94px : 50px;
     border-radius: 8px;
     background: root.picked ? #ffffff14 : touch.has-hover && root.choice.enabled ? #ffffff0a : transparent;
     opacity: root.choice.enabled ? 1 : 0.45;
     HorizontalLayout {
+        y: 0;
+        height: 50px;
         padding-left: 10px;
         padding-right: 10px;
         spacing: 10px;
@@ -486,6 +501,15 @@ component ChoiceRow inherits Rectangle {
         }
     }
     touch := TouchArea { enabled: root.choice.enabled; clicked => { root.clicked(); } }
+    if root.open: HorizontalLayout {
+        x: 36px;
+        y: 50px;
+        height: 38px;
+        width: parent.width - 46px;
+        spacing: 6px;
+        alignment: start;
+        for v[i] in root.choice.versions: Chip { text: v; enabled: root.choice.enabled; selected: i == root.version; clicked => { root.version-picked(i); } }
+    }
 }
 
 export component EnhancePanel inherits Panel {
@@ -538,7 +562,19 @@ export component EnhancePanel inherits Panel {
             spacing: 2px;
             alignment: start;
             SectionTitle { height: 24px; text: "RESOLUTION UPSCALING"; }
-            for c[i] in Enhance.upscalers: ChoiceRow { choice: c; picked: i == Enhance.upscaler; clicked => { Enhance.pick-upscaler(i); } }
+            for c[i] in Enhance.upscalers: ChoiceRow {
+                choice: c;
+                picked: i == Enhance.upscaler;
+                version: Enhance.upscaler-version;
+                clicked => { Enhance.pick-upscaler(i); }
+                version-picked(v) => { Enhance.pick-upscaler-version(v); }
+            }
+            if Enhance.upscaler-sized: Row {
+                height: 48px;
+                text: "Largest picture to redraw";
+                detail: "Drawn at twice this. Smaller is quicker";
+                Dropdown { y: (parent.height - self.height) / 2; width: 130px; list-width: 130px; items: Enhance.upscale-heights; current: Enhance.upscale-height; picked(i) => { Enhance.set-upscale-height(i); } }
+            }
             Rectangle { height: 8px; }
             SectionTitle { height: 24px; text: "MOTION INTERPOLATION"; }
             for c[i] in Enhance.interpolations: ChoiceRow { choice: c; picked: i == Enhance.interpolation; clicked => { Enhance.pick-interpolation(i); } }
@@ -566,7 +602,7 @@ export component EnhancePanel inherits Panel {
             }
         }
     }
-    ai := Rectangle { visible: false; height: 0; preferred-height: (Enhance.upscalers.length + Enhance.interpolations.length) * 52px + 314px; }
+    ai := Rectangle { visible: false; height: 0; preferred-height: (Enhance.upscalers.length + Enhance.interpolations.length) * 52px + 314px + (Enhance.versions-shown ? 44px : 0px) + (Enhance.upscaler-sized ? 50px : 0px); }
 }
 
 // The picture, or a welcome where there is none.
