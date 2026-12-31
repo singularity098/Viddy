@@ -1,4 +1,4 @@
-name: Linux
+name: Build and release
 
 # Builds one Linux package (x86_64 .tar.gz) on every push, kept as a
 # workflow artifact on the run's page. It also runs the tests and the Android

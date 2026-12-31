@@ -48,6 +48,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.singularity098.viddy.Store
@@ -137,10 +138,10 @@ private fun StepLine(label: String, value: String, onStep: (Int) -> Unit) {
 }
 
 @Composable
-fun Note(text: String) {
+fun Note(text: String, side: Dp = 20.dp) {
     Text(
         text,
-        Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+        Modifier.padding(horizontal = side, vertical = 6.dp),
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -249,7 +250,7 @@ fun SpeedSheet(store: Store, now: NowState?, onClose: () -> Unit) {
         }
         Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 24.dp)) {
             Text("Speed: ${now?.speedText ?: "1×"}")
-            Note("The picture and the sound together; voices keep their pitch.")
+            Note("The picture and the sound together; voices keep their pitch.", side = 0.dp)
             androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Speeds.forEach { s ->
                     FilterChip(s == speed, { store.send { setSpeed(s) } }, { Text(s.toString().removeSuffix(".0") + "×") })

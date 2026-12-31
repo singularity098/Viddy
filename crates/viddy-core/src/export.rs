@@ -640,12 +640,14 @@ pub fn run(
             }
         }
     }
+    // (With our number: another Viddy may be making a file of this name.)
     let part = job.output.with_file_name(format!(
-        ".{}.part",
+        ".{}.{}.part",
         job.output
             .file_name()
             .context("the file needs a name")?
-            .to_string_lossy()
+            .to_string_lossy(),
+        std::process::id()
     ));
     let guard = TempFile(part.clone());
     let args = arguments(
@@ -668,6 +670,15 @@ pub fn run(
     ]);
     c.args(&args);
     log::debug!("ffmpeg {}", args.join(" "));
+    // Playing and the interface come first: this can take a moment longer.
+    #[cfg(unix)]
+    unsafe {
+        use std::os::unix::process::CommandExt;
+        c.pre_exec(|| {
+            libc::setpriority(libc::PRIO_PROCESS, 0, 10);
+            Ok(())
+        });
+    }
     let speed = job.encode.as_ref().map_or(1.0, |e| e.speed);
     let total = job.range.map_or(p.duration, |(a, b)| b - a) / speed;
     let mut now = Progress {

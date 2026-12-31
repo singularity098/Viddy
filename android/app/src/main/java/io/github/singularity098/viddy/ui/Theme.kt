@@ -1,5 +1,6 @@
 package io.github.singularity098.viddy.ui
 
+import android.content.res.Configuration
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -8,10 +9,12 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -140,13 +143,25 @@ private fun Color.compositeOver(bg: Color): Color {
 
 @Composable
 fun ViddyTheme(look: Look, content: @Composable () -> Unit) {
+    // Viddy is always dark; sheets take the colour of the status bar's icons
+    // from the phone's own mode.
+    val phone = LocalConfiguration.current
+    val dark = remember(phone) {
+        Configuration(phone).apply {
+            uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or Configuration.UI_MODE_NIGHT_YES
+        }
+    }
     CompositionLocalProvider(LocalLook provides look) {
         MaterialTheme(
             colorScheme = schemeFor(look),
             typography = viddyTypography(),
         ) {
             // (What is on no Material surface would be black.)
-            CompositionLocalProvider(LocalContentColor provides look.text, content = content)
+            CompositionLocalProvider(
+                LocalContentColor provides look.text,
+                LocalConfiguration provides dark,
+                content = content,
+            )
         }
     }
 }
