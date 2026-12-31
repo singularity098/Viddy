@@ -384,6 +384,8 @@ pub struct Engine {
     inner: Arc<Mutex<Inner>>,
     /// The device's shared storage.
     storage: PathBuf,
+    /// Stops the search under way.
+    searching: Mutex<Cancel>,
     /// Kept so the poll thread goes on.
     _poke: Sender<()>,
 }
@@ -525,6 +527,7 @@ impl Engine {
         Ok(Arc::new(Engine {
             inner,
             storage,
+            searching: Mutex::default(),
             _poke: poke,
         }))
     }
@@ -662,7 +665,12 @@ impl Engine {
         let dirs = lock(&self.inner).session.settings.video_dirs.clone();
         let top = Path::new(&dir);
         let top = browse::root_of(top, &dirs).unwrap_or(top);
-        browse::search(top, &words, 500, &Cancel::default(), |e| {
+        // (One typed on stops the search before it.)
+        let cancel = Cancel::default();
+        let mut last = self.searching.lock().unwrap_or_else(|e| e.into_inner());
+        std::mem::replace(&mut *last, cancel.clone()).cancel();
+        drop(last);
+        browse::search(top, &words, 500, &cancel, |e| {
             let at = e.path.parent().and_then(|p| p.strip_prefix(top).ok());
             let at = at.map(|p| p.to_string_lossy().into_owned());
             let mut r = row(e);

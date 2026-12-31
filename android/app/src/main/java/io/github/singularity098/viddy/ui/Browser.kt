@@ -53,6 +53,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -118,10 +119,12 @@ fun BrowserScreen(
     var folder by remember { mutableStateOf<Folder?>(null) }
     // A network share that is slow to answer.
     var waiting by remember { mutableStateOf(false) }
+    // Narrows what is listed.
     var text by rememberSaveable { mutableStateOf("") }
-    // What was found below the folder, once searched.
+    // What the search is for, and what it has found.
+    var words by rememberSaveable { mutableStateOf("") }
     var found by remember { mutableStateOf<List<FileRow>?>(null) }
-    var searching by remember { mutableStateOf<String?>(null) }
+    var searching by remember { mutableStateOf(false) }
     var again by remember { mutableIntStateOf(0) }
     var refreshing by remember { mutableStateOf(false) }
     val list = rememberLazyListState()
@@ -149,26 +152,30 @@ fun BrowserScreen(
         refreshing = false
         if (other) {
             text = ""
-            found = null
             val at = folder?.files?.indexOfFirst { it.path == playing } ?: -1
             list.scrollToItem((at - 2).coerceAtLeast(0))
         }
     }
-    LaunchedEffect(searching) {
-        val words = searching ?: return@LaunchedEffect
-        found = read { search(path, words) }.orEmpty()
-        searching = null
+    // As it is typed: shortly after typing stops.
+    LaunchedEffect(path, words) {
+        found = null
+        searching = words.isNotBlank()
+        if (!searching) return@LaunchedEffect
+        delay(300)
+        found = read { search(path, words.trim()) }.orEmpty()
+        searching = false
     }
     fun go(to: String) {
         // (A search can find the folder shown: that only ends the search.)
         if (to == path) {
             text = ""
-            found = null
+            words = ""
             focus.clearFocus()
             return
         }
         trail = trail + path
         path = to
+        words = ""
         focus.clearFocus()
     }
     val opened by store.shareOpened.collectAsStateWithLifecycle()
@@ -180,11 +187,12 @@ fun BrowserScreen(
     }
     BackHandler {
         when {
-            text.isNotEmpty() || found != null -> {
+            text.isNotEmpty() || words.isNotEmpty() -> {
                 text = ""
-                found = null
+                words = ""
             }
             trail.isNotEmpty() -> {
+                words = ""
                 path = trail.last()
                 trail = trail.dropLast(1)
             }
@@ -241,34 +249,13 @@ fun BrowserScreen(
         val place = settings.videoDirs
             .filter { path == it.path || path.startsWith(it.path.trimEnd('/') + "/") }
             .maxByOrNull { it.path.length }
-        OutlinedTextField(
-            text,
-            {
-                text = it
-                found = null
-            },
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-            singleLine = true,
-            placeholder = { Text("Filter; Enter searches ${place?.label ?: "below"}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            leadingIcon = { Icon(ViddyIcons.Search, null) },
-            trailingIcon = if (text.isNotEmpty()) {
-                {
-                    IconButton(onClick = {
-                        text = ""
-                        found = null
-                    }) { Icon(ViddyIcons.Close, "Clear") }
-                }
-            } else null,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = {
-                focus.clearFocus()
-                if (text.isNotBlank()) searching = text
-            }),
-        )
+        SearchBox(text, "Filter", ViddyIcons.Filter) { text = it }
+        SearchBox(words, "Search ${place?.label ?: "below this folder"}", ViddyIcons.Search) { words = it }
         if (waiting && !refreshing) LinearProgressIndicator(Modifier.fillMaxWidth())
         // (Not the last folder's files while a share is asked for this one's.)
         val folder = folder?.takeIf { it.path == path }
-        val rows = found ?: folder?.files.orEmpty().filter { text.isBlank() || it.name.contains(text.trim(), ignoreCase = true) }
+        val rows = (if (words.isBlank()) folder?.files else found).orEmpty()
+            .filter { text.isBlank() || it.name.contains(text.trim(), ignoreCase = true) }
         PullToRefreshBox(
             refreshing,
             {
@@ -278,7 +265,7 @@ fun BrowserScreen(
             Modifier.weight(1f).navigationBarsPadding(),
         ) {
             LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(bottom = 16.dp)) {
-                if (searching != null) {
+                if (searching) {
                     item { Box(Modifier.fillMaxWidth().padding(24.dp), Alignment.Center) { CircularProgressIndicator() } }
                 } else if (rows.isEmpty() && folder != null) {
                     item {
@@ -288,7 +275,7 @@ fun BrowserScreen(
                             when {
                                 folder?.signIn == true -> "This share asks who you are"
                                 error.isNotEmpty() -> "This folder can't be read"
-                                found != null || text.isNotBlank() -> "Nothing found"
+                                words.isNotBlank() || text.isNotBlank() -> "Nothing found"
                                 else -> "No videos here"
                             },
                             error,
@@ -362,6 +349,25 @@ fun BrowserScreen(
     }
 }
 
+/** A one-line box to filter or search by, with a button that empties it. */
+@Composable
+private fun SearchBox(value: String, hint: String, icon: ImageVector, onChange: (String) -> Unit) {
+    val focus = LocalFocusManager.current
+    OutlinedTextField(
+        value,
+        onChange,
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
+        singleLine = true,
+        placeholder = { Text(hint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        leadingIcon = { Icon(icon, null) },
+        trailingIcon = if (value.isNotEmpty()) {
+            { IconButton(onClick = { onChange("") }) { Icon(ViddyIcons.Close, "Clear") } }
+        } else null,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
+    )
+}
+
 /**
  * The folder's path: a tap on one of its levels goes there; one beside them,
  * or on the pencil, has it typed as text.
@@ -380,7 +386,9 @@ private fun PathBar(
     val focus = remember { FocusRequester() }
     val manager = LocalFocusManager.current
     fun edit() {
-        edited = TextFieldValue(path, TextRange(0, path.length))
+        // (At its end, so that what is typed next is a folder in it.)
+        val start = path.trimEnd('/') + "/"
+        edited = TextFieldValue(start, TextRange(start.length))
     }
     fun done() {
         edited = null
