@@ -123,6 +123,8 @@ pub struct Slider {
     pub value: f32,
     pub rest: f32,
     pub text: String,
+    /// One of the crop's, which are shown together.
+    pub crop: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -130,8 +132,6 @@ pub struct OptionRow {
     pub label: String,
     pub detail: String,
     pub enabled: bool,
-    /// The names of its versions, if there are several.
-    pub versions: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -140,7 +140,8 @@ pub struct EnhanceState {
     pub sliders: Vec<Slider>,
     pub upscalers: Vec<OptionRow>,
     pub upscaler: u32,
-    pub upscaler_version: u32,
+    /// The sides cut, in words.
+    pub crop_text: String,
     pub interpolations: Vec<OptionRow>,
     pub interpolation: u32,
     pub factor: u32,
@@ -168,8 +169,6 @@ pub struct LookState {
     pub pictures: Vec<String>,
     pub second: bool,
     pub squeezed: bool,
-    /// What to cover beside the picture, in pixels of the surface.
-    pub edges: Option<Edges>,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -899,9 +898,6 @@ impl Engine {
     pub fn pick_upscaler(&self, i: u32) {
         self.with(|s| s.pick_upscaler(i as usize));
     }
-    pub fn pick_upscaler_version(&self, i: u32) {
-        self.with(|s| s.pick_upscaler_version(i as usize));
-    }
     pub fn pick_interpolation(&self, i: u32) {
         self.with(|s| s.enhance(|e| e.interpolation = Interpolation::ALL[i as usize]));
     }
@@ -1422,7 +1418,6 @@ impl Inner {
                     label: c.label.into(),
                     detail: c.detail,
                     enabled: c.enabled,
-                    versions: c.versions.into_iter().map(Into::into).collect(),
                 })
                 .collect()
         };
@@ -1436,11 +1431,12 @@ impl Inner {
                     value: slider_at(i, e.get(s.0)),
                     rest: slider_at(i, rest.get(s.0)),
                     text: enhance::value_label(s.0, e.get(s.0)),
+                    crop: s.0.starts_with("crop"),
                 })
                 .collect(),
             upscalers: options(s.upscalers()),
-            upscaler: e.upscaler.place().0 as u32,
-            upscaler_version: e.upscaler.place().1 as u32,
+            upscaler: e.upscaler as u32,
+            crop_text: e.crop_summary(),
             interpolations: options(s.interpolations()),
             interpolation: e.interpolation as u32,
             factor: e.factor,
@@ -1471,15 +1467,6 @@ impl Inner {
             pictures: t.pictures().map(String::from).to_vec(),
             second: t.second,
             squeezed: t.squeezed,
-            edges: s
-                .player
-                .bare_edges()
-                .map(|[left, top, right, bottom]| Edges {
-                    left,
-                    top,
-                    right,
-                    bottom,
-                }),
         }
     }
 

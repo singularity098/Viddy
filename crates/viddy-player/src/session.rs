@@ -65,8 +65,6 @@ pub struct Choice {
     pub label: &'static str,
     pub detail: String,
     pub enabled: bool,
-    /// The names of its versions, if there are several.
-    pub versions: Vec<&'static str>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1252,25 +1250,15 @@ impl Session {
         self.enhance(|e| *e = Enhancements::default());
     }
 
-    /// The upscalers, versions of the same one together; what is said of
-    /// those is of the one that is on, or would be.
     pub fn upscalers(&self) -> Vec<Choice> {
-        let on = self.settings.enhancements.upscaler;
-        Upscaler::FAMILIES
+        Upscaler::ALL
             .iter()
-            .enumerate()
-            .map(|(i, all)| {
-                let u = on.pick(i);
+            .map(|&u| {
                 let missing = self.upscaler_missing(u);
                 Choice {
-                    label: u.family(),
+                    label: u.label(),
                     enabled: missing.is_none(),
                     detail: missing.unwrap_or_else(|| u.detail().into()),
-                    versions: if all.len() > 1 {
-                        all.iter().map(|u| u.version()).collect()
-                    } else {
-                        Vec::new()
-                    },
                 }
             })
             .collect()
@@ -1303,11 +1291,10 @@ impl Session {
         }
     }
 
-    pub fn pick_upscaler(&mut self, family: usize) {
-        self.enhance(|e| e.upscaler = e.upscaler.pick(family));
-    }
-    pub fn pick_upscaler_version(&mut self, version: usize) {
-        self.enhance(|e| e.upscaler = e.upscaler.pick_version(version));
+    pub fn pick_upscaler(&mut self, i: usize) {
+        if let Some(&u) = Upscaler::ALL.get(i) {
+            self.enhance(|e| e.upscaler = u);
+        }
     }
 
     pub fn upscale_height_index(&self) -> usize {
@@ -1342,7 +1329,6 @@ impl Session {
                     label: i.label(),
                     detail,
                     enabled,
-                    versions: Vec::new(),
                 }
             })
             .collect()
@@ -2159,8 +2145,6 @@ impl Session {
                 parts.push(if e.moves(&self.shape(), self.caps) {
                     let to = fps_label(shape.fps * e.factor as f64);
                     format!("{fps}→{to} fps {}", e.interpolation.short())
-                } else if e.enabled && e.interpolation == Interpolation::Blend {
-                    format!("{fps} fps {}", e.interpolation.short())
                 } else {
                     format!("{fps} fps")
                 });
@@ -2211,13 +2195,12 @@ impl Session {
             None
         } else if u.filters() {
             (e.redrawn(&self.shape(), self.caps).is_some() && !self.untried()).then_some(vulkan)
-        } else if self.enlarged(u) {
+        } else if self.enlarged() {
             Some(opengl)
         } else {
             Some("")
         };
         let motion = match e.interpolation {
-            Interpolation::Blend => Some(opengl),
             i if e.moves(&self.shape(), self.caps) => Some(match i {
                 Interpolation::Rife => vulkan,
                 Interpolation::Motion if self.caps.motion && crate::motion_draws_on_gpu() => {
@@ -2231,7 +2214,7 @@ impl Session {
     }
 
     /// The video is shown so much larger than it is that this shader works.
-    fn enlarged(&self, u: Upscaler) -> bool {
+    fn enlarged(&self) -> bool {
         let s = self.player.state();
         let [l, t, r, b] = s.margins;
         let (w, h) = (s.window[0] - l - r, s.window[1] - t - b);
@@ -2243,7 +2226,7 @@ impl Session {
         if s.turned % 180 == 90 {
             (vw, vh) = (vh, vw);
         }
-        let least = u.works_from();
+        let least = Upscaler::WORKS_FROM;
         w as f64 > vw as f64 * least && h as f64 > vh as f64 * least
     }
 }

@@ -7,9 +7,9 @@ can follow. By [Lunar Magma](https://github.com/singularity098).
 
 ![Viddy playing a video](docs/screenshot.png)
 
-| Effects | Upscaling and motion | An online video |
-| --- | --- | --- |
-| ![The effects and their sliders](docs/effects.png) | ![Upscaling and motion](docs/upscaling.png) | ![The formats found at an address](docs/address.png) |
+| Enhancements | An online video |
+| --- | --- |
+| ![The enhancements panel](docs/enhancements.png) | ![The formats found at an address](docs/address.png) |
 
 ## Get it
 
@@ -65,16 +65,20 @@ mpv, FFmpeg and yt-dlp are inside the other two.
   or from a file you choose), with their size and delay; also the sound tracks.
   TTML (.ttml, .dfxp) is converted to SRT, without its colours and places.
 - **Enhancements**, changed while the video plays:
-  - *Effects*: brightness, contrast, saturation, gamma, hue, crop, random
-    noise, sharpening, removal of colour bands, and removal of noise (FFmpeg's
-    hqdn3d, on the processor).
-  - *Upscaling & motion*: upscaling (AMD's FSR 1, which is no neural network
-    but very quick, or the networks Anime4K, FSRCNNX, ArtCNN and Real-ESRGAN),
-    and more frames a second (RIFE, a neural network too, or MVTools'
-    motion estimation, which is much lighter and needs no graphics card).
+  - All in one panel. At the top, a list each for smoother motion and for
+    upscaling, both off until you pick a mode; what goes with a mode shows
+    while it is on.
+  - *Motion interpolation*: more frames a second, by RIFE, a neural network,
+    or MVTools' motion estimation, which is much lighter and needs no graphics
+    card.
+  - *Resolution upscaling*: AMD's FSR 1, which is no neural network but very
+    quick, or the networks ArtCNN and Real-ESRGAN.
   - Each list starts with what asks the least of the computer.
+  - Then random noise and sharpening, brightness, contrast, saturation, gamma,
+    removal of colour bands, removal of noise (FFmpeg's hqdn3d, on the
+    processor), and the crop, which opens to its four sides.
   - What makes the picture larger or smoother is told beside its size and
-    frame rate: "1920×1080 FSRCNNX · 30→60 fps RIFE · H.264"; and below
+    frame rate: "1920×1080 ArtCNN · 30→60 fps RIFE · H.264"; and below
     that, whether the graphics card or the processor does it: "Upscaling on the
     GPU · motion on the CPU".
   - All of them are off again each time Viddy starts.
@@ -341,7 +345,7 @@ The desktop and Android versions do the same, except:
 | RIFE | playing and exporting | no | the model is too slow for phones so far |
 | Upscaling in exports | yes | no | the FFmpeg there can't use the graphics chip for it |
 | Real-ESRGAN | playing and exporting | no | far too much work for phones |
-| ArtCNN | yes | no | it is made of compute shaders, which can't draw pictures in the OpenGL ES of phones; FSRCNNX and Anime4K do much the same |
+| ArtCNN | yes | no | it is made of compute shaders, which can't draw pictures in the OpenGL ES of phones, which leaves them FSR 1 |
 | Saved pictures | the video's own size, or larger if shown so | the size on the screen | mpv's package for Android can't write pictures, so the screen's is copied |
 | Filling the screen | in steps | on or off; two fingers do what is between | |
 | Dragging the video, the wheel on sliders | moves the window; moves the slider | – | no windows and no wheel there; a tap shows the controls |

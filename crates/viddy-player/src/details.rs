@@ -272,7 +272,6 @@ impl Session {
         let i = e.interpolation;
         let motion = match motion {
             None => off(i != Interpolation::Off),
-            Some(on) if i == Interpolation::Blend => format!("Blend, on the {on}"),
             Some(on) => format!(
                 "{} {} → {} fps, on the {on}",
                 i.short(),

@@ -1073,7 +1073,7 @@ impl Player {
         self.apply();
     }
 
-    /// The screen's refresh rate, for blending frames in step with it.
+    /// The screen's refresh rate, for moving the picture in step with it.
     pub fn set_refresh_rate(&mut self, hz: f64) {
         if hz > 0.0 && (hz - self.refresh).abs() > 0.01 {
             self.refresh = hz;
@@ -1116,9 +1116,6 @@ impl Player {
             || self.join.is_some()
             || self.keep_frames
             || vf.contains(DOLBY_VISION);
-        let blend = props
-            .iter()
-            .any(|(n, v)| *n == "interpolation" && v == "yes");
         for (name, mut value) in props {
             if name == "hwdec" && !self.hardware {
                 value = "no".into();
@@ -1140,7 +1137,7 @@ impl Player {
             {
                 value = "no".into();
             }
-            // (The sound stays as it is; blending frames does this already.)
+            // (The sound stays as it is.)
             if name == "video-sync" && value == "audio" && self.moved.is_some() && !self.out_of_step
             {
                 value = "display-vdrop".into();
@@ -1192,12 +1189,6 @@ impl Player {
                 self.shaders_seen.push(path.clone());
             }
             paths.push(path.to_string_lossy().into_owned());
-        }
-        // (The edges beside the picture may show rubbish on phones while
-        // frames are blended, so the app covers them: no subtitles there.)
-        if cfg!(target_os = "android") {
-            let margins = if blend && !in_view { "no" } else { "yes" };
-            self.apply_one("sub-use-margins", margins.into());
         }
         self.apply_view();
         // (The view's shader fills the window, and keeps the shape itself. It
@@ -1259,17 +1250,6 @@ impl Player {
         self.moved.is_some()
     }
 
-    /// While frames are blended on a phone, what the picture leaves free of
-    /// the window at its left, top, right and bottom: rubbish may flash up
-    /// there (its driver forgets that it was cleared), so the app covers it.
-    pub fn bare_edges(&self) -> Option<[i32; 4]> {
-        let e = &self.enhancements;
-        let blend = e.enabled && e.interpolation == Interpolation::Blend;
-        let edges = self.state.margins.map(|m| m.max(0));
-        (blend && self.state.open && !(self.can_view && self.view.changed()) && edges != [0; 4])
-            .then_some(edges)
-    }
-
     /// What the window has beside the picture: left, top, right, bottom.
     pub fn edges(&self) -> [i32; 4] {
         if self.can_view && self.view.changed() {
@@ -1327,7 +1307,7 @@ impl Player {
         }
     }
 
-    /// Whether frames are made in between, or blended.
+    /// Whether frames are made in between.
     pub fn interpolating(&self) -> bool {
         self.enhancements.enabled && self.enhancements.interpolation != Interpolation::Off
     }

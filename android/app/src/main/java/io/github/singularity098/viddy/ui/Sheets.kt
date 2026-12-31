@@ -26,15 +26,12 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -47,6 +44,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -149,13 +147,12 @@ fun Note(text: String, side: Dp = 20.dp) {
 
 // ------------------------------------------------------------ enhancements
 
-/** The effects, with their sliders, and what a model does, in a tab each. */
-@OptIn(ExperimentalMaterial3Api::class)
+/** How the picture is made better: the models at the top, then the sliders. */
 @Composable
 fun EnhanceSheet(store: Store, onClose: () -> Unit) {
     val state by store.enhance.collectAsStateWithLifecycle()
     val e = state ?: return
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var cropOpen by rememberSaveable { mutableStateOf(false) }
     LowSheet(onClose) {
         Title("Enhancements") {
             Switch(
@@ -163,82 +160,92 @@ fun EnhanceSheet(store: Store, onClose: () -> Unit) {
                 Modifier.semantics { contentDescription = "All enhancements" },
             )
         }
-        TabRow(tab, containerColor = Color.Transparent) {
-            Tab(tab == 0, { tab = 0 }, text = { Text("Effects") })
-            Tab(tab == 1, { tab = 1 }, text = { Text("Upscaling & motion") })
-        }
         Column(
             Modifier
                 .verticalScroll(rememberScrollState())
                 .graphicsLayer(alpha = if (e.enabled) 1f else 0.5f)
                 .padding(vertical = 8.dp),
-        ) { if (tab == 0) Effects(store, e) else Scaling(store, e) }
-    }
-}
-
-@Composable
-private fun Effects(store: Store, e: EnhanceState) {
-    val look = LocalLook.current
-    val any = e.sliders.any { abs(it.value - it.rest) > 0.001f }
-    OutlinedButton(
-        onClick = { store.send { resetEffects() } },
-        Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-        enabled = any,
-    ) { Text("Reset the effects") }
-    e.sliders.forEachIndexed { i, s ->
-        val changed = abs(s.value - s.rest) > 0.001f
-        // The finger's place, until the engine has caught up.
-        var moving by remember { mutableStateOf<Float?>(null) }
-        Column(Modifier.padding(horizontal = 20.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(s.label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                Text(s.text, color = if (changed) look.accent else MaterialTheme.colorScheme.onSurfaceVariant)
-                IconButton(onClick = { store.send { resetSlider(i.toUInt()) } }, enabled = changed) {
-                    Icon(ViddyIcons.Refresh, "Reset ${s.label}", Modifier.graphicsLayer(alpha = if (changed) 1f else 0.25f, scaleX = 0.75f, scaleY = 0.75f))
+        ) {
+            Scaling(store, e)
+            e.sliders.forEachIndexed { i, s -> if (!s.crop) SliderLine(store, i, s) }
+            CropLine(e, cropOpen) { cropOpen = !cropOpen }
+            if (cropOpen) {
+                Column(Modifier.padding(start = 16.dp)) {
+                    e.sliders.forEachIndexed { i, s -> if (s.crop) SliderLine(store, i, s) }
                 }
             }
-            Slider(
-                value = moving ?: s.value,
-                onValueChange = { v ->
-                    moving = v
-                    store.send { setSlider(i.toUInt(), v) }
-                },
-                onValueChangeFinished = { moving = null },
-                colors = SliderDefaults.colors(
-                    thumbColor = look.accent, activeTrackColor = look.paintB, inactiveTrackColor = Color.White.copy(alpha = 0.1f),
-                ),
-                modifier = Modifier.semantics { contentDescription = s.label },
-            )
+            OutlinedButton(
+                onClick = { store.send { resetEffects() } },
+                Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                enabled = e.sliders.any { abs(it.value - it.rest) > 0.001f },
+            ) { Text("Reset the effects") }
         }
     }
 }
 
+@Composable
+private fun SliderLine(store: Store, i: Int, s: io.github.singularity098.viddy.core.Slider) {
+    val look = LocalLook.current
+    val changed = abs(s.value - s.rest) > 0.001f
+    // The finger's place, until the engine has caught up.
+    var moving by remember { mutableStateOf<Float?>(null) }
+    Column(Modifier.padding(horizontal = 20.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(s.label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+            Text(s.text, color = if (changed) look.accent else MaterialTheme.colorScheme.onSurfaceVariant)
+            IconButton(onClick = { store.send { resetSlider(i.toUInt()) } }, enabled = changed) {
+                Icon(ViddyIcons.Refresh, "Reset ${s.label}", Modifier.graphicsLayer(alpha = if (changed) 1f else 0.25f, scaleX = 0.75f, scaleY = 0.75f))
+            }
+        }
+        Slider(
+            value = moving ?: s.value,
+            onValueChange = { v ->
+                moving = v
+                store.send { setSlider(i.toUInt(), v) }
+            },
+            onValueChangeFinished = { moving = null },
+            colors = SliderDefaults.colors(
+                thumbColor = look.accent, activeTrackColor = look.paintB, inactiveTrackColor = Color.White.copy(alpha = 0.1f),
+            ),
+            modifier = Modifier.semantics { contentDescription = s.label },
+        )
+    }
+}
+
+/** The line that holds the crop's sliders: it opens and closes them. */
+@Composable
+private fun CropLine(e: EnhanceState, open: Boolean, onClick: () -> Unit) {
+    val look = LocalLook.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClickLabel = if (open) "Close" else "Open", onClick = onClick)
+            .heightIn(min = 48.dp)
+            .padding(horizontal = 20.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("Crop", Modifier.width(92.dp), style = MaterialTheme.typography.bodyLarge)
+        Text(
+            e.cropText,
+            Modifier.weight(1f).padding(end = 12.dp),
+            color = if (e.cropText != "Off") look.accent else MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.End,
+        )
+        Icon(ViddyIcons.ChevronDown, null, Modifier.graphicsLayer(rotationZ = if (open) 180f else 0f, scaleX = 0.7f, scaleY = 0.7f))
+    }
+}
+
+/** The models, a line each; what goes with one shows while it is on. */
 @Composable
 private fun Scaling(store: Store, e: EnhanceState) {
     @Composable
-    fun options(all: List<OptionRow>, picked: Int, pick: (UInt) -> Unit) = all.forEachIndexed { i, o ->
-        Choice(o.label, o.detail, i == picked, o.enabled) { pick(i.toUInt()) }
-    }
-    if (e.status.isNotEmpty()) Note(e.status)
-    SectionTitle("Upscaling")
-    // (Versions of the same one are chosen below it, once it is picked.)
-    e.upscalers.forEachIndexed { i, o ->
-        val picked = i == e.upscaler.toInt()
-        Choice(o.label, o.detail, picked, o.enabled) { store.send { pickUpscaler(i.toUInt()) } }
-        if (picked && o.versions.size > 1) {
-            Row(Modifier.padding(start = 60.dp, end = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                o.versions.forEachIndexed { v, name ->
-                    FilterChip(
-                        v == e.upscalerVersion.toInt(), { store.send { pickUpscalerVersion(v.toUInt()) } },
-                        { Text(name) }, enabled = o.enabled,
-                    )
-                }
-            }
-        }
-    }
-    SectionTitle("Smoother motion")
-    options(e.interpolations, e.interpolation.toInt()) { i -> store.send { pickInterpolation(i) } }
-    if (e.interpolation.toInt() >= 2) {
+    fun mode(label: String, all: List<OptionRow>, picked: Int, pick: (UInt) -> Unit) = DropdownLine(
+        label, all.map { it.label }, picked,
+        notes = all.map { it.detail },
+        usable = all.map { it.enabled },
+    ) { i -> pick(i.toUInt()) }
+    mode("Motion", e.interpolations, e.interpolation.toInt()) { i -> store.send { pickInterpolation(i) } }
+    if (e.interpolation.toInt() > 0) {
         Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(2u, 3u, 4u).forEach { n ->
                 FilterChip(e.factor == n, { store.send { setFactor(n) } }, { Text("$n×") })
@@ -246,7 +253,11 @@ private fun Scaling(store: Store, e: EnhanceState) {
         }
         DropdownLine("Worked out at", e.heights, e.height.toInt()) { i -> store.send { setHeight(i.toUInt()) } }
     }
-    Note("These work the phone hard: it gets warm, and the battery empties faster.")
+    mode("Upscaling", e.upscalers, e.upscaler.toInt()) { i -> store.send { pickUpscaler(i) } }
+    if (e.status.isNotEmpty()) Note(e.status)
+    if (e.interpolation.toInt() > 0 || e.upscaler.toInt() > 0) {
+        Note("These work the phone hard: it gets warm, and the battery empties faster.")
+    }
 }
 
 // --------------------------------------------------------------- 3D and VR
@@ -404,6 +415,8 @@ fun DropdownLine(
     modifier: Modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
     enabled: Boolean = true,
     placeholder: String = "None",
+    notes: List<String> = emptyList(),
+    usable: List<Boolean> = emptyList(),
     onPick: (Int) -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
@@ -417,7 +430,15 @@ fun DropdownLine(
             DropdownMenu(open, { open = false }) {
                 items.forEachIndexed { i, t ->
                     DropdownMenuItem(
-                        text = { Text(t) },
+                        text = {
+                            Column(Modifier.padding(vertical = 4.dp)) {
+                                Text(t)
+                                notes.getOrNull(i)?.let {
+                                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        },
+                        enabled = usable.getOrElse(i) { true },
                         trailingIcon = if (i == selected) { { Icon(ViddyIcons.Check, null) } } else null,
                         onClick = {
                             open = false

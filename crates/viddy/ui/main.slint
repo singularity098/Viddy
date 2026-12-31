@@ -557,11 +557,11 @@ export component MainWindow inherits Window {
     // --------------------------------------------------- panels over the bar
     property <length> room: root.height - root.bottom-height - root.top-inset;
     if Panels.shown == 1: SubtitlesPanel { x: root.width - self.width - 12px; y: root.height - root.bottom-height - self.height - 10px; room: root.room; }
-    if Panels.shown == 2: EnhancePanel { x: root.width - self.width - 12px; y: root.height - root.bottom-height - self.height - 10px; room: root.room; tab <=> root.enhance-tab; }
+    if Panels.shown == 2: EnhancePanel { x: root.width - self.width - 12px; y: root.height - root.bottom-height - self.height - 10px; room: root.room; crop-open <=> root.enhance-crop-open; }
     if Panels.shown == 3: AdjustPanel { x: root.width - self.width - 12px; y: root.height - root.bottom-height - self.height - 10px; room: root.room; }
     if Panels.shown == 4: ThreeDPanel { x: root.width - self.width - 12px; y: root.height - root.bottom-height - self.height - 10px; room: root.room; }
     if Panels.shown == 5 && Discs.open: DiscPanel { x: root.width - self.width - 12px; y: root.height - root.bottom-height - self.height - 10px; room: root.room; }
-    in-out property <int> enhance-tab;
+    in-out property <bool> enhance-crop-open;
     property <int> panel: Panels.shown;
     changed panel => { if self.panel > 0 { Panels.opened(); } }
 

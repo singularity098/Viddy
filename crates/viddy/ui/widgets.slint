@@ -4,6 +4,7 @@ import { Theme } from "theme.slint";
 import { Icon, Icons, Spinner } from "icons.slint";
 import { Tip, Tips } from "tooltip.slint";
 import { ScrollView } from "scrollview.slint";
+import { Choice } from "types.slint";
 
 export { Tip, Tips }
 
@@ -464,11 +465,15 @@ export component MenuItem inherits Rectangle {
     in property <bool> checked;
     in property <bool> checkable;
     in property <string> tip;
+    // A second line on what it is ("" for none).
+    in property <string> detail;
+    in property <bool> enabled: true;
     callback clicked;
-    height: 36px;
+    height: root.detail == "" ? 36px : max(48px, line.preferred-height + 10px);
     border-radius: 6px;
-    background: touch.has-hover ? #ffffff14 : transparent;
-    HorizontalLayout {
+    background: touch.has-hover && root.enabled ? #ffffff14 : transparent;
+    opacity: root.enabled ? 1 : 0.45;
+    line := HorizontalLayout {
         padding-left: 10px;
         padding-right: 10px;
         spacing: 8px;
@@ -480,14 +485,25 @@ export component MenuItem inherits Rectangle {
             weight: 2.2;
             tint: Theme.paint;
         }
-        Text {
-            text: root.text;
-            color: Theme.text;
-            font-size: Theme.font-small + 1px;
-            vertical-alignment: center;
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text {
+                text: root.text;
+                color: Theme.text;
+                font-size: Theme.font-small + 1px;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if root.detail != "": Text {
+                text: root.detail;
+                color: Theme.text-dim;
+                font-size: Theme.font-small - 1px;
+                wrap: word-wrap;
+            }
         }
     }
-    touch := TouchArea { clicked => { root.clicked(); } }
+    touch := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
     Tip {
         text: root.tip;
         hover: touch.has-hover;
@@ -499,6 +515,9 @@ export component MenuItem inherits Rectangle {
 // beside it stays put.
 export component Dropdown inherits Rectangle {
     in property <[string]> items;
+    // Or these, each with a word on it, and some of which can't be had.
+    in property <[Choice]> choices;
+    private property <int> count: root.choices.length > 0 ? root.choices.length : root.items.length;
     in property <int> current;
     in property <bool> enabled: true;
     in property <string> tip;
@@ -520,8 +539,8 @@ export component Dropdown inherits Rectangle {
         x: 12px;
         width: parent.width - 42px;
         height: parent.height;
-        text: root.current >= 0 && root.current < root.items.length ? root.items[root.current] : root.placeholder;
-        color: root.current >= 0 && root.current < root.items.length ? Theme.accent : Theme.text-dim;
+        text: root.current < 0 || root.current >= root.count ? root.placeholder : root.choices.length > 0 ? root.choices[root.current].label : root.items[root.current];
+        color: root.current >= 0 && root.current < root.count ? Theme.accent : Theme.text-dim;
         font-weight: Theme.regular;
         vertical-alignment: center;
         overflow: elide;
@@ -536,7 +555,7 @@ export component Dropdown inherits Rectangle {
         tint: Theme.text-dim;
     }
     touch := TouchArea {
-        enabled: root.enabled && root.items.length > 0;
+        enabled: root.enabled && root.count > 0;
         mouse-cursor: self.enabled ? pointer : default;
         clicked => { list.show(); }
     }
@@ -545,10 +564,11 @@ export component Dropdown inherits Rectangle {
         // Closed by the pick itself: a click inside reaches the item first.
         close-policy: close-on-click-outside;
         // (Above, its right edge stays with the choice's.)
-        x: root.above ? root.width - self.width : 0;
+        // (Those with a word on each are wide: theirs does too.)
+        x: root.above || root.choices.length > 0 ? root.width - self.width : 0;
         y: root.above ? - self.height - 4px : root.height + 4px;
         width: max(root.width, root.list-width);
-        height: min(root.items.length * 36px + 14px, 400px);
+        height: min(root.choices.length > 0 ? rows.preferred-height : root.count * 36px + 14px, 400px);
         Rectangle {
             background: Theme.popup;
             border-radius: 10px;
@@ -557,13 +577,27 @@ export component Dropdown inherits Rectangle {
             drop-shadow-blur: 16px;
             drop-shadow-color: #000000a0;
             ScrollView {
-                VerticalLayout {
+                viewport-height: rows.preferred-height;
+                rows := VerticalLayout {
+                    width: parent.visible-width;
                     padding: 6px;
+                    alignment: start;
                     for item[i] in root.items: MenuItem {
                         text: item;
                         checkable: true;
                         checked: i == root.current;
                         // Picked before closing: closing ends the list.
+                        clicked => {
+                            root.picked(i);
+                            list.close();
+                        }
+                    }
+                    for choice[i] in root.choices: MenuItem {
+                        text: choice.label;
+                        detail: choice.detail;
+                        enabled: choice.enabled;
+                        checkable: true;
+                        checked: i == root.current;
                         clicked => {
                             root.picked(i);
                             list.close();

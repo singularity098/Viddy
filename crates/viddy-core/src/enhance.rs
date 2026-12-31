@@ -23,75 +23,20 @@ pub enum Upscaler {
     /// restore the picture too, and need a graphics card with Vulkan.
     EsrganDrawn,
     EsrganFilm,
-    /// FSRCNNX: a network for film and TV.
-    Fsrcnnx,
-    /// Anime4K: a network for drawn video.
-    Anime4k,
 }
 
 impl Upscaler {
-    pub const ALL: [Upscaler; 8] = [
+    /// What asks the least of the GPU first.
+    pub const ALL: [Upscaler; 6] = [
         Upscaler::Off,
         Upscaler::Fsr1,
-        Upscaler::Anime4k,
-        Upscaler::Fsrcnnx,
         Upscaler::ArtCnn,
         Upscaler::ArtCnnHq,
         Upscaler::EsrganDrawn,
         Upscaler::EsrganFilm,
     ];
-    /// As they are chosen from: versions of the same one together, and what
-    /// asks the least of the GPU first.
-    pub const FAMILIES: [&'static [Upscaler]; 6] = [
-        &[Upscaler::Off],
-        &[Upscaler::Fsr1],
-        &[Upscaler::Anime4k],
-        &[Upscaler::Fsrcnnx],
-        &[Upscaler::ArtCnn, Upscaler::ArtCnnHq],
-        &[Upscaler::EsrganDrawn, Upscaler::EsrganFilm],
-    ];
-    /// Which of the `FAMILIES` it is in, and which version there.
-    pub fn place(self) -> (usize, usize) {
-        Self::FAMILIES
-            .iter()
-            .enumerate()
-            .find_map(|(f, all)| Some((f, all.iter().position(|u| *u == self)?)))
-            .unwrap_or_default()
-    }
-    /// A family chosen: its usual version, unless one of it is on already.
-    pub fn pick(self, family: usize) -> Upscaler {
-        match Self::FAMILIES.get(family) {
-            Some(all) if !all.contains(&self) => match all[0] {
-                // (Most videos are filmed.)
-                Upscaler::EsrganDrawn => Upscaler::EsrganFilm,
-                u => u,
-            },
-            _ => self,
-        }
-    }
-    /// Another version of the same.
-    pub fn pick_version(self, version: usize) -> Upscaler {
-        let all = Self::FAMILIES[self.place().0];
-        *all.get(version).unwrap_or(&self)
-    }
-    /// What all its versions are called.
-    pub fn family(self) -> &'static str {
-        match self {
-            Upscaler::ArtCnnHq => "ArtCNN",
-            Upscaler::EsrganFilm | Upscaler::EsrganDrawn => "Real-ESRGAN",
-            u => u.label(),
-        }
-    }
-    /// Its name among them.
-    pub fn version(self) -> &'static str {
-        match self {
-            Upscaler::ArtCnn => "Standard",
-            Upscaler::ArtCnnHq => "HQ",
-            Upscaler::EsrganFilm => "Film",
-            Upscaler::EsrganDrawn => "Drawn",
-            _ => "",
-        }
-    }
+    /// The shaders work where the video is shown this much larger than it is.
+    pub const WORKS_FROM: f64 = 1.05;
     pub fn label(self) -> &'static str {
         match self {
             Upscaler::Off => "Off",
@@ -100,8 +45,6 @@ impl Upscaler {
             Upscaler::ArtCnnHq => "ArtCNN HQ",
             Upscaler::EsrganFilm => "Real-ESRGAN (film)",
             Upscaler::EsrganDrawn => "Real-ESRGAN (drawn)",
-            Upscaler::Fsrcnnx => "FSRCNNX",
-            Upscaler::Anime4k => "Anime4K",
         }
     }
     /// Beside the video's size, where there is little room.
@@ -123,20 +66,11 @@ impl Upscaler {
             Upscaler::EsrganDrawn => {
                 "Redraws anime and cartoons, and cleans them up. Half the work."
             }
-            Upscaler::Fsrcnnx => "A neural network trained on photographs: film and TV.",
-            Upscaler::Anime4k => "A neural network for anime and other drawn video.",
         }
     }
     /// It is made of compute shaders.
     pub fn computes(self) -> bool {
         matches!(self, Upscaler::ArtCnn | Upscaler::ArtCnnHq)
-    }
-    /// Its shader works where the video is shown this much larger than it is.
-    pub fn works_from(self) -> f64 {
-        match self {
-            Upscaler::Anime4k | Upscaler::Fsrcnnx => 1.2,
-            _ => 1.05,
-        }
     }
     /// It is an FFmpeg filter, not a shader.
     pub fn filters(self) -> bool {
@@ -148,8 +82,6 @@ impl Upscaler {
             Upscaler::Fsr1 => Some(include_str!("../shaders/fsr1.glsl")),
             Upscaler::ArtCnn => Some(include_str!("../shaders/ArtCNN_C4F16.glsl")),
             Upscaler::ArtCnnHq => Some(include_str!("../shaders/ArtCNN_C4F32.glsl")),
-            Upscaler::Fsrcnnx => Some(include_str!("../shaders/FSRCNNX_x2_8-0-4-1.glsl")),
-            Upscaler::Anime4k => Some(include_str!("../shaders/Anime4K_Upscale_CNN_x2_M.glsl")),
         }
     }
 }
@@ -158,8 +90,6 @@ impl Upscaler {
 pub enum Interpolation {
     #[default]
     Off,
-    /// Neighbouring frames blended, in step with the display.
-    Blend,
     /// MVTools' motion estimation, on the processor, with the pictures drawn by
     /// the graphics chip where there is a quick one (or FFmpeg's, far slower,
     /// where its filter is not).
@@ -170,16 +100,14 @@ pub enum Interpolation {
 
 impl Interpolation {
     /// What asks the least of the computer first.
-    pub const ALL: [Interpolation; 4] = [
+    pub const ALL: [Interpolation; 3] = [
         Interpolation::Off,
-        Interpolation::Blend,
         Interpolation::Motion,
         Interpolation::Rife,
     ];
     pub fn label(self) -> &'static str {
         match self {
             Interpolation::Off => "Off",
-            Interpolation::Blend => "Blend",
             Interpolation::Motion => "Motion (CPU)",
             Interpolation::Rife => "RIFE (AI)",
         }
@@ -188,7 +116,6 @@ impl Interpolation {
     pub fn short(self) -> &'static str {
         match self {
             Interpolation::Off => "",
-            Interpolation::Blend => "blended",
             Interpolation::Motion => "Motion",
             Interpolation::Rife => "RIFE",
         }
@@ -196,11 +123,8 @@ impl Interpolation {
     pub fn detail(self) -> &'static str {
         match self {
             Interpolation::Off => "The video's own frame rate.",
-            Interpolation::Blend => {
-                "Blends neighbouring frames to the screen's rate. Light, a little soft."
-            }
             Interpolation::Motion => {
-                "Follows the motion on the processor; a graphics chip only helps to draw. Much lighter than RIFE, a little less fine."
+                "Follows the motion, mostly on the processor. Much lighter than RIFE."
             }
             Interpolation::Rife => "A neural network draws the frames in between, on the GPU.",
         }
@@ -269,7 +193,6 @@ pub struct Enhancements {
     pub deband: f32,
     pub denoise: f32,
     /// -100..100.
-    pub hue: f32,
     pub brightness: f32,
     pub contrast: f32,
     pub saturation: f32,
@@ -302,7 +225,6 @@ impl Default for Enhancements {
             sharpen: 0.0,
             deband: 0.0,
             denoise: 0.0,
-            hue: 0.0,
             brightness: 0.0,
             contrast: 0.0,
             saturation: 0.0,
@@ -321,23 +243,22 @@ impl Default for Enhancements {
     }
 }
 
-/// The sliders of the effects tab: id, name, least, most. What asks the least
-/// of the computer comes first: the colours and the crop next to nothing. Noise
-/// removal is last: it works on the processor, on frames copied to memory.
+/// The sliders: id, name, least, most, as they are listed. The crop's, which
+/// are shown together, come last. Noise
+/// removal works on the processor, on frames copied to memory.
 pub const SLIDERS: &[(&str, &str, f32, f32)] = &[
+    ("noise", "Noise", 0.0, 100.0),
+    ("sharpen", "Sharpening", 0.0, 100.0),
     ("brightness", "Brightness", -100.0, 100.0),
     ("contrast", "Contrast", -100.0, 100.0),
     ("saturation", "Saturation", -100.0, 100.0),
     ("gamma", "Gamma", -100.0, 100.0),
-    ("hue", "Hue", -100.0, 100.0),
+    ("deband", "Banding removal", 0.0, 100.0),
+    ("denoise", "Noise removal", 0.0, 100.0),
     ("crop-left", "Crop left", 0.0, 45.0),
     ("crop-right", "Crop right", 0.0, 45.0),
     ("crop-top", "Crop top", 0.0, 45.0),
     ("crop-bottom", "Crop bottom", 0.0, 45.0),
-    ("noise", "Noise", 0.0, 100.0),
-    ("sharpen", "Sharpening", 0.0, 100.0),
-    ("deband", "Banding removal", 0.0, 100.0),
-    ("denoise", "Noise removal", 0.0, 100.0),
 ];
 
 /// The playing video, as far as the enhancements depend on it.
@@ -374,7 +295,6 @@ impl Enhancements {
             "sharpen" => self.sharpen,
             "deband" => self.deband,
             "denoise" => self.denoise,
-            "hue" => self.hue,
             "brightness" => self.brightness,
             "contrast" => self.contrast,
             "saturation" => self.saturation,
@@ -397,7 +317,6 @@ impl Enhancements {
             "sharpen" => &mut self.sharpen,
             "deband" => &mut self.deband,
             "denoise" => &mut self.denoise,
-            "hue" => &mut self.hue,
             "brightness" => &mut self.brightness,
             "contrast" => &mut self.contrast,
             "saturation" => &mut self.saturation,
@@ -432,6 +351,25 @@ impl Enhancements {
     /// Anything changes the picture.
     pub fn active(&self) -> bool {
         self.enabled && (self.effects_on() || self.ai_on())
+    }
+
+    /// The sides cut, in words: "Left 5 % · Top 10 %"; "Off" for none.
+    pub fn crop_summary(&self) -> String {
+        let cut: Vec<String> = [
+            ("Left", self.crop_left),
+            ("Right", self.crop_right),
+            ("Top", self.crop_top),
+            ("Bottom", self.crop_bottom),
+        ]
+        .iter()
+        .filter(|(_, v)| *v > 0.0)
+        .map(|(side, v)| format!("{side} {v:.0} %"))
+        .collect();
+        if cut.is_empty() {
+            "Off".into()
+        } else {
+            cut.join(" · ")
+        }
     }
 
     /// What is on, in words: "Noise 40 · RIFE (AI) 2×"; "" for nothing.
@@ -651,9 +589,7 @@ impl Enhancements {
             Interpolation::Rife if !caps.rife => return Vec::new(),
             k => k,
         };
-        if !(1.0..=125.0).contains(&v.fps)
-            || matches!(kind, Interpolation::Off | Interpolation::Blend)
-        {
+        if !(1.0..=125.0).contains(&v.fps) || kind == Interpolation::Off {
             return Vec::new();
         }
         let mut out = Vec::new();
@@ -715,14 +651,12 @@ impl Enhancements {
         }
         let moved = caps.filters && !e.interpolation_filters(&shape, caps).is_empty();
         let vf = vf.join(",");
-        let blend = e.interpolation == Interpolation::Blend;
         let n = |v: f32| format!("{v:.0}");
         let mut props = vec![
             ("brightness", n(e.brightness)),
             ("contrast", n(e.contrast)),
             ("saturation", n(e.saturation)),
             ("gamma", n(e.gamma)),
-            ("hue", n(e.hue)),
             ("deband", if e.deband > 0.0 { "yes" } else { "no" }.into()),
             ("deband-iterations", e.deband_iterations().to_string()),
             ("deband-threshold", n(e.deband_threshold())),
@@ -733,12 +667,7 @@ impl Enhancements {
                 "hwdec",
                 if vf.is_empty() { "auto" } else { "auto-copy" }.into(),
             ),
-            (
-                "video-sync",
-                if blend { "display-resample" } else { "audio" }.into(),
-            ),
-            ("interpolation", if blend { "yes" } else { "no" }.into()),
-            ("tscale", "linear".into()),
+            ("video-sync", "audio".into()),
         ];
         // The crop is in the pixels of the filtered picture.
         if moved && e.interpolation_height > 0 && shape.height > e.interpolation_height {
@@ -814,12 +743,6 @@ impl Enhancements {
             (shape.width, shape.height) = (w, h);
         }
         out.extend(e.interpolation_filters(&shape, caps));
-        if e.interpolation == Interpolation::Blend && (1.0..=125.0).contains(&video.fps) {
-            out.push(format!(
-                "minterpolate=fps={:.6}:mi_mode=blend",
-                video.fps * e.factor.clamp(2, 4) as f64
-            ));
-        }
         let (w, h) = size;
         let format = if ten_bit { "yuv420p10le" } else { "yuv420p" };
         // As mpv understands its -100..100.
@@ -827,12 +750,11 @@ impl Enhancements {
         let contrast = (e.contrast + 100.0) / 100.0;
         let saturation = (e.saturation + 100.0) / 100.0;
         let gamma = (8f32.ln() * e.gamma / 100.0).exp();
-        let hue = e.hue / 100.0 * std::f32::consts::PI;
         if let Some(shader) = gpu {
             let mut f = format!(
                 "libplacebo=w={w}:h={h}:reset_sar=1:format={format}:upscaler=ewa_lanczos:\
                  brightness={brightness:.4}:contrast={contrast:.4}:saturation={saturation:.4}:\
-                 gamma={gamma:.4}:hue={hue:.4}"
+                 gamma={gamma:.4}"
             );
             if e.deband > 0.0 {
                 f += &format!(
@@ -869,9 +791,6 @@ impl Enhancements {
                 (brightness + 0.5 * (contrast - 1.0)).clamp(-1.0, 1.0),
                 gamma.clamp(0.1, 10.0)
             ));
-        }
-        if e.hue != 0.0 {
-            out.push(format!("hue=h={:.2}", hue.to_degrees()));
         }
         if e.noise > 0.0 {
             // (On the brightness alone, 16..235, and as strong as its
@@ -1103,23 +1022,20 @@ mod tests {
         for u in Upscaler::ALL {
             let Some(code) = u.shader() else { continue };
             let when = code.lines().find(|l| l.starts_with("//!WHEN")).unwrap();
-            assert!(when.contains(&u.works_from().to_string()), "{u:?}: {when}");
+            assert!(
+                when.contains(&Upscaler::WORKS_FROM.to_string()),
+                "{u:?}: {when}"
+            );
         }
     }
 
     #[test]
-    fn every_upscaler_can_be_chosen() {
-        for u in Upscaler::ALL {
-            let (family, version) = u.place();
-            assert_eq!(Upscaler::FAMILIES[family][version], u);
-            assert_eq!(Upscaler::Off.pick(family).pick_version(version), u);
-            // (Its family chosen again, the version stays.)
-            assert_eq!(u.pick(family), u);
-            assert_eq!(
-                u.version().is_empty(),
-                Upscaler::FAMILIES[family].len() == 1
-            );
-        }
+    fn says_what_is_cropped() {
+        let mut e = Enhancements::default();
+        assert_eq!(e.crop_summary(), "Off");
+        e.set("crop-left", 5.0);
+        e.set("crop-bottom", 10.0);
+        assert_eq!(e.crop_summary(), "Left 5 % · Bottom 10 %");
     }
 
     #[test]
@@ -1252,10 +1168,10 @@ mod tests {
     fn says_what_is_on() {
         let mut e = Enhancements {
             interpolation: Interpolation::Rife,
-            hue: -5.0,
+            gamma: -5.0,
             ..Default::default()
         };
-        assert_eq!(e.summary(), "Hue −5 · RIFE (AI) 2×");
+        assert_eq!(e.summary(), "Gamma −5 · RIFE (AI) 2×");
         e.enabled = false;
         assert_eq!(e.summary(), "");
     }

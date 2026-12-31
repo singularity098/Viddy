@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use viddy_core::disc::{self, Part};
 use viddy_core::enhance::{
-    self, Deinterlace, Interpolation, Upscaler, INTERPOLATION_HEIGHTS, SLIDERS, UPSCALE_HEIGHTS,
+    self, Deinterlace, Interpolation, INTERPOLATION_HEIGHTS, SLIDERS, UPSCALE_HEIGHTS,
 };
 use viddy_core::export::{Container, VideoCodec, HEIGHTS, QUALITIES};
 use viddy_core::online::{Cookies, SAVE_AS};
@@ -393,9 +393,6 @@ impl App {
         on!(app, e, on_pick_upscaler, |a, i: i32| a
             .session
             .pick_upscaler(i.max(0) as usize));
-        on!(app, e, on_pick_upscaler_version, |a, i: i32| a
-            .session
-            .pick_upscaler_version(i.max(0) as usize));
         on!(app, e, on_set_upscale_height, |a, i: i32| a
             .session
             .enhance(
@@ -410,10 +407,6 @@ impl App {
             .enhance(|e| e.rife_full = v));
         on!(app, e, on_set_height, |a, i: i32| a.enhance(|e| {
             e.interpolation_height = INTERPOLATION_HEIGHTS[i.max(0) as usize]
-        }));
-        on!(app, e, on_reset_ai, |a| a.enhance(|e| {
-            e.upscaler = Upscaler::Off;
-            e.interpolation = Interpolation::Off;
         }));
 
         let l = ui.global::<Look>();
@@ -1594,10 +1587,6 @@ impl App {
         self.session.enhance(f);
         self.sync_enhance();
         self.sync_now();
-        // Blending goes in step with the screen.
-        if self.session.settings.enhancements.interpolation == Interpolation::Blend {
-            self.tell_refresh_rate();
-        }
     }
 
     fn tell_refresh_rate(&mut self) {
@@ -1638,6 +1627,7 @@ impl App {
                     text: ss(enhance::value_label(s.0, v)),
                     step: slider_step(i),
                     on: v != rest.get(s.0),
+                    crop: s.0.starts_with("crop"),
                 }
             })
             .collect();
@@ -1660,9 +1650,6 @@ impl App {
                         label: ss(c.label),
                         detail: ss(c.detail),
                         enabled: c.enabled,
-                        versions: ModelRc::new(VecModel::from(
-                            c.versions.into_iter().map(ss).collect::<Vec<_>>(),
-                        )),
                     })
                     .collect::<Vec<_>>(),
             ))
@@ -1675,8 +1662,6 @@ impl App {
                     .all(|(a, b)| a.detail == b.detail.as_str() && a.enabled == b.enabled)
         };
         let upscalers = self.session.upscalers();
-        let (family, version) = e.upscaler.place();
-        g.set_versions_shown(upscalers[family].versions.len() > 1);
         if !same(g.get_upscalers(), &upscalers) {
             g.set_upscalers(choices(upscalers));
         }
@@ -1684,8 +1669,7 @@ impl App {
         if !same(g.get_interpolations(), &interpolations) {
             g.set_interpolations(choices(interpolations));
         }
-        g.set_upscaler(family as i32);
-        g.set_upscaler_version(version as i32);
+        g.set_upscaler(e.upscaler as i32);
         g.set_upscaler_sized(e.upscaler.filters());
         g.set_upscale_height(self.session.upscale_height_index() as i32);
         g.set_interpolation(e.interpolation as i32);
@@ -1693,6 +1677,7 @@ impl App {
         g.set_full(e.rife_full);
         g.set_height(self.session.interpolation_height_index() as i32);
         g.set_status(ss(self.session.enhance_status()));
+        g.set_crop_text(ss(e.crop_summary()));
     }
 
     fn sync_jobs(&mut self) {

@@ -93,7 +93,6 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.singularity098.viddy.Pictures
 import io.github.singularity098.viddy.Store
-import io.github.singularity098.viddy.core.Edges
 import io.github.singularity098.viddy.core.JobRow
 import io.github.singularity098.viddy.core.LookState
 import io.github.singularity098.viddy.core.NowState
@@ -232,7 +231,6 @@ fun PlayerScreen(
         // Always of the window's size: as the controls come and go, the
         // picture stays where it is.
         VideoSurface(store) { surface = it }
-        look?.edges?.let { Edging(it) }
         if (!watching) Box(Modifier.fillMaxSize().background(if (open) Color.Black else ViddyBackground))
         Column(Modifier.fillMaxSize()) {
             // (Where the system's bars go, also while they are hidden: the
@@ -364,18 +362,6 @@ private suspend fun PointerInputScope.lookAround(store: Store, watching: () -> B
         // (So it is no tap, and pulls no panel.)
         if (moving) e.changes.forEach { it.consume() }
     } while (e.changes.any { it.pressed })
-}
-
-/** Black over what the picture leaves free, where the phone may leave rubbish. */
-@Composable
-private fun Edging(e: Edges) {
-    Canvas(Modifier.fillMaxSize()) {
-        val (l, t, r, b) = listOf(e.left, e.top, e.right, e.bottom).map { it.toFloat() }
-        drawRect(Color.Black, size = Size(l, size.height))
-        drawRect(Color.Black, Offset(size.width - r, 0f), Size(r, size.height))
-        drawRect(Color.Black, size = Size(size.width, t))
-        drawRect(Color.Black, Offset(0f, size.height - b), Size(size.width, b))
-    }
 }
 
 /** Where mpv draws. */

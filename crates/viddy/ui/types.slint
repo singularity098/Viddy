@@ -52,6 +52,8 @@ export struct Effect {
     step: float,
     // Not where it rests.
     on: bool,
+    // One of the crop's, which are shown together.
+    crop: bool,
 }
 
 // A choice with a word on what it is.
@@ -59,8 +61,6 @@ export struct Choice {
     label: string,
     detail: string,
     enabled: bool,
-    // The names of its versions, if there are several.
-    versions: [string],
 }
 
 // A download or an export under way (or just over).
