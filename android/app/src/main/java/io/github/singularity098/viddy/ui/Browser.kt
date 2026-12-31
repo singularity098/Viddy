@@ -3,6 +3,7 @@ package io.github.singularity098.viddy.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -33,6 +34,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -41,14 +43,20 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -56,6 +64,7 @@ import io.github.singularity098.viddy.Store
 import io.github.singularity098.viddy.core.FileKind
 import io.github.singularity098.viddy.core.FileRow
 import io.github.singularity098.viddy.core.Folder
+import io.github.singularity098.viddy.core.Level
 import io.github.singularity098.viddy.core.SettingsState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -102,6 +111,7 @@ fun BrowserScreen(
     val list = rememberLazyListState()
     val focus = LocalFocusManager.current
     val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
 
     // (Straight to the engine, past the queue of calls: a big folder is slow.)
     suspend fun <T> read(f: io.github.singularity098.viddy.core.Engine.() -> T): T? =
@@ -172,16 +182,12 @@ fun BrowserScreen(
                 Icon(ViddyIcons.Up, "The folder above")
             }
             IconButton(onClick = { go(home) }, enabled = path != home) { Icon(ViddyIcons.Home, "Home") }
-            Column(Modifier.weight(1f)) {
-                Text(folder?.name.orEmpty(), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    // (The start says nothing: it is the same for all.)
-                    path.removePrefix("/storage/emulated/0").ifEmpty { "/" },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
-            }
+            Text(
+                folder?.name.orEmpty(),
+                Modifier.weight(1f),
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
             IconButton(onClick = { onNetworkShare(ShareRequest()) }) { Icon(ViddyIcons.Network, "Add a network share") }
             IconButton(onClick = onOpenFile) { Icon(ViddyIcons.Open, "Open a file from anywhere") }
             IconButton(onClick = onAddress) { Icon(ViddyIcons.Globe, "Open an address") }
@@ -198,6 +204,17 @@ fun BrowserScreen(
                             { Icon(ViddyIcons.Network, "On a network share", Modifier.size(18.dp)) }
                         } else null,
                     )
+                }
+            }
+        }
+        PathBar(path, folder?.takeIf { it.path == path }?.levels, ::go, { read { complete(it) }.orEmpty() }) { typed ->
+            scope.launch {
+                val to = read { typed(typed, path) } ?: return@launch
+                if (to.file) {
+                    store.send { open(to.path) }
+                    onClose()
+                } else {
+                    go(to.path)
                 }
             }
         }
@@ -322,6 +339,110 @@ fun BrowserScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * The folder's path: a tap on one of its levels goes there; one beside them,
+ * or on the pencil, has it typed as text.
+ */
+@Composable
+private fun PathBar(
+    path: String,
+    levels: List<Level>?,
+    onGo: (String) -> Unit,
+    // How what is typed can be finished; a folder ends in "/".
+    complete: suspend (String) -> List<String>,
+    onTyped: (String) -> Unit,
+) {
+    // What is being typed (none: the levels are shown).
+    var edited by remember(path) { mutableStateOf<TextFieldValue?>(null) }
+    val focus = remember { FocusRequester() }
+    val manager = LocalFocusManager.current
+    fun edit() {
+        edited = TextFieldValue(path, TextRange(0, path.length))
+    }
+    fun done() {
+        edited = null
+        manager.clearFocus()
+    }
+    val margins = Modifier.fillMaxWidth().padding(horizontal = 12.dp)
+    val value = edited
+    if (value != null) {
+        BackHandler { done() }
+        LaunchedEffect(Unit) { focus.requestFocus() }
+        var suggestions by remember { mutableStateOf(emptyList<String>()) }
+        LaunchedEffect(value.text) {
+            // (Not before anything is changed, nor at every letter.)
+            suggestions = if (value.text == path) {
+                emptyList()
+            } else {
+                delay(150)
+                complete(value.text)
+            }
+        }
+        OutlinedTextField(
+            value,
+            { edited = it },
+            margins.focusRequester(focus),
+            singleLine = true,
+            trailingIcon = { IconButton(onClick = ::done) { Icon(ViddyIcons.Close, "Leave the path as it was") } },
+            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
+            keyboardActions = KeyboardActions(onGo = {
+                done()
+                onTyped(value.text)
+            }),
+        )
+        suggestions.forEach { s ->
+            Text(
+                s,
+                margins
+                    .clickable {
+                        if (s.endsWith("/")) {
+                            edited = TextFieldValue(s, TextRange(s.length))
+                        } else {
+                            done()
+                            onTyped(s)
+                        }
+                    }
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                style = MaterialTheme.typography.bodyMedium,
+                // (Not cut off: its end is what tells them apart.)
+            )
+        }
+        return
+    }
+    val scroll = rememberScrollState()
+    // The deepest levels stay in view.
+    LaunchedEffect(levels, scroll.maxValue) { scroll.scrollTo(scroll.maxValue) }
+    Surface(
+        onClick = ::edit,
+        modifier = margins,
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceVariant,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.weight(1f).horizontalScroll(scroll).padding(start = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                levels.orEmpty().forEachIndexed { i, level ->
+                    if (i > 0) Text("/", color = MaterialTheme.colorScheme.outline)
+                    Text(
+                        level.label,
+                        Modifier.clickable { onGo(level.path) }.padding(horizontal = 8.dp, vertical = 10.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (i == levels.orEmpty().lastIndex) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1,
+                    )
+                }
+            }
+            IconButton(onClick = ::edit) { Icon(ViddyIcons.Pencil, "Edit the path", Modifier.size(20.dp)) }
         }
     }
 }

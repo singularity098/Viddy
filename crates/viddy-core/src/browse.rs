@@ -163,6 +163,37 @@ pub fn typed_path(s: &str, home: Option<&Path>) -> PathBuf {
     }
 }
 
+/// How a path being typed can be finished: what is in the folder typed so
+/// far (up to the last "/") whose name starts with what follows it, in any
+/// case. A folder ends in "/"; the start stays as typed. Hidden files only
+/// when `all`, or when a "." is typed. It reads the folder, which on a share
+/// can take a while.
+pub fn completions(typed: &str, home: Option<&Path>, all: bool, max: usize) -> Vec<String> {
+    let Some(cut) = typed.rfind('/') else {
+        return Vec::new();
+    };
+    let (head, start) = typed.split_at(cut + 1);
+    let dir = typed_path(head, home);
+    if !(dir.is_absolute() || smb::is_url(&dir)) {
+        return Vec::new();
+    }
+    let Ok(entries) = smb::local(&dir).and_then(|at| Ok(list(&at, all || start.starts_with('.'))?))
+    else {
+        return Vec::new();
+    };
+    let start = start.to_lowercase();
+    entries
+        .into_iter()
+        .filter(|e| e.name.to_lowercase().starts_with(&start))
+        .map(|e| {
+            let end = if e.kind == Kind::Folder { "/" } else { "" };
+            format!("{head}{}{end}", e.name)
+        })
+        .filter(|s| s != typed)
+        .take(max)
+        .collect()
+}
+
 pub fn percent_decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
@@ -241,6 +272,29 @@ pub fn search(dir: &Path, words: &str, max: usize, cancel: &Cancel, mut found: i
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_typed_path_is_finished() {
+        let d = std::env::temp_dir().join(format!("viddy-complete-{}", std::process::id()));
+        for f in ["Movies", "Music", ".mine"] {
+            std::fs::create_dir_all(d.join(f)).unwrap();
+        }
+        std::fs::write(d.join("my film.mkv"), "").unwrap();
+        let top = d.to_string_lossy();
+        let at = |typed: &str| completions(typed, Some(&d), false, 8);
+        let all = [
+            format!("{top}/Movies/"),
+            format!("{top}/Music/"),
+            format!("{top}/my film.mkv"),
+        ];
+        assert_eq!(at(&format!("{top}/")), all);
+        assert_eq!(at(&format!("{top}/m")), all);
+        assert_eq!(at("~/mo"), ["~/Movies/"]);
+        assert_eq!(at("~/."), ["~/.mine/"]);
+        assert_eq!(completions("~/", Some(&d), false, 1), ["~/Movies/"]);
+        assert!(at("Mo").is_empty() && at("~/none/").is_empty());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
 
     #[test]
     fn counts_as_people_do() {

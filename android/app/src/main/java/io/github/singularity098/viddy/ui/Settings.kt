@@ -112,6 +112,9 @@ fun SettingsScreen(
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             RadioButton(selected = d.home, onClick = { store.send { setHomeDir(i.toUInt()) } })
+                            if (d.remote) {
+                                Icon(ViddyIcons.Network, "On a network share", Modifier.padding(end = 8.dp).size(18.dp))
+                            }
                             Text(d.label, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (s.videoDirs.size > 1) {
                                 IconButton(onClick = { store.send { moveVideoDir(i.toUInt(), -1) } }, enabled = i > 0) {

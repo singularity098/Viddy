@@ -224,6 +224,7 @@ impl App {
             a.navigate(&h)
         });
         on!(app, b, on_go, |a, t: SharedString| a.go(&t));
+        on!(app, b, on_suggest, |a, t: SharedString| a.suggest(&t));
         on!(app, b, on_set_filter, |a, t: SharedString| a.set_filter(&t));
         on!(app, b, on_set_search, |a, t: SharedString| a.set_search(&t));
         on!(app, b, on_toggle_show_all, |a| {

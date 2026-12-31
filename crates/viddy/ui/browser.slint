@@ -3,7 +3,7 @@ import { Fling } from "fling.slint";
 import { Theme } from "theme.slint";
 import { IconButton, TextField, MenuItem, Chip } from "widgets.slint";
 import { Icon, Icons } from "icons.slint";
-import { FileItem, Crumb, VideoDir } from "types.slint";
+import { FileItem, Crumb, VideoDir, Suggestion } from "types.slint";
 import { ListView } from "scrollview.slint";
 
 export global Browser {
@@ -46,6 +46,9 @@ export global Browser {
     callback toggle-show-all;
     // The video folders (set in Settings).
     in property <[VideoDir]> dirs;
+    // How the path being typed can be finished.
+    in-out property <[Suggestion]> suggestions;
+    callback suggest(string);
 }
 
 component FileRow inherits Rectangle {
@@ -163,6 +166,32 @@ export component BrowserPanel inherits Rectangle {
     changed serial => {
         list.viewport-y = -max(0, min(Browser.selected - 2, Browser.items.length - floor(list.visible-height / 38px))) * 38px;
     }
+    // The suggestion the arrows are on (-1: none).
+    property <int> suggested: -1;
+    // Puts one in the path's text: a folder's has its own suggested then.
+    function take(path: string) {
+        root.suggested = -1;
+        path-field.text = path;
+        path-field.to-end();
+        Browser.suggest(path);
+    }
+    // The path as text, to be typed over.
+    function edit-path() {
+        root.interacted();
+        root.editing-path = true;
+        Browser.suggestions = [];
+        root.suggested = -1;
+        path-field.focus-input();
+        path-field.select-all();
+    }
+    // Goes there, from the path's text.
+    function enter(path: string) {
+        root.interacted();
+        Browser.suggestions = [];
+        Browser.go(path);
+        root.editing-path = false;
+        keys.focus();
+    }
     property <length> menu-x;
     property <length> menu-y;
 
@@ -268,8 +297,9 @@ export component BrowserPanel inherits Rectangle {
                             height: 32px;
                             border-radius: 16px;
                             text: d.label;
-                            icon: d.home ? Icons.home-line : "";
-                            tip: d.path;
+                            icon: d.remote ? Icons.network-line : d.home ? Icons.home-line : "";
+                            icon2: d.remote && d.home ? Icons.home-line : "";
+                            tip: d.remote ? "Network share: " + d.path : d.path;
                             selected: d.current;
                             clicked => { root.interacted(); Browser.go(d.path); keys.focus(); }
                         }
@@ -283,34 +313,55 @@ export component BrowserPanel inherits Rectangle {
                     visible: root.editing-path;
                     placeholder: "Path";
                     clearable: false;
-                    accepted(t) => { root.interacted(); Browser.go(t); root.editing-path = false; keys.focus(); }
-                    escape => { self.text = Browser.path; root.editing-path = false; keys.focus(); }
+                    edited(t) => { root.interacted(); root.suggested = -1; Browser.suggest(t); }
+                    down => { root.suggested = min(Browser.suggestions.length - 1, root.suggested + 1); }
+                    up => { root.suggested = max(-1, root.suggested - 1); }
+                    tab => {
+                        if Browser.suggestions.length == 0 { return false; }
+                        root.take(Browser.suggestions[max(0, root.suggested)].text);
+                        true
+                    }
+                    accepted(t) => {
+                        root.enter(root.suggested >= 0 && root.suggested < Browser.suggestions.length ? Browser.suggestions[root.suggested].text : t);
+                    }
+                    escape => {
+                        if Browser.suggestions.length > 0 {
+                            Browser.suggestions = [];
+                            root.suggested = -1;
+                        } else {
+                            self.text = Browser.path;
+                            root.editing-path = false;
+                            keys.focus();
+                        }
+                    }
                 }
                 if !root.editing-path: Rectangle {
                     border-radius: 10px;
                     background: Theme.surface-2;
                     border-width: 1px;
-                    border-color: crumb-touch.has-hover ? Theme.border-hover : Theme.border-strong;
+                    border-color: path-hover.has-hover ? Theme.border-hover : Theme.border-strong;
                     clip: true;
-                    // Beside the levels: edit the path as text.
-                    crumb-touch := TouchArea {
+                    path-hover := TouchArea {
                         mouse-cursor: MouseCursor.text;
-                        clicked => {
-                            root.interacted();
-                            root.editing-path = true;
-                            path-field.focus-input();
-                            path-field.select-all();
-                        }
+                        clicked => { root.edit-path(); }
                     }
                     Flickable {
                         x: 6px;
-                        width: parent.width - 12px;
+                        width: parent.width - 40px;
                         viewport-width: max(self.width, crumb-row.preferred-width);
                         // The deepest levels stay in view (again in the
                         // next folder, once dragged aside).
                         property <length> deepest: min(0px, self.width - crumb-row.preferred-width);
                         viewport-x: self.deepest;
                         changed deepest => { self.viewport-x = self.deepest; }
+                        // Beside the levels: edit the path as text. (In
+                        // here: what flicks takes the clicks of its area.)
+                        crumb-touch := TouchArea {
+                            x: 0;
+                            width: parent.viewport-width;
+                            mouse-cursor: MouseCursor.text;
+                            clicked => { root.edit-path(); }
+                        }
                         crumb-row := HorizontalLayout {
                             spacing: 0;
                             alignment: start;
@@ -341,6 +392,15 @@ export component BrowserPanel inherits Rectangle {
                                 }
                             }
                         }
+                    }
+                    IconButton {
+                        x: parent.width - self.width - 3px;
+                        y: (parent.height - self.height) / 2;
+                        size: 30px;
+                        icon-size: 15px;
+                        icon: Icons.pencil-line;
+                        tip: "Edit the path (or click beside it)";
+                        clicked => { root.edit-path(); }
                     }
                 }
             }
@@ -403,6 +463,46 @@ export component BrowserPanel inherits Rectangle {
                 font-size: Theme.font-small;
                 font-weight: Theme.regular;
                 overflow: elide;
+            }
+        }
+    }
+
+    if root.editing-path && Browser.suggestions.length > 0: Rectangle {
+        x: path-field.absolute-position.x - root.absolute-position.x;
+        y: path-field.absolute-position.y - root.absolute-position.y + path-field.height + 2px;
+        width: path-field.width;
+        height: Browser.suggestions.length * 30px + 12px;
+        background: Theme.popup;
+        border-radius: 10px;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        drop-shadow-blur: 16px;
+        drop-shadow-color: #000000a0;
+        // (Nothing under it is reached through it.)
+        TouchArea { }
+        for s[i] in Browser.suggestions: Rectangle {
+            x: 6px;
+            y: 6px + i * 30px;
+            width: parent.width - 12px;
+            height: 30px;
+            border-radius: 6px;
+            background: i == root.suggested ? Theme.pressed : row.has-hover ? #ffffff14 : transparent;
+            Text {
+                x: 8px;
+                width: parent.width - 16px;
+                text: s.text;
+                color: Theme.text;
+                font-size: Theme.font-small + 1px;
+                vertical-alignment: center;
+                // (Its end is what tells them apart.)
+                horizontal-alignment: self.preferred-width > self.width ? right : left;
+                overflow: clip;
+            }
+            row := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => {
+                    if s.folder { root.take(s.text); } else { root.enter(s.text); }
+                }
             }
         }
     }

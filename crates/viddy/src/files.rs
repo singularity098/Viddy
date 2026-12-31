@@ -1,7 +1,7 @@
 //! The file browser: the folder shown, its history, filter and search.
 
 use crate::app::{ss, with_app, App};
-use crate::{Browser, Crumb, FileItem, VideoDir};
+use crate::{Browser, Crumb, FileItem, Suggestion, VideoDir};
 use slint::{ComponentHandle, ModelRc, VecModel};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver};
@@ -32,6 +32,8 @@ pub(crate) struct Files {
     top: PathBuf,
     /// Counts what was asked of network shares: only the last is waited for.
     asked: u32,
+    /// The same for what is suggested to finish a typed path.
+    suggested: u32,
 }
 
 /// How a folder is come to.
@@ -225,6 +227,30 @@ impl App {
         } else {
             self.navigate(&p);
         }
+    }
+
+    /// Offers how the path being typed can be finished.
+    pub(crate) fn suggest(&mut self, typed: &str) {
+        self.files.suggested += 1;
+        let (asked, typed) = (self.files.suggested, typed.to_string());
+        let all = self.session.settings.show_all_files;
+        // (A share can take a while to answer.)
+        std::thread::spawn(move || {
+            let found = browse::completions(&typed, home().as_deref(), all, 8);
+            with_app(move |a| {
+                if a.files.suggested == asked {
+                    let found: Vec<_> = found
+                        .iter()
+                        .map(|s| Suggestion {
+                            text: ss(s),
+                            folder: s.ends_with('/'),
+                        })
+                        .collect();
+                    let found = ModelRc::new(VecModel::from(found));
+                    a.ui().global::<Browser>().set_suggestions(found);
+                }
+            });
+        });
     }
 
     pub(crate) fn set_filter(&mut self, t: &str) {
@@ -474,6 +500,7 @@ impl App {
                 label: ss(folder_name(d)),
                 path: ss(tilde(d)),
                 home: i == s.home,
+                remote: smb::is_remote(d),
                 current: Some(i) == current,
             })
             .collect();

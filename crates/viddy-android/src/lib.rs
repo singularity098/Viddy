@@ -250,9 +250,26 @@ pub struct FileRow {
     pub detail: String,
 }
 
+/// One level of a folder's path.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct Level {
+    pub label: String,
+    pub path: String,
+}
+
+/// Where a typed path leads.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct Typed {
+    pub path: String,
+    /// A file, to be played; else a folder, to be shown.
+    pub file: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct Folder {
     pub path: String,
+    /// Its path's levels, from the top (the device's storage as one).
+    pub levels: Vec<Level>,
     pub name: String,
     pub parent: Option<String>,
     pub files: Vec<FileRow>,
@@ -365,6 +382,8 @@ struct Inner {
 #[derive(uniffi::Object)]
 pub struct Engine {
     inner: Arc<Mutex<Inner>>,
+    /// The device's shared storage.
+    storage: PathBuf,
     /// Kept so the poll thread goes on.
     _poke: Sender<()>,
 }
@@ -503,7 +522,11 @@ impl Engine {
                 std::thread::sleep(std::time::Duration::from_millis(15));
             }
         });
-        Ok(Arc::new(Engine { inner, _poke: poke }))
+        Ok(Arc::new(Engine {
+            inner,
+            storage,
+            _poke: poke,
+        }))
     }
 
     /// Where the programs of the app's package are; `env` for all of them.
@@ -581,7 +604,20 @@ impl Engine {
                 (Vec::new(), shares::sentence(&e.to_string()))
             }
         };
+        let levels = browse::crumbs(p, Some(&self.storage))
+            .into_iter()
+            .map(|c| Level {
+                // (What a desktop calls home.)
+                label: if c.path == self.storage {
+                    "Storage".into()
+                } else {
+                    c.label
+                },
+                path: c.path.to_string_lossy().into_owned(),
+            })
+            .collect();
         Folder {
+            levels,
             name: name(p),
             parent: files::parent(p).map(|p| p.to_string_lossy().into_owned()),
             remote,
@@ -595,6 +631,22 @@ impl Engine {
             files,
             error,
         }
+    }
+
+    /// What someone typed as a path while in the folder `from`: "~" is the
+    /// device's storage, and a name alone is looked for in `from`.
+    pub fn typed(&self, text: String, from: String) -> Typed {
+        let p = typed_in(&text, &from, &self.storage);
+        Typed {
+            file: files::is_file(&p),
+            path: p.to_string_lossy().into_owned(),
+        }
+    }
+
+    /// How the path being typed can be finished (see `browse::completions`).
+    pub fn complete(&self, text: String) -> Vec<String> {
+        let all = lock(&self.inner).session.settings.show_all_files;
+        browse::completions(&text, Some(&self.storage), all, 6)
     }
 
     /// What has these words in its name in the video folder `dir` is in,
@@ -1067,6 +1119,24 @@ fn lock(m: &Mutex<Inner>) -> MutexGuard<'_, Inner> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+fn typed_in(text: &str, from: &str, storage: &Path) -> PathBuf {
+    let p = browse::typed_path(text, Some(storage));
+    // (A share's address is made whole as it is: its "//" must stay.)
+    if let Some(u) = viddy_core::smb::url_of(&p) {
+        u.into()
+    } else if p.as_os_str().is_empty() {
+        from.into()
+    } else {
+        let p = Path::new(from).join(p);
+        if viddy_core::smb::is_url(&p) {
+            p.to_string_lossy().trim_end_matches('/').into()
+        } else {
+            // (Without what only ends it: "films/" is "films".)
+            p.components().collect()
+        }
+    }
+}
+
 fn name(p: &Path) -> String {
     p.file_name()
         .map_or("/".into(), |n| n.to_string_lossy().into_owned())
@@ -1373,5 +1443,26 @@ impl Inner {
                 .to_string_lossy()
                 .into_owned(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typed_paths() {
+        let typed = |text, from| {
+            typed_in(text, from, Path::new("/sd"))
+                .to_string_lossy()
+                .into_owned()
+        };
+        assert_eq!(typed(" /sd/Movies/ ", "/sd"), "/sd/Movies");
+        assert_eq!(typed("~/DCIM", "/sd/Movies"), "/sd/DCIM");
+        assert_eq!(typed("New", "/sd/Movies"), "/sd/Movies/New");
+        assert_eq!(typed("", "/sd/Movies"), "/sd/Movies");
+        assert_eq!(typed("smb://nas/films/", "/sd"), "smb://nas/films");
+        assert_eq!(typed("New/", "smb://nas/films"), "smb://nas/films/New");
+        assert_eq!(typed("/sd", "smb://nas/films"), "/sd");
     }
 }

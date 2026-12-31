@@ -177,6 +177,12 @@ object ViddyIcons {
             line = "M 12 3 A 9 9 0 1 1 11.99 3 Z M 12 11 L 12 16.5 M 12 7.6 L 12 7.7",
         )
     }
+    val Pencil: ImageVector by lazy {
+        icon(
+            "Pencil",
+            line = "M 4 20 L 5 15.5 L 16 4.5 L 19.5 8 L 8.5 19 Z M 13.5 7 L 17 10.5",
+        )
+    }
     val Up: ImageVector by lazy {
         icon(
             "Up",

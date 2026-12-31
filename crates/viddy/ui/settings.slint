@@ -149,6 +149,14 @@ export component SettingsPanel inherits Rectangle {
                                 tip: d.home ? "The browser starts here" : "Start the browser here";
                                 clicked => { root.interacted(); Prefs.set-home-dir(i); }
                             }
+                            if d.remote: Icon {
+                                y: (parent.height - self.height) / 2;
+                                width: 18px;
+                                height: 18px;
+                                line: Icons.network-line;
+                                weight: 2;
+                                tint: Theme.text-dim;
+                            }
                             VerticalLayout {
                                 horizontal-stretch: 1;
                                 alignment: center;

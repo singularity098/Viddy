@@ -55,9 +55,12 @@ mpv, FFmpeg and yt-dlp are inside the other two.
   Decoding is done by the graphics card where it can (VA-API and NVDEC,
   MediaCodec). Not Bink 2 (.bk2) or Flash animations (.swf), which FFmpeg
   can't play.
-- **File browser** from the left edge: your folders, a filter, and a search. The
-  search looks through the whole video folder you are in, not only below the
-  folder shown; outside your video folders, only below it.
+- **File browser** from the left edge: your folders, a filter, and a search.
+  A tap on a folder in the path goes there, and one beside them turns the path
+  into text to edit, with suggestions to finish it (on the desktop Tab takes
+  one, and the arrows pick another). The search looks through the whole video folder you are
+  in, not only below the folder shown; outside your video folders, only below
+  it.
 - **Subtitles**: a button lists all there are (in the file, beside it, online,
   or from a file you choose), with their size and delay; also the sound tracks.
   TTML (.ttml, .dfxp) is converted to SRT, without its colours and places.
@@ -244,7 +247,8 @@ come out smoother than it was. The other upscalers are much lighter.
 ## Network shares
 
 A video folder can be on a network share (Windows, Samba, a NAS), and videos
-play from there without being copied first.
+play from there without being copied first. Such a
+folder has a network icon on its button in the file browser and in Settings.
 
 - **Desktop**: type `smb://server/share` (or `smb://server/share/folder`) in the
   browser's path bar, or in Settings to have it among the video folders. It is
