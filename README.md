@@ -77,9 +77,9 @@ mpv, FFmpeg and yt-dlp are inside both packages.
 ### Touch (Android)
 
 A video fills the screen, black around it. The controls are hidden while it
-plays: tap for them, and they go again by themselves. Turn the phone on its
-side and a wide video goes fullscreen (also with Android's own turning
-switched off); turn it upright and it goes back. The button does the same.
+plays: tap for them, and they go again by themselves. The button makes a wide
+video fullscreen, on its side, and back. With Android's auto-rotate switched
+on, turning the phone does the same; switched off, the screen stays as it is.
 Double-tap the left or right third for 10 seconds back or on, the middle for
 fullscreen; swipe from the sides for the browser and the settings.
 

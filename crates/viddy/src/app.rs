@@ -286,6 +286,18 @@ impl App {
             });
         }
 
+        {
+            let glide = RefCell::new(crate::glide::Glide::default());
+            n.on_glide(move |tick, position, duration, speed| {
+                let at = glide.borrow_mut().frame(
+                    tick as f64 / 1000.0,
+                    position as f64 * duration as f64,
+                    speed as f64,
+                );
+                (at / duration as f64).clamp(0.0, 1.0) as f32
+            });
+        }
+
         let s = ui.global::<Subs>();
         on!(app, s, on_pick, |a, i: i32| a
             .session
@@ -1107,6 +1119,7 @@ impl App {
             }
         };
         n.set_position(along(s.position));
+        n.set_duration(s.duration as f32);
         n.set_elapsed(ss(time::clock(s.position)));
         n.set_total(ss(if s.open && s.loaded && s.duration <= 0.0 {
             "live".into()

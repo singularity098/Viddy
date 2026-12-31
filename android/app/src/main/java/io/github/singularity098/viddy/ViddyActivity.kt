@@ -325,12 +325,12 @@ class ViddyActivity : ComponentActivity(), Host {
     override var pose by mutableStateOf(Pose.Unknown)
         private set
 
-    /** How the phone is held, also where Android itself doesn't turn. */
+    /** How the phone is held; not known while Android's own turning is switched off. */
     private val posing by lazy {
         object : OrientationEventListener(this) {
             override fun onOrientationChanged(degrees: Int) {
                 // (In between, and flat on a table, it stays what it was.)
-                when (degrees) {
+                if (!turnsItself()) pose = Pose.Unknown else when (degrees) {
                     ORIENTATION_UNKNOWN -> {}
                     in 65..115, in 245..295 -> pose = Pose.Lying
                     in 0..25, in 335..359 -> pose = Pose.Upright
@@ -339,10 +339,13 @@ class ViddyActivity : ComponentActivity(), Host {
         }
     }
 
+    /** "Auto-rotate" is on in the system's settings. */
+    private fun turnsItself() = Settings.System.getInt(contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0) == 1
+
     override fun screen(to: Screen) {
         requestedOrientation = when (to) {
-            // Either way up, and with Android's own turning switched off too.
-            Screen.Wide -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            // Either way up, unless Android's own turning is switched off.
+            Screen.Wide -> ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE
             Screen.Tall -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             Screen.Free -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }

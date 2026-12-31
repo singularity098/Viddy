@@ -9,59 +9,75 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -70,15 +86,22 @@ import io.github.singularity098.viddy.core.JobRow
 import io.github.singularity098.viddy.core.NowState
 import io.github.singularity098.viddy.core.PlayState
 import io.github.singularity098.viddy.core.clock
+import kotlin.math.floor
 import kotlinx.coroutines.delay
 
 /** Which sheet is up. */
 private enum class Sheet { Subtitles, Enhance, Speed }
 
+/** The buttons beside play, and play itself where there is little height. */
+private val SMALL = 42.dp
+private val PLAY_LOW = 54.dp
+private val THUMB_WIDTH = 4.dp
+
 /**
  * The video, over the whole window, black around it. A tap brings the
- * controls, black too, and they go again by themselves while it plays; for
- * music, or with nothing open, they stay.
+ * controls, on black (fullscreen, the picture shows through it), and they go
+ * again by themselves while it plays; for music, or with nothing open, they
+ * stay.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -125,8 +148,10 @@ fun PlayerScreen(
     val isWatching by rememberUpdatedState(watching)
     val turns by rememberUpdatedState(canTurn)
     val black = if (open) Modifier.background(Color.Black) else Modifier
+    // (Over the picture, grey would be hard to see.)
+    val dim = if (full) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
     // (Between the buttons, a tap is no tap on the video.)
-    val bar = black.pointerInput(Unit) { detectTapGestures { touched++ } }
+    val bar = (if (full) Modifier.background(Color.Black.copy(alpha = 0.3f)) else black).pointerInput(Unit) { detectTapGestures { touched++ } }
 
     BoxWithConstraints(
         modifier
@@ -173,7 +198,7 @@ fun PlayerScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     IconButton(onClick = onBrowser) { Icon(ViddyIcons.Folder, "File browser") }
-                    Column(Modifier.weight(1f)) { if (low && open) TitleLines(now) }
+                    Column(Modifier.weight(1f)) { if (low && open) TitleLines(now, dim) }
                     if (open) IconButton(onClick = { store.send { stop() } }) { Icon(ViddyIcons.Close, "Close the video") }
                     IconButton(onClick = onSettings) { Icon(ViddyIcons.Gear, "Settings") }
                 }
@@ -191,10 +216,15 @@ fun PlayerScreen(
                 }
             }
             AnimatedVisibility(controls, enter = fadeIn(), exit = fadeOut()) {
-                Column(bar.windowInsetsPadding(beneath.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))) {
+                // (As far from both sides, also with a camera at one of them:
+                // the middle of the controls is the middle of the screen.)
+                val density = LocalDensity.current
+                val direction = LocalLayoutDirection.current
+                val side = with(density) { maxOf(beneath.getLeft(this, direction), beneath.getRight(this, direction)).toDp() }
+                Column(bar.windowInsetsPadding(beneath.only(WindowInsetsSides.Bottom)).padding(horizontal = side)) {
                     Jobs(store, jobs, onShare)
                     if (open) Controls(
-                        store, now, full, canTurn,
+                        store, now, full, canTurn, dim,
                         title = !low,
                         oneRow = oneRow,
                         onTouched = { touched++ },
@@ -238,7 +268,7 @@ private fun VideoSurface(store: Store) {
 }
 
 @Composable
-private fun TitleLines(now: NowState?) {
+private fun TitleLines(now: NowState?, dim: Color) {
     Text(
         now?.title.orEmpty(),
         Modifier.basicMarquee(initialDelayMillis = 2500),
@@ -248,7 +278,7 @@ private fun TitleLines(now: NowState?) {
     Text(
         now?.info.orEmpty(),
         style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        color = dim,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
     )
@@ -260,6 +290,8 @@ private fun Controls(
     now: NowState?,
     full: Boolean,
     canTurn: Boolean,
+    /** Of the quieter buttons and texts. */
+    dim: Color,
     /** What plays is named here (else above). */
     title: Boolean,
     /** Wide enough for every button beside the others. */
@@ -271,23 +303,22 @@ private fun Controls(
     onFullscreen: () -> Unit,
 ) {
     val look = LocalLook.current
-    val dim = MaterialTheme.colorScheme.onSurfaceVariant
     fun act(f: io.github.singularity098.viddy.core.Engine.() -> Unit) {
         onTouched()
         store.send(f)
     }
     Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = if (title) 10.dp else 0.dp, bottom = 8.dp)) {
-        if (title) TitleLines(now)
-        Timeline(store, now, onTouched, onDragging)
+        if (title) TitleLines(now, dim)
+        Timeline(store, now, dim, onTouched, onDragging)
 
-        val transport = @Composable {
+        val transport = @Composable { modifier: Modifier ->
             Row(
-                Modifier.widthIn(max = 400.dp).fillMaxWidth(),
+                modifier,
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 val ab = if (now?.b != null) "A to B repeats" else if (now?.a != null) "A is set: set B" else "Repeat from A to B"
-                IconButton(onClick = { act { cycleAb() } }, Modifier.size(42.dp).semantics { stateDescription = ab }) {
+                IconButton(onClick = { act { cycleAb() } }, Modifier.size(SMALL).semantics { stateDescription = ab }) {
                     Icon(
                         ViddyIcons.Ab, ab,
                         tint = if (now?.b != null) look.accent else if (now?.a != null) look.paintB else dim,
@@ -296,7 +327,7 @@ private fun Controls(
                 Small(ViddyIcons.Previous, "The video before") { act { previous() } }
                 Small(ViddyIcons.FramePrev, "One frame back") { act { stepFrame(true) } }
                 PaintedCircle(
-                    if (oneRow) 54.dp else 64.dp,
+                    if (oneRow) PLAY_LOW else 64.dp,
                     onClick = { act { playPause() } },
                     onClickLabel = if (now?.state == PlayState.PLAYING) "Pause" else "Play",
                 ) {
@@ -306,38 +337,43 @@ private fun Controls(
                 }
                 Small(ViddyIcons.FrameNext, "One frame on") { act { stepFrame(false) } }
                 Small(ViddyIcons.Next, "The next video") { act { next() } }
-                IconButton(onClick = { act { toggleRepeat() } }, Modifier.size(42.dp)) {
+                IconButton(onClick = { act { toggleRepeat() } }, Modifier.size(SMALL)) {
                     Icon(ViddyIcons.Repeat, "Repeat the video", tint = if (now?.repeat == true) look.accent else dim)
                 }
             }
         }
-        val tools = @Composable {
-            Row(
-                if (oneRow) Modifier else Modifier.widthIn(max = 400.dp).fillMaxWidth().padding(top = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Tool(ViddyIcons.Subs, "Subtitles and sound", (now?.subtitle ?: -1) >= 0, dim) { onSheet(Sheet.Subtitles) }
-                Tool(ViddyIcons.Enhance, "Enhancements", now?.enhanced == true, dim) { onSheet(Sheet.Enhance) }
-                Tool(ViddyIcons.Speed, "Speed and pitch", now?.speed != 1.0 || now.pitch != 0, dim) { onSheet(Sheet.Speed) }
-                Tool(ViddyIcons.Export, "Export", false, dim, onExport)
-                if (canTurn) {
-                    Tool(if (full) ViddyIcons.FullscreenExit else ViddyIcons.Fullscreen, if (full) "Leave fullscreen" else "Fullscreen", false, dim, onFullscreen)
-                }
+        // What is chosen for the video, and what is done with it: under the
+        // transport, or to its left and right.
+        val choices = @Composable { size: Dp ->
+            Tool(ViddyIcons.Subs, "Subtitles and sound", (now?.subtitle ?: -1) >= 0, dim, size) { onSheet(Sheet.Subtitles) }
+            Tool(ViddyIcons.Enhance, "Enhancements", now?.enhanced == true, dim, size) { onSheet(Sheet.Enhance) }
+            Tool(ViddyIcons.Speed, "Speed and pitch", now?.speed != 1.0 || now.pitch != 0, dim, size) { onSheet(Sheet.Speed) }
+        }
+        val actions = @Composable { size: Dp ->
+            Tool(ViddyIcons.Export, "Export", false, dim, size, onExport)
+            if (canTurn) {
+                Tool(if (full) ViddyIcons.FullscreenExit else ViddyIcons.Fullscreen, if (full) "Leave fullscreen" else "Fullscreen", false, dim, size, onFullscreen)
             }
         }
-        if (oneRow) {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(Modifier.weight(1f, fill = false)) { transport() }
-                tools()
-            }
-        } else {
-            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                transport()
-                tools()
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            // (Three tools at most to a side; on a small phone they move
+            // closer together, and below the transport if that won't do.)
+            val beside = (maxWidth - SMALL * 6 - PLAY_LOW) / 6
+            if (oneRow && beside >= 40.dp) {
+                val size = beside.coerceAtMost(48.dp)
+                // Each side as wide as the other: play is in the middle.
+                Row(Modifier.align(Alignment.CenterStart)) { choices(size) }
+                transport(Modifier.align(Alignment.Center).width((maxWidth - size * 6).coerceAtMost(400.dp)))
+                Row(Modifier.align(Alignment.CenterEnd)) { actions(size) }
+            } else {
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    val row = Modifier.widthIn(max = 400.dp).fillMaxWidth()
+                    transport(row)
+                    Row(row.padding(top = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                        choices(48.dp)
+                        actions(48.dp)
+                    }
+                }
             }
         }
     }
@@ -345,22 +381,27 @@ private fun Controls(
 
 @Composable
 private fun Small(icon: ImageVector, label: String, onClick: () -> Unit) {
-    IconButton(onClick = onClick, Modifier.size(42.dp)) { Icon(icon, label, Modifier.size(26.dp)) }
+    IconButton(onClick = onClick, Modifier.size(SMALL)) { Icon(icon, label, Modifier.size(26.dp)) }
 }
 
 @Composable
-private fun Tool(icon: ImageVector, label: String, on: Boolean, dim: Color, onClick: () -> Unit) {
-    IconButton(onClick = onClick) { Icon(icon, label, tint = if (on) LocalLook.current.accent else dim) }
+private fun Tool(icon: ImageVector, label: String, on: Boolean, dim: Color, size: Dp, onClick: () -> Unit) {
+    IconButton(onClick = onClick, Modifier.size(size)) { Icon(icon, label, tint = if (on) LocalLook.current.accent else dim) }
 }
 
 /** The position, with A and B marked. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Timeline(store: Store, now: NowState?, onTouched: () -> Unit, onDragging: (Boolean) -> Unit) {
+private fun Timeline(store: Store, now: NowState?, dim: Color, onTouched: () -> Unit, onDragging: (Boolean) -> Unit) {
     val look = LocalLook.current
     var dragging by remember { mutableStateOf<Float?>(null) }
     val length = now?.duration ?: 0.0
     val at = dragging ?: if (length > 0) (now!!.position / length).toFloat().coerceIn(0f, 1f) else 0f
     val marks = listOfNotNull(now?.a, now?.b).filter { length > 0 }.map { (it / length).toFloat() }
+    val enabled = now?.seekable == true
+    val touches = remember { MutableInteractionSource() }
+    val pressed by touches.collectIsPressedAsState()
+    val gliding = glidingPosition(now)
     Slider(
         value = at,
         onValueChange = {
@@ -374,34 +415,84 @@ private fun Timeline(store: Store, now: NowState?, onTouched: () -> Unit, onDrag
             dragging = null
             onDragging(false)
         },
-        enabled = now?.seekable == true,
-        colors = SliderDefaults.colors(
-            thumbColor = look.accent,
-            activeTrackColor = look.paintB,
-            inactiveTrackColor = Color.White.copy(alpha = 0.18f),
-            disabledInactiveTrackColor = Color.White.copy(alpha = 0.06f),
-            disabledActiveTrackColor = Color.White.copy(alpha = 0.2f),
-            disabledThumbColor = Color.White.copy(alpha = 0.25f),
-        ),
+        enabled = enabled,
+        interactionSource = touches,
+        // Drawn below instead: Material puts its thumb on whole pixels, and
+        // lays the slider out anew each time it moves.
+        thumb = { Spacer(Modifier.size(THUMB_WIDTH, 44.dp)) },
+        track = { Spacer(Modifier.fillMaxWidth().height(16.dp)) },
         modifier = Modifier
             .fillMaxWidth()
             .semantics { contentDescription = "Position" }
-            .drawWithContent {
-                drawContent()
+            .drawBehind {
                 // (The track is inset by half the thumb.)
-                val inset = 2.dp.toPx()
+                val inset = THUMB_WIDTH.toPx() / 2
+                val way = size.width - 2 * inset
+                // (Read here, a new place only draws this again.)
+                val along = dragging ?: if (length > 0) (gliding.value / length).toFloat().coerceIn(0f, 1f) else 0f
+                val x = inset + along * way
+                val thumb = if (pressed || dragging != null) THUMB_WIDTH.toPx() / 2 else THUMB_WIDTH.toPx()
+                val gap = thumb / 2 + 6.dp.toPx()
+                val rest = Color.White.copy(alpha = if (enabled) 0.18f else 0.06f)
+                bar(inset, x - gap, true, if (enabled) look.paintB else Color.White.copy(alpha = 0.2f))
+                bar(x + gap, size.width - inset, false, rest)
+                val high = 44.dp.toPx()
+                drawRoundRect(
+                    if (enabled) look.accent else Color.White.copy(alpha = 0.25f),
+                    Offset(x - thumb / 2, (size.height - high) / 2),
+                    Size(thumb, high),
+                    CornerRadius(thumb / 2),
+                )
                 marks.forEach { m ->
-                    val x = inset + m * (size.width - 2 * inset)
-                    drawLine(look.accent, Offset(x, size.height * 0.2f), Offset(x, size.height * 0.8f), 3.dp.toPx())
+                    val mx = inset + m * way
+                    drawLine(look.accent, Offset(mx, size.height * 0.2f), Offset(mx, size.height * 0.8f), 3.dp.toPx())
                 }
             },
     )
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         val style = MaterialTheme.typography.labelMedium
-        val dim = MaterialTheme.colorScheme.onSurfaceVariant
         Text(dragging?.let { clock(it * length) } ?: now?.elapsed ?: "0:00", style = style, color = dim)
         Text(now?.total ?: "0:00", style = style, color = dim)
     }
+}
+
+/** A part of the timeline's track: round at its outer end, nearly square at the thumb. */
+private fun DrawScope.bar(from: Float, to: Float, before: Boolean, color: Color) {
+    if (to <= from) return
+    val half = 8.dp.toPx()
+    val outer = CornerRadius(minOf(half, to - from))
+    val inner = CornerRadius(minOf(2.dp.toPx(), to - from))
+    val left = if (before) outer else inner
+    val right = if (before) inner else outer
+    val shape = RoundRect(from, size.height / 2 - half, to, size.height / 2 + half, left, right, right, left)
+    drawPath(Path().apply { addRoundRect(shape) }, color)
+}
+
+/**
+ * The position in seconds at every frame of the display. The engine tells it
+ * ten times a second; in between it runs on as fast as the video plays.
+ */
+@Composable
+private fun glidingPosition(now: NowState?): State<Double> {
+    val glide = remember { Glide(now?.position ?: 0.0) }
+    val shown = remember { mutableDoubleStateOf(glide.at) }
+    val latest by rememberUpdatedState(now)
+    val moving = now?.state == PlayState.PLAYING && !now.buffering
+    // At rest it wakes only to go to a new place.
+    LaunchedEffect(moving, if (moving) null else now?.position) {
+        glide.wake()
+        do {
+            withFrameNanos { t ->
+                val n = latest
+                glide.frame(t, n?.position ?: 0.0, if (moving) n?.speed ?: 1.0 else 0.0)
+                // In steps too small to see: a long video, which hardly
+                // moves, isn't drawn anew for nothing.
+                val step = (n?.duration ?: 0.0) / 20_000
+                shown.doubleValue = if (step > 0) floor(glide.at / step) * step else glide.at
+            }
+        } while (moving || !glide.arrived)
+    }
+    return shown
 }
 
 /** What is being saved or exported, and what has been. */

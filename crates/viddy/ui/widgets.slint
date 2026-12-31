@@ -67,6 +67,8 @@ export component IconButton inherits Rectangle {
     in property <length> size: 40px;
     in property <length> icon-size: 20px;
     in property <float> weight: 1.8;
+    // The icon's colour at rest.
+    in property <color> quiet: Theme.text-dim;
     in property <string> tip;
     // Hovered or pressed through a hit area outside the button: the close
     // button's reach into the screen corner while maximised.
@@ -95,7 +97,7 @@ export component IconButton inherits Rectangle {
         line: root.icon;
         solid: root.icon-solid;
         weight: root.weight;
-        tint: root.active ? Theme.on-paint : root.hovered ? Theme.text : Theme.text-dim;
+        tint: root.active ? Theme.on-paint : root.hovered ? Theme.text : root.quiet;
     }
     touch := TouchArea {
         enabled: root.enabled;

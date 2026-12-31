@@ -440,7 +440,8 @@ export component MainWindow inherits Window {
         y: root.bar-shown ? root.height - self.height : root.height;
         width: root.width;
         height: root.bottom-height;
-        background: root.fullscreen ? Theme.bg.with-alpha(0.88) : #0000009c;
+        fullscreen: root.fullscreen;
+        background: root.fullscreen ? #0000004d : #0000009c;
         animate y { duration: Theme.slide; easing: ease-out; }
     }
 

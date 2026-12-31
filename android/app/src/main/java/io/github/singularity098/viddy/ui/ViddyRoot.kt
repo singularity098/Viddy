@@ -36,7 +36,7 @@ import io.github.singularity098.viddy.core.PlayState
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** How the phone is held. */
+/** How the phone is held (Unknown while the system is not to turn the screen). */
 enum class Pose { Unknown, Upright, Lying }
 
 /** Which way round the screen is to be. */
@@ -112,7 +112,8 @@ fun ViddyRoot(store: Store, host: Host) {
         }
         LaunchedEffect(open) { if (!open) fullscreen = false }
         // Laid on its side, the phone shows a wide video fullscreen; held
-        // upright again, not. Only as it is turned: a button pressed with
+        // upright again, not. (Unless Android's own turning is switched off:
+        // the pose isn't known then, and only the button does it.) Only as it is turned: a button pressed with
         // the phone upright counts until then.
         var held by remember { mutableStateOf(Pose.Unknown) }
         LaunchedEffect(host.pose, wide) {

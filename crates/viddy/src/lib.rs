@@ -6,6 +6,7 @@ mod app;
 mod appicon;
 mod desktop;
 mod files;
+mod glide;
 mod icons;
 mod single;
 mod video;
