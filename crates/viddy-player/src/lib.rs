@@ -6,6 +6,7 @@
 //! Every call returns at once; what comes of it shows in [`State`] after
 //! the `wake` callback, once [`Player::poll`] has been called.
 
+pub mod details;
 mod mpv;
 mod render;
 mod rounds;
@@ -48,6 +49,8 @@ pub struct Track {
     pub title: String,
     pub lang: String,
     pub codec: String,
+    /// Which kind of that ("Main 10"), if it is known.
+    pub profile: String,
     pub selected: bool,
     pub external: Option<String>,
     /// A cover picture.
@@ -127,6 +130,8 @@ pub struct State {
     pub titles: Vec<(u32, f64)>,
     /// A disc's menu waits for one to choose.
     pub in_menu: bool,
+    /// Where each chapter starts, and its name.
+    pub chapters: Vec<(f64, String)>,
 }
 
 impl State {
@@ -152,6 +157,12 @@ impl State {
         let all = || self.of("video").filter(|t| !t.art);
         // (None is chosen yet when a file has only just been opened.)
         all().find(|t| t.selected).or_else(|| all().next())
+    }
+    /// The chapter that plays, of `chapters`.
+    pub fn chapter(&self) -> Option<usize> {
+        // (Gone to one, the first picture may be a little before it.)
+        let at = self.position + 0.05;
+        self.chapters.iter().rposition(|c| c.0 <= at)
     }
     pub fn of<'a>(&'a self, kind: &'a str) -> impl Iterator<Item = &'a Track> {
         self.tracks.iter().filter(move |t| t.kind == kind)
@@ -258,6 +269,8 @@ pub struct Player {
     format: String,
     sought: Option<Instant>,
     last_error: String,
+    /// What was asked for with `ask`.
+    told: HashMap<String, String>,
     // (Freed after the core, which calls it.)
     _wake: Arc<Box<dyn Fn() + Send + Sync>>,
 }
@@ -314,6 +327,8 @@ const OBSERVED: &[&str] = &[
     "video-params/scene-max-r",
     "edition-list",
     "disc-menu-active",
+    "chapter-list",
+    "video-frame-info/interlaced",
     "estimated-display-fps",
 ];
 
@@ -535,6 +550,7 @@ impl Player {
             format: String::new(),
             sought: None,
             last_error: String::new(),
+            told: HashMap::new(),
             _wake: wake_fn,
         })
     }
@@ -570,6 +586,31 @@ impl Player {
         if r < 0 {
             log::warn!("mpv {name}={value}: {}", self.core.api.error(r));
         }
+    }
+
+    /// Asks mpv for properties that change all the time: what it says is in
+    /// `told` after a later `poll`.
+    pub fn ask(&self, names: &[&str]) {
+        for n in names {
+            unsafe {
+                (self.core.api.get_property_async)(
+                    self.core.handle,
+                    0,
+                    mpv::c(n).as_ptr(),
+                    mpv::FORMAT_STRING,
+                );
+            }
+        }
+    }
+
+    /// The container, as FFmpeg calls it.
+    pub fn format(&self) -> &str {
+        &self.format
+    }
+
+    /// The last answer to `ask`; "" if there is none.
+    pub fn told(&self, name: &str) -> &str {
+        self.told.get(name).map_or("", String::as_str)
     }
 
     fn command(&self, args: &[&str]) {
@@ -659,7 +700,11 @@ impl Player {
         self.go_on();
         self.source = s.clone();
         self.playing = s.url.clone();
-        self.view = View::default();
+        self.view = View {
+            fill: self.view.fill,
+            ..View::default()
+        };
+        self.told.clear();
         self.moved = None;
         self.misses = 0;
         self.last_error.clear();
@@ -804,7 +849,7 @@ impl Player {
         }
     }
 
-    /// A chapter on (1) or back (-1).
+    /// A chapter on (1) or back (-1), of a disc.
     pub fn step_chapter(&mut self, d: i32) {
         self.command(&["add", "chapter", &d.to_string()]);
     }
@@ -995,6 +1040,9 @@ impl Player {
     pub fn set_sub_delay(&self, seconds: f64) {
         self.set("sub-delay", &format!("{seconds:.3}"));
     }
+    pub fn show_subtitles(&self, on: bool) {
+        self.set("sub-visibility", if on { "yes" } else { "no" });
+    }
     pub fn set_audio_delay(&self, seconds: f64) {
         self.set("audio-delay", &format!("{seconds:.3}"));
     }
@@ -1076,6 +1124,15 @@ impl Player {
             }
             // (Phones' decoders keep to themselves what Dolby Vision says.)
             if name == "hwdec" && cfg!(target_os = "android") && self.own_colours() {
+                value = "no".into();
+            }
+            // (Nor do they say which pictures are interlaced; and what is, is
+            // small enough for the processor.)
+            if name == "hwdec"
+                && cfg!(target_os = "android")
+                && self.state.shape.interlaced
+                && self.enhancements.deinterlaces(&self.state.shape)
+            {
                 value = "no".into();
             }
             // (The sound stays as it is; blending frames does this already.)
@@ -1208,6 +1265,14 @@ impl Player {
             .then_some(edges)
     }
 
+    /// What the window has beside the picture: left, top, right, bottom.
+    pub fn edges(&self) -> [i32; 4] {
+        if self.can_view && self.view.changed() {
+            return [0; 4];
+        }
+        self.state.margins.map(|m| m.max(0))
+    }
+
     /// The picture's shape as it is shown.
     pub fn shape(&self) -> view::Shape {
         let s = &self.state;
@@ -1235,6 +1300,7 @@ impl Player {
     }
 
     fn apply_view(&mut self) {
+        self.apply_one("panscan", format!("{:.2}", self.view.fill));
         if self.can_view {
             if self.view.changed() {
                 let options = self.view.shader_options(&self.shape());
@@ -1293,12 +1359,24 @@ impl Player {
                 mpv::EVENT_SET_PROPERTY_REPLY if e.error < 0 && e.userdata == VF => {
                     out.push(Event::Trouble(if self.enhancements.upscaler.filters() {
                         "Real-ESRGAN could not be turned on".into()
-                    } else {
+                    } else if self.interpolating() {
                         "The motion interpolation could not be turned on".into()
+                    } else {
+                        "The deinterlacing could not be turned on".into()
                     }));
                 }
                 mpv::EVENT_SET_PROPERTY_REPLY | mpv::EVENT_COMMAND_REPLY if e.error < 0 => {
                     log::debug!("mpv: {}", self.core.api.error(e.error));
+                }
+                mpv::EVENT_GET_PROPERTY_REPLY => {
+                    let p = unsafe { &*(e.data as *const mpv::EventProperty) };
+                    let name = unsafe { mpv::text(p.name) };
+                    if e.error >= 0 && p.format == mpv::FORMAT_STRING && !p.data.is_null() {
+                        let value = unsafe { mpv::text(*(p.data as *const *const _)) };
+                        self.told.insert(name, value);
+                    } else {
+                        self.told.remove(&name);
+                    }
                 }
                 mpv::EVENT_COMMAND_REPLY if e.userdata == GO_ON => {
                     unsafe { (self.core.api.hook_continue)(self.core.handle, self.going) };
@@ -1358,7 +1436,9 @@ impl Player {
         if self.swapping && !matches!(name, "pause" | "paused-for-cache") {
             return;
         }
-        if self.source.url != self.playing && matches!(name, "duration" | "seekable") {
+        if self.source.url != self.playing
+            && matches!(name, "duration" | "seekable" | "chapter-list")
+        {
             return;
         }
         if name == "eof-reached" && yes && self.around_at_end() {
@@ -1446,6 +1526,10 @@ impl Player {
             "video-params/scene-max-r" => s.bright_scenes |= number.is_some_and(|v| v > 0.0),
             "edition-list" => s.titles = value.map(titles).unwrap_or_default(),
             "disc-menu-active" => s.in_menu = yes,
+            "chapter-list" => s.chapters = value.map(chapters).unwrap_or_default(),
+            // (Once is enough: such a file may have whole pictures as well, and
+            // after the filter all of them are.)
+            "video-frame-info/interlaced" if yes => self.saw_interlaced(),
             "estimated-display-fps" => {
                 let off = |v: f64| (v / self.refresh - 1.0).abs() > OUT_OF_STEP;
                 if self.moved.is_some() && !self.out_of_step && number.is_some_and(off) {
@@ -1482,6 +1566,13 @@ impl Player {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// The video is interlaced, as its pictures say, or its file.
+    pub fn saw_interlaced(&mut self) {
+        if self.state.open && !std::mem::replace(&mut self.state.shape.interlaced, true) {
+            self.apply();
         }
     }
 
@@ -1597,6 +1688,7 @@ fn tracks(json: &str) -> Vec<Track> {
             title: text(&t["title"]),
             lang: text(&t["lang"]),
             codec: text(&t["codec"]),
+            profile: text(&t["codec-profile"]),
             selected: t["selected"].as_bool().unwrap_or(false),
             external: t["external-filename"].as_str().map(String::from),
             art: t["albumart"].as_bool().unwrap_or(false),
@@ -1607,6 +1699,18 @@ fn tracks(json: &str) -> Vec<Track> {
             ),
             fps: t["demux-fps"].as_f64().unwrap_or(0.0),
             dolby_vision: t["dolby-vision-profile"].as_u64().map(|p| p as u32),
+        })
+        .collect()
+}
+
+fn chapters(json: &str) -> Vec<(f64, String)> {
+    let v: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|c| {
+            let name = c["title"].as_str().unwrap_or("").trim();
+            Some((c["time"].as_f64()?, name.to_string()))
         })
         .collect()
 }

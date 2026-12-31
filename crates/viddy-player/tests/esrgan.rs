@@ -22,6 +22,7 @@ fn draws_a_larger_picture() {
         width: 48,
         height: 32,
         fps: 5.0,
+        interlaced: false,
     };
     // One picture through it, and one with its pixels only repeated.
     let picture = |filters: &str| {
@@ -85,6 +86,7 @@ fn draws_a_larger_picture() {
         width: 96,
         height: 64,
         fps: 5.0,
+        interlaced: false,
     };
     let filters = Enhancements {
         upscaler: Upscaler::EsrganDrawn,

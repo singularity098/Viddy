@@ -7,6 +7,13 @@ use std::path::{Path, PathBuf};
 /// WM_CLASS); desktop entries and taskbars match it to `viddy.desktop`.
 pub const APP_ID: &str = "viddy";
 
+static ON_WAYLAND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The window is one of Wayland's own, which can do less.
+pub fn on_wayland() -> bool {
+    ON_WAYLAND.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Picks the winit backend: through XWayland on a Wayland desktop, unless
 /// native Wayland is asked for (in Settings, or `VIDDY_WAYLAND=1`).
 pub fn select_backend(native_wayland: bool) {
@@ -33,6 +40,7 @@ pub fn select_backend(native_wayland: bool) {
             selector = selector.with_winit_event_loop_builder(b);
             log::info!("using XWayland (file drops and the window icon work there)");
         } else if on_wayland {
+            ON_WAYLAND.store(true, std::sync::atomic::Ordering::Relaxed);
             install_desktop_entry();
         }
     }

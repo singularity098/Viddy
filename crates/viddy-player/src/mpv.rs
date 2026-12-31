@@ -18,6 +18,7 @@ pub const FORMAT_INT64: c_int = 4;
 
 pub const EVENT_SHUTDOWN: c_int = 1;
 pub const EVENT_LOG_MESSAGE: c_int = 2;
+pub const EVENT_GET_PROPERTY_REPLY: c_int = 3;
 pub const EVENT_COMMAND_REPLY: c_int = 5;
 pub const EVENT_SET_PROPERTY_REPLY: c_int = 4;
 pub const EVENT_END_FILE: c_int = 7;
@@ -113,6 +114,7 @@ api! {
     set_property_async: fn(Handle, u64, *const c_char, c_int, *mut c_void) -> c_int;
     set_property: fn(Handle, *const c_char, c_int, *mut c_void) -> c_int;
     get_property_string: fn(Handle, *const c_char) -> *mut c_char;
+    get_property_async: fn(Handle, u64, *const c_char, c_int) -> c_int;
     free: fn(*mut c_void);
     command: fn(Handle, *const *const c_char) -> c_int;
     hook_add: fn(Handle, u64, *const c_char, c_int) -> c_int;

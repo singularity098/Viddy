@@ -1,0 +1,70 @@
+// All there is to tell of the video that plays, seen through in a corner over
+// it (I): it stays while the video goes on, and changes with it.
+import { Theme } from "theme.slint";
+import { SectionTitle } from "widgets.slint";
+import { InfoSection } from "types.slint";
+
+export global Info {
+    in-out property <bool> shown;
+    // Beside each other: the file and its video, then what is made of them.
+    in property <[InfoSection]> left;
+    in property <[InfoSection]> right;
+    // Shown or put away, from the keys or the menu.
+    callback toggle;
+}
+
+component InfoColumn inherits VerticalLayout {
+    in property <[InfoSection]> sections;
+    alignment: start;
+    spacing: 12px;
+    for s in root.sections: VerticalLayout {
+        spacing: 2px;
+        SectionTitle {
+            text: s.title;
+            color: Theme.accent;
+        }
+        for r in s.rows: HorizontalLayout {
+            spacing: 10px;
+            Text {
+                width: 104px;
+                text: r.name;
+                color: #ffffffa0;
+                font-size: Theme.font-small;
+                font-weight: Theme.regular;
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: r.value;
+                color: white;
+                font-size: Theme.font-small;
+                font-weight: Theme.regular;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
+
+export component InfoPopup inherits Rectangle {
+    // (No touch area: what is under it still takes clicks and drags.)
+    height: columns.preferred-height;
+    border-radius: 14px;
+    background: #0a0a10b4;
+    border-width: 1px;
+    border-color: #ffffff24;
+    clip: true;
+    accessible-role: groupbox;
+    accessible-label: "Information on the video";
+    columns := HorizontalLayout {
+        width: root.width;
+        padding: 18px;
+        spacing: 26px;
+        InfoColumn {
+            sections: Info.left;
+            width: (root.width - 62px) / 2;
+        }
+        InfoColumn {
+            sections: Info.right;
+            width: (root.width - 62px) / 2;
+        }
+    }
+}

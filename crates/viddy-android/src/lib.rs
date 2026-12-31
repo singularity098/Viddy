@@ -10,7 +10,7 @@ pub use shares::Vault;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
-use viddy_core::enhance::{self, Caps, Interpolation, INTERPOLATION_HEIGHTS, SLIDERS};
+use viddy_core::enhance::{self, Caps, Deinterlace, Interpolation, INTERPOLATION_HEIGHTS, SLIDERS};
 use viddy_core::export::{Container, VideoCodec, HEIGHTS, QUALITIES};
 use viddy_core::formats::{self, Kind};
 use viddy_core::online::{Cookies, SAVE_AS};
@@ -86,6 +86,34 @@ pub struct NowState {
     pub sub_size: String,
     pub sound_delay: String,
     pub enhanced: bool,
+    pub subtitles_hidden: bool,
+    /// "0:00 · The Opening", and which of them it is in (or -1).
+    pub chapters: Vec<String>,
+    pub chapter: i32,
+    /// Auto, On, Off.
+    pub deinterlace: u32,
+    /// The picture fills the screen, its edges cut off.
+    pub filled: bool,
+}
+
+/// What is told of the video: names and values, under a title.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct InfoSection {
+    pub title: String,
+    pub rows: Vec<InfoRow>,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct InfoRow {
+    pub name: String,
+    pub value: String,
+}
+
+/// How to save what shows: its name, and what of the surface isn't picture.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct PictureToSave {
+    pub name: String,
+    pub edges: Edges,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -875,6 +903,57 @@ impl Engine {
         });
     }
 
+    // -------------------------------------------- more about the video
+
+    /// All there is to tell of the video, as it is now (asked for again
+    /// twice a second while it shows).
+    pub fn details(&self) -> Vec<InfoSection> {
+        let inner = lock(&self.inner);
+        inner.session.refresh_details();
+        let all = inner.session.details().into_iter();
+        all.map(|s| InfoSection {
+            title: s.title.into(),
+            rows: (s.rows.into_iter())
+                .map(|(name, value)| InfoRow {
+                    name: name.into(),
+                    value,
+                })
+                .collect(),
+        })
+        .collect()
+    }
+    /// Auto, On, Off.
+    pub fn set_deinterlace(&self, i: u32) {
+        self.say(|s| s.set_deinterlace(Deinterlace::ALL[i as usize]));
+    }
+    pub fn toggle_subtitles(&self) {
+        self.with(|s| s.toggle_subtitles());
+    }
+    pub fn set_filled(&self, on: bool) {
+        self.with(|s| s.set_fill(if on { 1.0 } else { 0.0 }));
+    }
+    pub fn go_to_chapter(&self, i: u32) {
+        self.with(|s| s.go_to_chapter(i as usize));
+    }
+    pub fn step_chapter(&self, d: i32) {
+        self.say(|s| s.step_chapter(d));
+    }
+    /// None while there is no picture.
+    pub fn picture_to_save(&self) -> Option<PictureToSave> {
+        let inner = lock(&self.inner);
+        inner.session.picture_size()?;
+        let [left, top, right, bottom] = inner.session.player.edges();
+        Some(PictureToSave {
+            name: inner.session.picture_name(),
+            edges: Edges {
+                left,
+                top,
+                right,
+                bottom,
+            },
+        })
+    }
+
     // ------------------------------------------------- the view, and 3D
 
     /// The picture follows a finger, on a surface of `w`×`h`.
@@ -1122,6 +1201,14 @@ impl Engine {
         r
     }
 
+    /// What comes of it is said for a moment.
+    fn say(&self, f: impl FnOnce(&mut Session) -> String) {
+        let mut inner = lock(&self.inner);
+        let said = f(&mut inner.session);
+        inner.listener.toast(said, false);
+        inner.push();
+    }
+
     /// For what comes with every move of a finger: only the view changes, so
     /// only that is looked at and told.
     fn moving(&self, f: impl FnOnce(&mut Session)) {
@@ -1296,6 +1383,13 @@ impl Inner {
             sub_size: format!("{:.0} %", s.settings.subtitle_size * 100.0),
             sound_delay: format!("{:.2} s", s.audio_delay()),
             enhanced: s.settings.enhancements.active(),
+            subtitles_hidden: s.subtitles_hidden(),
+            chapters: (p.chapters.iter().enumerate())
+                .map(|(i, c)| format!("{} · {}", time::clock(c.0), s.chapter_label(i)))
+                .collect(),
+            chapter: p.chapter().map_or(-1, |i| i as i32),
+            deinterlace: s.deinterlace() as u32,
+            filled: s.view().fill >= 1.0,
         }
     }
 

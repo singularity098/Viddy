@@ -1,6 +1,7 @@
 // The right sidebar: every setting. Changes apply at once and are saved.
 import { Fling } from "fling.slint";
 import { Theme } from "theme.slint";
+import { Shortcuts } from "shortcuts.slint";
 import { About } from "about.slint";
 import { BigButton, Toggle, Chip, SectionTitle, SettingRow, Stepper, IconButton, TextField, Dropdown } from "widgets.slint";
 import { Icon, Icons } from "icons.slint";
@@ -372,6 +373,13 @@ export component SettingsPanel inherits Rectangle {
                     HorizontalLayout {
                         alignment: start;
                         padding-top: 10px;
+                        spacing: 8px;
+                        BigButton {
+                            text: "Keyboard shortcuts";
+                            icon-line: Icons.keyboard-line;
+                            tip: "H";
+                            clicked => { root.interacted(); Shortcuts.shown = true; }
+                        }
                         BigButton {
                             text: "About Viddy";
                             icon-line: Icons.info-line;

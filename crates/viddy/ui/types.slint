@@ -73,3 +73,13 @@ export struct JobRow {
     // 0 under way, 1 done, 2 failed.
     state: int,
 }
+
+// What is told of the video: names and values, under a title.
+export struct InfoRow {
+    name: string,
+    value: string,
+}
+export struct InfoSection {
+    title: string,
+    rows: [InfoRow],
+}

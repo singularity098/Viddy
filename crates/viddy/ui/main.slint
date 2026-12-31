@@ -15,15 +15,17 @@ import { Theme, ThemeLook } from "theme.slint";
 import { IconButton, MenuItem, Tips } from "widgets.slint";
 import { Icon, Icons, IconArt } from "icons.slint";
 import { TooltipLayer } from "tooltip.slint";
-import { FileItem, Crumb, VideoDir, Suggestion, Effect, Choice, JobRow } from "types.slint";
+import { FileItem, Crumb, VideoDir, Suggestion, Effect, Choice, JobRow, InfoSection, InfoRow } from "types.slint";
 import { Browser, BrowserPanel } from "browser.slint";
 import { Now, Discs, Subs, Enhance, Look, Panels, Jobs, VideoArea, BottomBar, SubtitlesPanel, EnhancePanel, AdjustPanel, ThreeDPanel, DiscPanel, JobCards } from "player.slint";
 import { Prefs, SettingsPanel } from "settings.slint";
 import { About, AboutDialog } from "about.slint";
+import { Info, InfoPopup } from "info.slint";
+import { Shortcuts, ShortcutsDialog } from "shortcuts.slint";
 import { Problem } from "problem.slint";
 import { Address, Export, AddressDialog, ExportDialog } from "dialogs.slint";
 
-export { Theme, Problem, About, IconArt, Browser, Now, Discs, Subs, Enhance, Look, Panels, Jobs, Prefs, Address, Export, FileItem, Crumb, VideoDir, Suggestion, Effect, Choice, JobRow }
+export { Theme, Problem, About, IconArt, Browser, Now, Discs, Subs, Enhance, Look, Panels, Jobs, Prefs, Address, Export, FileItem, Crumb, VideoDir, Suggestion, Effect, Choice, JobRow, Info, InfoSection, InfoRow, Shortcuts }
 
 // A window edge that brings in a sidebar: follows the finger and snaps
 // open or closed, opens on a tap, and shows a tab while the mouse is over it.
@@ -235,6 +237,8 @@ export component MainWindow inherits Window {
     in property <[string]> theme-names: Theme.names;
     in-out property <string> toast;
     in property <bool> toast-error;
+    // At the top, clear of the subtitles: it may be about them.
+    in property <bool> toast-above;
 
     // Where the video is, for the player to draw as large.
     out property <length> video-width: video.width;
@@ -255,6 +259,11 @@ export component MainWindow inherits Window {
     callback rescaled;
     callback seek-by(int);
     callback volume-by(float);
+    // What most keys do, by name, one way (1) or the other (-1).
+    callback act(string, int);
+    // Above all other windows.
+    in property <bool> on-top;
+    always-on-top: root.on-top;
 
     property <length> strip-width: 22px;
     property <bool> docked: !root.fullscreen;
@@ -389,6 +398,7 @@ export component MainWindow inherits Window {
             if root.left-pos > 0 { root.close-left(); return accept; }
             if root.right-pos > 0 { root.close-right(); return accept; }
             if Panels.shown > 0 { Panels.shown = 0; return accept; }
+            if Info.shown && Now.open { Info.toggle(); return accept; }
             if root.fullscreen { root.toggle-fullscreen(); return accept; }
             return accept;
         }
@@ -403,20 +413,42 @@ export component MainWindow inherits Window {
         if e.text == Key.LeftArrow && !e.modifiers.alt { root.seek-by(e.modifiers.shift ? -30 : -5); return accept; }
         if e.text == Key.RightArrow && !e.modifiers.alt { root.seek-by(e.modifiers.shift ? 30 : 5); return accept; }
         if e.text == Key.Home { Now.seek(0); return accept; }
-        if e.text == Key.UpArrow { root.volume-by(0.05); return accept; }
-        if e.text == Key.DownArrow { root.volume-by(-0.05); return accept; }
+        if e.text == Key.UpArrow || e.text == "*" { root.act("volume", 1); return accept; }
+        if e.text == Key.DownArrow || e.text == "9" || e.text == "/" { root.act("volume", -1); return accept; }
+        if e.text == Key.PageUp { root.act("chapter", 1); return accept; }
+        if e.text == Key.PageDown { root.act("chapter", -1); return accept; }
+        if e.text == "[" { root.act("speed", -1); return accept; }
+        if e.text == "]" { root.act("speed", 1); return accept; }
+        if e.text == Key.Backspace { root.act("speed", 0); return accept; }
+        if e.text == "z" { root.act("subtitle-delay", -1); return accept; }
+        if e.text == "Z" { root.act("subtitle-delay", 1); return accept; }
+        if e.text == "w" { root.act("fill", -1); return accept; }
+        if e.text == "W" { root.act("fill", 1); return accept; }
+        if e.text == "o" { root.act("place", 0); return accept; }
+        // (Held down, these do it once.)
+        if e.repeat && (e.text == "i" || e.text == "d" || e.text == "j" || e.text == "J" || e.text == "#" || e.text == "v" || e.text == "S" || e.text == "L" || e.text == "T" || e.text == "D" || e.text == "h" || e.text == "?") { return accept; }
+        if e.text == "i" { Info.toggle(); return accept; }
+        if e.text == "d" { root.act("deinterlace", 1); return accept; }
+        if e.text == "j" { root.act("subtitle", 1); return accept; }
+        if e.text == "J" { root.act("subtitle", -1); return accept; }
+        if e.text == "#" { root.act("sound", 1); return accept; }
+        if e.text == "v" { root.act("subtitles-shown", 0); return accept; }
+        if e.text == "S" { root.act("picture", 0); return accept; }
+        if e.text == "T" { root.act("on-top", 0); return accept; }
+        if e.text == "h" || e.text == "?" { Shortcuts.shown = true; return accept; }
+        if e.text == "q" { root.close-window(); return accept; }
         if e.text == "." { Now.step(1); return accept; }
         if e.text == "," { Now.step(-1); return accept; }
         if e.text == "n" { Now.next(); return accept; }
         if e.text == "p" { Now.previous(); return accept; }
-        if e.text == "r" { Now.toggle-repeat(); return accept; }
+        if e.text == "r" || e.text == "L" { root.act("repeat", 0); return accept; }
         if e.text == "l" { Now.cycle-ab(); return accept; }
         if e.text == "m" { Now.toggle-mute(); return accept; }
         if e.text == "s" { Panels.toggle(1); return accept; }
         if e.text == "e" { Panels.toggle(2); return accept; }
         if e.text == "a" { Panels.toggle(3); return accept; }
         if e.text == "3" { Panels.toggle(4); return accept; }
-        if e.text == "d" && Discs.open { Panels.toggle(5); return accept; }
+        if e.text == "D" && Discs.open { Panels.toggle(5); return accept; }
         if e.text == "+" || e.text == "=" { if Now.has-video { Look.nearer(1.25, 0, 0, video.width, video.height); } return accept; }
         if e.text == "-" { if Now.has-video { Look.nearer(0.8, 0, 0, video.width, video.height); } return accept; }
         if e.text == "0" { Look.reset(); return accept; }
@@ -457,9 +489,9 @@ export component MainWindow inherits Window {
     }
     video-menu := PopupWindow {
         x: min(root.menu-x, root.width - self.width - 6px);
-        y: min(root.menu-y, root.height - self.height - 6px);
+        y: max(6px, min(root.menu-y, root.height - self.height - 6px));
         width: 250px;
-        height: 12px + 15 * 36px;
+        height: 12px + 19 * 30px;
         Rectangle {
             background: Theme.popup;
             border-radius: 10px;
@@ -469,21 +501,25 @@ export component MainWindow inherits Window {
             drop-shadow-color: #000000a0;
             VerticalLayout {
                 padding: 6px;
-                MenuItem { text: Now.state == 1 ? "Pause" : "Play"; clicked => { video-menu.close(); Now.play-pause(); } }
-                MenuItem { text: "Open a file…"; clicked => { video-menu.close(); Now.open-file(); } }
-                MenuItem { text: "Open an address…"; clicked => { video-menu.close(); Now.open-address(); } }
-                MenuItem { text: "Open a disc…"; clicked => { video-menu.close(); Discs.open-disc(); } }
-                MenuItem { text: "Files…"; clicked => { video-menu.close(); root.open-left(); } }
-                MenuItem { text: "Subtitles & sound…"; clicked => { video-menu.close(); Panels.shown = 1; } }
-                MenuItem { text: "Video enhancements…"; clicked => { video-menu.close(); Panels.shown = 2; } }
-                MenuItem { text: "3D & VR…"; clicked => { video-menu.close(); Panels.shown = 4; } }
-                MenuItem { text: "Zoom in here"; clicked => { video-menu.close(); if Now.has-video { Look.nearer(2, root.menu-x - video.width / 2, root.menu-y - video.y - video.height / 2, video.width, video.height); } } }
-                MenuItem { text: "Speed & pitch…"; clicked => { video-menu.close(); Panels.shown = 3; } }
-                MenuItem { text: "Export…"; clicked => { video-menu.close(); Now.export(); } }
-                MenuItem { text: "Repeat"; checkable: true; checked: Now.repeat; clicked => { video-menu.close(); Now.toggle-repeat(); } }
-                MenuItem { text: "Close at the end"; checkable: true; checked: Now.close-at-end; clicked => { video-menu.close(); Now.toggle-close-at-end(); } }
-                MenuItem { text: "Fullscreen"; checkable: true; checked: root.fullscreen; clicked => { video-menu.close(); root.toggle-fullscreen(); } }
-                MenuItem { text: "Settings…"; clicked => { video-menu.close(); root.open-right(); } }
+                MenuItem { height: 30px; text: Now.state == 1 ? "Pause" : "Play"; clicked => { video-menu.close(); Now.play-pause(); } }
+                MenuItem { height: 30px; text: "Open a file…"; clicked => { video-menu.close(); Now.open-file(); } }
+                MenuItem { height: 30px; text: "Open an address…"; clicked => { video-menu.close(); Now.open-address(); } }
+                MenuItem { height: 30px; text: "Open a disc…"; clicked => { video-menu.close(); Discs.open-disc(); } }
+                MenuItem { height: 30px; text: "Files…"; clicked => { video-menu.close(); root.open-left(); } }
+                MenuItem { height: 30px; text: "Subtitles & sound…"; clicked => { video-menu.close(); Panels.shown = 1; } }
+                MenuItem { height: 30px; text: "Video enhancements…"; clicked => { video-menu.close(); Panels.shown = 2; } }
+                MenuItem { height: 30px; text: "3D & VR…"; clicked => { video-menu.close(); Panels.shown = 4; } }
+                MenuItem { height: 30px; text: "Zoom in here"; clicked => { video-menu.close(); if Now.has-video { Look.nearer(2, root.menu-x - video.width / 2, root.menu-y - video.y - video.height / 2, video.width, video.height); } } }
+                MenuItem { height: 30px; text: "Speed & pitch…"; clicked => { video-menu.close(); Panels.shown = 3; } }
+                MenuItem { height: 30px; text: "Save a picture of it"; clicked => { video-menu.close(); root.act("picture", 0); } }
+                MenuItem { height: 30px; text: "Export…"; clicked => { video-menu.close(); Now.export(); } }
+                MenuItem { height: 30px; text: "Information"; checkable: true; checked: Info.shown; clicked => { video-menu.close(); Info.toggle(); } }
+                MenuItem { height: 30px; text: "Repeat"; checkable: true; checked: Now.repeat; clicked => { video-menu.close(); Now.toggle-repeat(); } }
+                MenuItem { height: 30px; text: "Close at the end"; checkable: true; checked: Now.close-at-end; clicked => { video-menu.close(); Now.toggle-close-at-end(); } }
+                MenuItem { height: 30px; text: "Fullscreen"; checkable: true; checked: root.fullscreen; clicked => { video-menu.close(); root.toggle-fullscreen(); } }
+                MenuItem { height: 30px; text: "Keep on top"; checkable: true; checked: root.on-top; clicked => { video-menu.close(); root.act("on-top", 0); } }
+                MenuItem { height: 30px; text: "Keyboard shortcuts…"; clicked => { video-menu.close(); Shortcuts.shown = true; } }
+                MenuItem { height: 30px; text: "Settings…"; clicked => { video-menu.close(); root.open-right(); } }
             }
         }
     }
@@ -510,6 +546,12 @@ export component MainWindow inherits Window {
         toggle-fullscreen => { root.toggle-fullscreen(); }
         open-settings => { root.open-right(); }
         open-browser => { root.open-left(); }
+    }
+
+    if Info.shown && Now.open: InfoPopup {
+        x: 16px;
+        y: root.top-inset + 16px;
+        width: min(740px, root.width - 32px);
     }
 
     // --------------------------------------------------- panels over the bar
@@ -672,7 +714,7 @@ export component MainWindow inherits Window {
     // ---------------------------------------------------------- the toast
     if root.toast != "": Rectangle {
         x: (root.width - self.width) / 2;
-        y: root.height - root.bottom-height - self.height - 16px;
+        y: root.toast-above ? root.top-inset + 16px : root.height - root.bottom-height - self.height - 16px;
         width: min(root.width - 40px, toast-text.preferred-width + 40px);
         height: 44px;
         border-radius: 22px;
@@ -709,6 +751,7 @@ export component MainWindow inherits Window {
     if Address.shown: AddressDialog { x: 0; y: 0; width: root.width; height: root.height; }
     if Export.shown: ExportDialog { x: 0; y: 0; width: root.width; height: root.height; }
     if About.shown: AboutDialog { x: 0; y: 0; width: root.width; height: root.height; closed => { keys.focus(); } }
+    if Shortcuts.shown: ShortcutsDialog { x: 0; y: 0; width: root.width; height: root.height; closed => { keys.focus(); } }
     property <bool> dialog: Address.shown || Export.shown;
     changed dialog => { if !self.dialog { keys.focus(); } }
 

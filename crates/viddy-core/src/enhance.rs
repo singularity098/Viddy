@@ -206,6 +206,33 @@ impl Interpolation {
     }
 }
 
+/// Older video made for television holds two moments in each picture, on every
+/// other line: shown as it is, whatever moves has combs at its edges.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Deinterlace {
+    /// Where the video says that it is like that.
+    #[default]
+    Auto,
+    /// Always: some don't say it.
+    On,
+    Off,
+}
+
+impl Deinterlace {
+    pub const ALL: [Deinterlace; 3] = [Deinterlace::Auto, Deinterlace::On, Deinterlace::Off];
+    pub fn label(self) -> &'static str {
+        match self {
+            Deinterlace::Auto => "Auto",
+            Deinterlace::On => "On",
+            Deinterlace::Off => "Off",
+        }
+    }
+    /// The one after it: Auto, On, Off, and around again.
+    pub fn next(self) -> Deinterlace {
+        Self::ALL[(self as usize + 1) % Self::ALL.len()]
+    }
+}
+
 /// What this device can do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Caps {
@@ -229,8 +256,12 @@ pub struct Caps {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Enhancements {
-    /// Off, everything below is kept but not applied (to compare).
+    /// Off, everything below is kept but not applied (to compare). Not so the
+    /// deinterlacing, which mends the picture.
     pub enabled: bool,
+    /// (Not kept: every start is with Auto.)
+    #[serde(skip)]
+    pub deinterlace: Deinterlace,
     /// 0..100.
     pub noise: f32,
     pub sharpen: f32,
@@ -264,6 +295,7 @@ impl Default for Enhancements {
     fn default() -> Self {
         Enhancements {
             enabled: true,
+            deinterlace: Deinterlace::Auto,
             noise: 0.0,
             sharpen: 0.0,
             deband: 0.0,
@@ -309,6 +341,8 @@ pub struct VideoShape {
     pub width: u32,
     pub height: u32,
     pub fps: f64,
+    /// Each picture is two moments', on every other line.
+    pub interlaced: bool,
 }
 
 /// A shader to give the player: a name for its file, and what goes in it.
@@ -412,6 +446,38 @@ impl Enhancements {
         out.join(" · ")
     }
 
+    /// Whether this video is deinterlaced.
+    pub fn deinterlaces(&self, v: &VideoShape) -> bool {
+        match self.deinterlace {
+            Deinterlace::Auto => v.interlaced,
+            Deinterlace::On => true,
+            Deinterlace::Off => false,
+        }
+    }
+
+    /// The video as all that follows gets it: of each picture's two moments
+    /// there is a picture then. (Some files give the rate of those already.)
+    pub fn deinterlaced(&self, v: &VideoShape) -> VideoShape {
+        let twice = self.deinterlaces(v) && !(v.interlaced && v.fps > 40.0);
+        VideoShape {
+            fps: if twice { v.fps * 2.0 } else { v.fps },
+            interlaced: v.interlaced && !self.deinterlaces(v),
+            ..*v
+        }
+    }
+
+    /// The filter that does it. Pictures that are whole already stay so,
+    /// unless it was turned on by hand.
+    fn deinterlace_filter(&self, v: &VideoShape) -> Option<String> {
+        let which = if self.deinterlace == Deinterlace::On {
+            "all"
+        } else {
+            "interlaced"
+        };
+        self.deinterlaces(v)
+            .then(|| format!("bwdif=mode=send_field:parity=auto:deint={which}"))
+    }
+
     fn cropped(&self) -> bool {
         self.crop_left + self.crop_right + self.crop_top + self.crop_bottom > 0.0
     }
@@ -497,8 +563,8 @@ impl Enhancements {
             .then_some((w / 2) as f64 * (h / 2) as f64 * v.fps <= speed as f64 * 1000.0)
     }
 
-    /// The size Real-ESRGAN makes of a video, if it is on and that is not
-    /// smaller than the video is.
+    /// The size Real-ESRGAN makes of a video (as it is once `deinterlaced`),
+    /// if it is on and that is not smaller than the video is.
     pub fn redrawn(&self, v: &VideoShape, caps: Caps) -> Option<(u32, u32)> {
         if !self.enabled || !self.upscaler.filters() || !caps.esrgan {
             return None;
@@ -549,7 +615,8 @@ impl Enhancements {
         out
     }
 
-    /// Frames are being made in between while this video plays.
+    /// Frames are being made in between while this video (as it is once
+    /// `deinterlaced`) plays.
     pub fn moves(&self, v: &VideoShape, caps: Caps) -> bool {
         self.enabled && caps.filters && !self.interpolation_filters(v, caps).is_empty()
     }
@@ -602,8 +669,7 @@ impl Enhancements {
 
     pub fn playback(&self, video: &VideoShape, caps: Caps) -> Playback {
         let off = Enhancements {
-            interpolation: Interpolation::Off,
-            upscaler: Upscaler::Off,
+            deinterlace: self.deinterlace,
             ..Enhancements::default()
         };
         let mut e = if self.enabled { *self } else { off };
@@ -611,12 +677,15 @@ impl Enhancements {
             // (It would leave a broken picture, or none.)
             e.upscaler = Upscaler::Off;
         }
-        // The upscaling first: it has fewer frames to do then.
+        // Each line where it belongs, first of all. Then the upscaling: it has
+        // fewer frames to do before those in between are made.
         let mut shape = *video;
         let mut vf = Vec::new();
         if caps.filters {
-            vf = e.upscale_filters(video, caps);
-            if let Some((w, h)) = e.redrawn(video, caps) {
+            vf.extend(e.deinterlace_filter(video));
+            shape = e.deinterlaced(video);
+            vf.extend(e.upscale_filters(&shape, caps));
+            if let Some((w, h)) = e.redrawn(&shape, caps) {
                 (shape.width, shape.height) = (w, h);
             }
             vf.extend(e.interpolation_filters(&shape, caps));
@@ -699,13 +768,17 @@ impl Enhancements {
         let mut e = if self.enabled {
             *self
         } else {
-            Enhancements::default()
+            Enhancements {
+                deinterlace: self.deinterlace,
+                ..Enhancements::default()
+            }
         };
         if e.upscale_height == 0 {
             // (There is time.)
             e.upscale_height = UPSCALE_EXPORT;
         }
-        let mut out = Vec::new();
+        let mut out = Vec::from_iter(e.deinterlace_filter(video));
+        let video = &e.deinterlaced(video);
         let mut shape = *video;
         if e.cropped() {
             let (w, h, x, y) = e.crop_rect(video.width, video.height);
@@ -853,6 +926,7 @@ mod tests {
         width: 1920,
         height: 1080,
         fps: 23.976,
+        interlaced: false,
     };
     const FULL: Caps = Caps {
         filters: true,
@@ -880,6 +954,41 @@ mod tests {
             e.export_filters(&HD, (1920, 1080), FULL, None, false),
             ["format=yuv420p"]
         );
+    }
+
+    #[test]
+    fn deinterlaces_first() {
+        let tv = VideoShape {
+            width: 720,
+            height: 576,
+            fps: 25.0,
+            interlaced: true,
+        };
+        let mut e = Enhancements::default();
+        let vf = |e: &Enhancements, v: &VideoShape| e.playback(v, FULL).vf;
+        const START: &str = "@viddy:lavfi=[bwdif=mode=send_field:parity=auto:deint=";
+        assert_eq!(vf(&e, &tv), format!("{START}interlaced]"));
+        assert_eq!(prop(&e.playback(&tv, FULL), "hwdec"), "auto-copy");
+        assert_eq!(e.deinterlaced(&tv).fps, 50.0);
+        // (That file counts them already.)
+        assert_eq!(e.deinterlaced(&VideoShape { fps: 50.0, ..tv }).fps, 50.0);
+        // What comes after it gets its pictures; and so it is in an export.
+        e.interpolation = Interpolation::Motion;
+        let whole = vf(&e, &tv);
+        assert!(whole.starts_with(&format!("{START}interlaced,fps=100")));
+        let f = e.export_filters(&tv, (720, 576), FULL, None, false);
+        assert!(f[0].starts_with("bwdif") && f[1].starts_with("fps=100"));
+        // It is not one of what is switched off to compare.
+        e.enabled = false;
+        assert_eq!(vf(&e, &tv), format!("{START}interlaced]"));
+        assert!(e.export_filters(&tv, (720, 576), FULL, None, false)[0].starts_with("bwdif"));
+        // On and off by hand.
+        e.deinterlace = e.deinterlace.next();
+        assert_eq!(vf(&e, &HD), format!("{START}all]"));
+        assert_eq!(e.deinterlaced(&HD).fps, 23.976 * 2.0);
+        e.deinterlace = e.deinterlace.next();
+        assert!(vf(&e, &tv).is_empty() && e.deinterlaced(&tv) == tv);
+        assert_eq!(e.deinterlace.next(), Deinterlace::Auto);
     }
 
     #[test]
@@ -1001,6 +1110,7 @@ mod tests {
             width: 854,
             height: 480,
             fps: 25.0,
+            interlaced: false,
         };
         let p = e.playback(&sd, FULL);
         assert_eq!(
@@ -1017,6 +1127,7 @@ mod tests {
             width: 3840,
             height: 2160,
             fps: 25.0,
+            interlaced: false,
         };
         assert_eq!(e.redrawn(&uhd, FULL), None);
         e.upscale_height = 1080;
@@ -1043,6 +1154,7 @@ mod tests {
             width: 854,
             height: 480,
             fps: 25.0,
+            interlaced: false,
         };
         let height = |e: &Enhancements, v: &VideoShape, speed: u32| {
             let caps = Caps {

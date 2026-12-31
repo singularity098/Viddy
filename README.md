@@ -77,6 +77,15 @@ mpv, FFmpeg and yt-dlp are inside the other two.
     that, whether the graphics card or the processor does it: "Upscaling on the
     GPU · motion on the CPU".
   - All of them are off again each time Viddy starts.
+- **Deinterlacing**: older TV and DVD video has two moments in each picture, one
+  in every other line, and things that move look combed. Viddy makes whole
+  pictures of them (FFmpeg's bwdif), twice as many a second, before upscaling
+  and motion, and in exports too. *Auto*, as it always starts, does so where
+  the video says it needs it; *On* is for those that don't say so.
+- **Information**: all about the video and how it is being played, seen through
+  over it, as it changes.
+- **Pictures** of the video as you see it, saved in Pictures/Viddy.
+- **Chapters**, in any file that has them.
 - **HDR**: beside the size of the picture Viddy says which kind a video is
   (HDR10, HDR10+, HLG, or Dolby Vision and its profile). See
   [About HDR and Dolby Vision](#about-hdr-and-dolby-vision).
@@ -121,30 +130,62 @@ mpv, FFmpeg and yt-dlp are inside the other two.
 
 ### Keys (desktop)
 
-| Key | |
+**H** (or ?) lists them all in Viddy itself, as does *Settings › Keyboard
+shortcuts*. Most are mpv's.
+
+| Playing | |
 | --- | --- |
 | Space, K | play, pause (a click on the video does not) |
 | ← → (with Shift) | 5 (30) seconds back, on |
 | , . | one frame back, on |
-| L | set A, set B, end the repeat |
+| Page Up, Page Down | the next, the previous chapter, in any file that has them |
+| Home | to the start |
 | N, P | the next, the previous file; on a disc, chapter |
-| ↑ ↓, M | volume, mute |
-| < >, { } | speed, pitch |
-| S, E, A | subtitles, enhancements, speed and pitch |
+| L | set A, set B, end the repeat |
+| R, Shift+L | repeat the file |
+| O | the time and how far it is, for a moment |
+| [ ], < > | speed by 10 %, by 25 % |
+| Backspace | the usual speed |
+| { } | pitch |
+
+| Picture | |
+| --- | --- |
+| I | all about the video, in a see-through panel over it; again (or Esc) to close |
+| D | deinterlacing: Auto, On, Off |
+| E | enhancements |
+| W, Shift+W | fill the screen less, more (cuts the edges off instead of showing bars) |
 | Ctrl, Shift or Alt with the wheel, + − | zoom in, out (inside a VR video the wheel alone does) |
 | dragging the picture | moves the window; zoomed in, the picture; looks around in VR |
-| the wheel over a slider | moves it; over the video, the volume |
 | 0 | all of the picture again, or straight ahead |
 | 3 | 3D and VR |
-| F, F11, double-click | fullscreen |
+| Shift+S | save a picture of the video, in Pictures/Viddy |
+
+| Sound and subtitles | |
+| --- | --- |
+| ↑ ↓, or * and 9 or /, or the wheel over the video | volume |
+| M | mute |
+| # | the next sound track |
+| Ctrl+Shift with + − | the sound later, earlier |
+| S | subtitles and sound: choose them |
+| J, Shift+J | the next, the previous subtitles |
+| V | hide or show them |
+| Z, Shift+Z | show them earlier, later |
+
+| Files and window | |
+| --- | --- |
 | B, Ctrl+F | file browser, its filter |
-| Ctrl+O, Ctrl+U, Ctrl+E | open a file, open an address, export |
-| Ctrl+D | open a disc |
-| D | the videos on the disc, and its menu |
+| Ctrl+O, Ctrl+U, Ctrl+D | open a file, an address, a disc |
+| Shift+D | the videos on the disc, and its menu |
 | arrows, Enter, or the mouse | in a disc's own menu |
+| Ctrl+E | export |
+| F, F11, double-click | fullscreen |
+| Shift+T | keep the window on top (on native Wayland only the desktop's own window menu can) |
+| A | speed and pitch, deinterlacing, repeat |
 | Ctrl with + − 0 | larger, smaller, usual text and controls |
 | Ctrl+, | settings |
+| Q | quit |
 
+The wheel over a slider moves it.
 The mouse pointer goes from a playing video once it has rested on the picture
 for a second, and comes back when the mouse moves.
 
@@ -162,6 +203,8 @@ Double-tap the left or right third for 10 seconds back or on, the middle for
 fullscreen; swipe from the sides for the browser and the settings.
 Leave Viddy while a video plays, and it goes on in a small window
 (picture-in-picture); close that, and it pauses.
+The button with three dots has the information about the video, deinterlacing,
+saving a picture, filling the screen, hiding the subtitles, and the chapters.
 With a mouse, its pointer goes from a playing video once it has rested a second.
 
 ## Online videos
@@ -295,6 +338,8 @@ The desktop and Android versions do the same, except:
 | Upscaling in exports | yes | no | the FFmpeg there can't use the graphics chip for it |
 | Real-ESRGAN | playing and exporting | no | far too much work for phones |
 | ArtCNN | yes | no | it is made of compute shaders, which can't draw pictures in the OpenGL ES of phones; FSRCNNX and Anime4K do much the same |
+| Saved pictures | the video's own size, or larger if shown so | the size on the screen | mpv's package for Android can't write pictures, so the screen's is copied |
+| Filling the screen | in steps | on or off; two fingers do what is between | |
 | Dragging the video, the wheel on sliders | moves the window; moves the slider | – | no windows and no wheel there; a tap shows the controls |
 | Discs | yes | no | phones have no disc drives |
 | Exporting Dolby Vision profile 5 | with Vulkan | no | the FFmpeg there can't convert its colours |
@@ -311,7 +356,7 @@ The desktop and Android versions do the same, except:
 | Picture turned over with the device | – | yes | |
 | Volume, and starting at full volume | in the window, and in Settings | the phone's keys | Viddy itself is always at full volume there |
 | Real-ESRGAN's and RIFE's own settings | yes | – | neither is there |
-| Fullscreen, windows, single instance, Wayland, zoom, keys, hovering | yes | – | no windows there |
+| Fullscreen, windows (also on top), single instance, Wayland, zoom, keys and their list, hovering | yes | – | no windows there |
 | Playing on in the background, sharing files, addresses shared from other apps | – | yes | the desktop does these by itself |
 
 On both, what is exported is the whole picture as the file has it: zoom and the

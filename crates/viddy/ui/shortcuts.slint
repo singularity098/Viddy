@@ -1,0 +1,230 @@
+// Every key and what it does, for looking one up (H, or from Settings).
+import { Theme } from "theme.slint";
+import { IconButton } from "widgets.slint";
+import { Icons } from "icons.slint";
+import { ScrollView } from "scrollview.slint";
+
+export global Shortcuts {
+    in-out property <bool> shown;
+}
+
+struct Shortcut {
+    // Each does it; what is pressed together is in one.
+    keys: [string],
+    what: string,
+}
+
+struct Group {
+    title: string,
+    // Which column it is in, where there is room for three and for two.
+    of-three: int,
+    of-two: int,
+    keys: [Shortcut],
+}
+
+component Cap inherits Rectangle {
+    in property <string> text;
+    width: max(26px, label.preferred-width + 14px);
+    height: 24px;
+    border-radius: 6px;
+    background: #ffffff14;
+    border-width: 1px;
+    border-color: Theme.border-hover;
+    label := Text {
+        text: root.text;
+        color: Theme.text;
+        font-size: Theme.font-small;
+        font-weight: Theme.regular;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+export component ShortcutsDialog inherits Rectangle {
+    property <[Group]> groups: [
+        {
+            title: "PLAYING", of-three: 0, of-two: 0, keys: [
+                { keys: ["Space", "K"], what: "Play, pause" },
+                { keys: ["←", "→"], what: "5 seconds back, on" },
+                { keys: ["Shift ←", "Shift →"], what: "30 seconds back, on" },
+                { keys: [",", "."], what: "One picture back, on" },
+                { keys: ["Page Up", "Page Down"], what: "Next, previous chapter" },
+                { keys: ["Home"], what: "To the start" },
+                { keys: ["N", "P"], what: "Next, previous file" },
+                { keys: ["L"], what: "Repeat a part: set A, set B, end" },
+                { keys: ["R", "Shift L"], what: "Repeat the file" },
+                { keys: ["O"], what: "Show the time for a moment" },
+            ],
+        },
+        {
+            title: "SPEED AND PITCH", of-three: 0, of-two: 0, keys: [
+                { keys: ["[", "]"], what: "10 % slower, faster" },
+                { keys: ["<", ">"], what: "25 % slower, faster" },
+                { keys: ["Backspace"], what: "Usual speed" },
+                { keys: ["{", "}"], what: "A semitone lower, higher" },
+            ],
+        },
+        {
+            title: "PICTURE", of-three: 1, of-two: 0, keys: [
+                { keys: ["I"], what: "Details of the video" },
+                { keys: ["D"], what: "Deinterlacing: Auto, On, Off" },
+                { keys: ["E"], what: "Effects, upscaling, motion" },
+                { keys: ["W", "Shift W"], what: "Fill the screen less, more" },
+                { keys: ["+", "−"], what: "Zoom in, out" },
+                { keys: ["Ctrl wheel"], what: "Zoom in at the pointer" },
+                { keys: ["0"], what: "The whole picture again" },
+                { keys: ["Drag"], what: "Move about, zoomed in or in VR" },
+                { keys: ["3"], what: "3D and VR" },
+                { keys: ["Shift S"], what: "Save a picture of the video" },
+            ],
+        },
+        {
+            title: "SOUND", of-three: 1, of-two: 1, keys: [
+                { keys: ["↑", "*"], what: "Louder (also the wheel)" },
+                { keys: ["↓", "9", "/"], what: "Quieter" },
+                { keys: ["M"], what: "Mute" },
+                { keys: ["#"], what: "Next sound track" },
+                { keys: ["Ctrl Shift +", "Ctrl Shift −"], what: "Sound later, earlier" },
+            ],
+        },
+        {
+            title: "SUBTITLES", of-three: 0, of-two: 1, keys: [
+                { keys: ["S"], what: "Choose subtitles and sound" },
+                { keys: ["J", "Shift J"], what: "Next, previous subtitles" },
+                { keys: ["V"], what: "Hide or show them" },
+                { keys: ["Z", "Shift Z"], what: "Show them earlier, later" },
+            ],
+        },
+        {
+            title: "FILES", of-three: 2, of-two: 1, keys: [
+                { keys: ["B", "Tab"], what: "File browser" },
+                { keys: ["Ctrl F"], what: "Find a file" },
+                { keys: ["Ctrl O"], what: "Open a file" },
+                { keys: ["Ctrl U"], what: "Open an address" },
+                { keys: ["Ctrl D"], what: "Open a disc" },
+                { keys: ["Shift D"], what: "The disc's videos and menu" },
+                { keys: ["Ctrl E"], what: "Export or convert" },
+            ],
+        },
+        {
+            title: "WINDOW", of-three: 2, of-two: 1, keys: [
+                { keys: ["F", "F11"], what: "Fullscreen (or double-click)" },
+                { keys: ["Shift T"], what: "Keep the window on top" },
+                { keys: ["A"], what: "Speed, pitch and repeat panel" },
+                { keys: ["Ctrl ,"], what: "Settings" },
+                { keys: ["Ctrl +", "Ctrl −", "Ctrl 0"], what: "Larger, smaller, usual text" },
+                { keys: ["H", "?"], what: "This list" },
+                { keys: ["Esc"], what: "Close, or leave fullscreen" },
+                { keys: ["Q", "Ctrl Q"], what: "Quit" },
+            ],
+        },
+    ];
+    property <int> columns: root.width >= 1180px ? 3 : 2;
+
+    // After it has gone: the window takes the keyboard back.
+    callback closed;
+    function close() {
+        Shortcuts.shown = false;
+        root.closed();
+    }
+    background: Theme.scrim;
+    TouchArea { clicked => { root.close(); } }
+    dialog-keys := FocusScope {
+        init => { self.focus(); }
+        key-pressed(e) => {
+            if e.text == Key.Escape || e.text == Key.Return || e.text == "h" || e.text == "H" || e.text == "?" { root.close(); }
+            if e.text == Key.DownArrow { root.scroll(60px); }
+            if e.text == Key.UpArrow { root.scroll(-60px); }
+            if e.text == Key.PageDown || e.text == " " { root.scroll(view.height * 0.8); }
+            if e.text == Key.PageUp { root.scroll(view.height * -0.8); }
+            accept
+        }
+    }
+    function scroll(by: length) {
+        view.viewport-y = min(0px, max(view.height - view.viewport-height, view.viewport-y - by));
+    }
+    Rectangle {
+        width: min(root.columns == 3 ? 1240px : 900px, root.width - 32px);
+        height: min(card.preferred-height + 64px, root.height - 32px);
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        background: Theme.popup;
+        border-radius: 16px;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        drop-shadow-blur: 30px;
+        drop-shadow-color: #000000c0;
+        clip: true;
+        // Clicks on the card stay on it.
+        TouchArea { }
+        Text {
+            x: 26px;
+            y: 0;
+            height: 60px;
+            text: "Keyboard shortcuts";
+            font-size: Theme.font-large;
+            color: Theme.text;
+            vertical-alignment: center;
+        }
+        view := ScrollView {
+            y: 60px;
+            width: 100%;
+            height: parent.height - 64px;
+            viewport-width: self.width;
+            viewport-height: card.preferred-height;
+            card := HorizontalLayout {
+                padding: 26px;
+                padding-top: 4px;
+                spacing: 30px;
+                for column in root.columns: VerticalLayout {
+                    width: (view.width - 52px - (root.columns - 1) * 30px) / root.columns;
+                    alignment: start;
+                    for g in root.groups: VerticalLayout {
+                        property <bool> here: (root.columns == 3 ? g.of-three : g.of-two) == column;
+                        if self.here: VerticalLayout {
+                            padding-bottom: 20px;
+                            spacing: 5px;
+                            Text {
+                                text: g.title;
+                                color: Theme.accent;
+                                font-size: Theme.font-small;
+                                font-weight: Theme.regular;
+                                letter-spacing: 1.5px;
+                            }
+                            Rectangle { height: 1px; background: Theme.border; }
+                            for s in g.keys: HorizontalLayout {
+                                spacing: 10px;
+                                VerticalLayout {
+                                    width: 168px;
+                                    alignment: start;
+                                    HorizontalLayout {
+                                        alignment: start;
+                                        spacing: 5px;
+                                        for k in s.keys: Cap { text: k; }
+                                    }
+                                }
+                                Text {
+                                    horizontal-stretch: 1;
+                                    min-height: 24px;
+                                    text: s.what;
+                                    color: Theme.text-dim;
+                                    font-size: Theme.font-small;
+                                    font-weight: Theme.regular;
+                                    vertical-alignment: center;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        IconButton {
+            x: parent.width - self.width - 10px;
+            y: 8px;
+            icon: Icons.close;
+            tip: "Close (Esc)";
+            clicked => { root.close(); }
+        }
+    }
+}

@@ -17,6 +17,8 @@ pub struct Stream {
     /// Width of a pixel over its height.
     pub sar: f64,
     pub ten_bit: bool,
+    /// Each picture is two moments', on every other line.
+    pub interlaced: bool,
     /// A cover picture, not a video.
     pub cover: bool,
     /// Bits a second, 0 when not told.
@@ -52,6 +54,7 @@ impl Stream {
             width: self.width,
             height: self.height,
             fps: self.fps,
+            interlaced: self.interlaced,
         }
     }
 }
@@ -108,6 +111,7 @@ fn parse(v: &Value) -> Result<Probe> {
             ten_bit: s["pix_fmt"]
                 .as_str()
                 .is_some_and(|p| p.contains("10") || p.contains("12")),
+            interlaced: matches!(s["field_order"].as_str(), Some("tt" | "bb" | "tb" | "bt")),
             cover: s["disposition"]["attached_pic"].as_i64() == Some(1),
             bit_rate: number(&s["bit_rate"]),
             own_colours: s["side_data_list"].as_array().is_some_and(|l| {
@@ -137,7 +141,8 @@ mod tests {
             "format": {"duration": "12.5", "size": "2000", "format_name": "matroska,webm"},
             "streams": [
                 {"index": 0, "codec_type": "video", "codec_name": "hevc", "width": 720, "height": 576,
-                 "avg_frame_rate": "24000/1001", "sample_aspect_ratio": "16:15", "pix_fmt": "yuv420p10le"},
+                 "avg_frame_rate": "24000/1001", "sample_aspect_ratio": "16:15", "pix_fmt": "yuv420p10le",
+                 "field_order": "tt"},
                 {"index": 1, "codec_type": "video", "codec_name": "mjpeg", "avg_frame_rate": "0/0",
                  "disposition": {"attached_pic": 1}},
                 {"index": 2, "codec_type": "audio", "codec_name": "aac"}
@@ -145,7 +150,7 @@ mod tests {
         }))
         .unwrap();
         let v = p.video().unwrap();
-        assert!((v.fps - 23.976).abs() < 0.001 && v.ten_bit && v.sar > 1.06);
+        assert!((v.fps - 23.976).abs() < 0.001 && v.ten_bit && v.interlaced && v.sar > 1.06);
         assert_eq!(p.of("audio").count(), 1);
         assert_eq!((p.duration, p.size), (12.5, 2000));
     }

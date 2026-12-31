@@ -155,8 +155,15 @@ impl Renderer {
                 self.targets[self.next] = Some(self.target(w, h)?);
             }
             let t = self.targets[self.next].as_ref().unwrap();
-            self.next = 1 - self.next;
+            self.draw_into(t, w, h)?;
             let texture = t.texture.0.get();
+            self.next = 1 - self.next;
+            Ok(texture)
+        }
+    }
+
+    unsafe fn draw_into(&self, t: &Target, w: u32, h: u32) -> Result<()> {
+        unsafe {
             let mut fbo = mpv::GlFbo {
                 fbo: t.fbo.0.get() as c_int,
                 w: w as c_int,
@@ -205,8 +212,44 @@ impl Renderer {
             gl.active_texture(glow::TEXTURE0);
             let r = (self.core.api.render_context_render)(self.ctx, params.as_mut_ptr());
             ensure!(r >= 0, "drawing: {}", self.core.api.error(r));
-            Ok(texture)
+            Ok(())
         }
+    }
+
+    /// The same frame once more, `w`×`h` large and not to be shown: its pixels,
+    /// four bytes each, the top line first. The next `draw` has to be of the
+    /// window again before it is shown.
+    pub fn picture(&mut self, w: u32, h: u32) -> Result<Vec<u8>> {
+        unsafe {
+            let saved = State::save(&self.gl);
+            let r = self.picture_inner(w, h);
+            saved.restore(&self.gl);
+            r
+        }
+    }
+
+    unsafe fn picture_inner(&mut self, w: u32, h: u32) -> Result<Vec<u8>> {
+        let t = self.target(w, h)?;
+        let r = self.draw_into(&t, w, h).map(|_| {
+            let gl = &self.gl;
+            let mut pixels = vec![0; w as usize * h as usize * 4];
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(t.fbo));
+            gl.bind_buffer(glow::PIXEL_PACK_BUFFER, None);
+            gl.pixel_store_i32(glow::PACK_ALIGNMENT, 4);
+            gl.read_pixels(
+                0,
+                0,
+                w as i32,
+                h as i32,
+                glow::RGBA,
+                glow::UNSIGNED_BYTE,
+                glow::PixelPackData::Slice(Some(&mut pixels)),
+            );
+            pixels
+        });
+        self.gl.delete_framebuffer(t.fbo);
+        self.gl.delete_texture(t.texture);
+        r
     }
 
     /// The frame drawn is on the screen.

@@ -16,6 +16,16 @@ thread_local! {
     static LAST_INPUT: Cell<Instant> = Cell::new(Instant::now());
 }
 
+thread_local! {
+    /// A picture of the video is wanted, of this size.
+    static PICTURE: Cell<Option<(u32, u32)>> = const { Cell::new(None) };
+}
+
+/// Saves a picture of the video the next time the window is drawn.
+pub(crate) fn take_picture(w: u32, h: u32) {
+    PICTURE.with(|p| p.set(Some((w, h))));
+}
+
 /// Notes input: the window draws every frame for a moment after it.
 pub(crate) fn note_input() {
     LAST_INPUT.with(|t| t.set(Instant::now()));
@@ -59,7 +69,16 @@ pub(crate) fn install(ui: &MainWindow, app: &Rc<RefCell<App>>) {
                     (ui.get_video_width() * scale).round() as u32,
                     (ui.get_video_height() * scale).round() as u32,
                 );
-                let new = r.has_frame();
+                let mut new = r.has_frame();
+                if let Some((w, h)) = PICTURE.with(Cell::take) {
+                    let made = r.picture(w, h);
+                    crate::app::with_app(move |a| match made {
+                        Ok(pixels) => a.session.save_picture(w, h, pixels),
+                        Err(e) => a.toast(&format!("No picture could be made: {e:#}"), true),
+                    });
+                    // (For the window it is another size.)
+                    new = true;
+                }
                 if now.0 == 0 || now.1 == 0 || !(new || now != size) {
                     return;
                 }

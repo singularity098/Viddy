@@ -340,6 +340,59 @@ fun SpeedSheet(store: Store, now: NowState?, onClose: () -> Unit) {
     }
 }
 
+// ------------------------------------------------------------------- more
+
+private val Deinterlacing = listOf("Auto", "On", "Off")
+
+/** What is asked for now and then: about the video, and how it is shown. */
+@Composable
+fun MoreSheet(store: Store, now: NowState?, onInfo: () -> Unit, onPicture: () -> Unit, onClose: () -> Unit) {
+    val video = now?.hasVideo == true
+    LowSheet(onClose) {
+        Title("More")
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+            Row(Modifier.padding(horizontal = 20.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onInfo) { Text("Information") }
+                OutlinedButton(onClick = onPicture, enabled = video) { Text("Save a picture") }
+            }
+            if (video) {
+                SectionTitle("Deinterlacing")
+                Note("Takes the combs out of moving things in older TV and DVD video. Auto does so where the video says it needs it.")
+                Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Deinterlacing.forEachIndexed { i, name ->
+                        FilterChip(now.deinterlace.toInt() == i, { store.send { setDeinterlace(i.toUInt()) } }, { Text(name) })
+                    }
+                }
+                SectionTitle("Shown")
+                SwitchLine("Fill the screen", "No bars: the edges of the picture are cut off", now.filled) { v -> store.send { setFilled(v) } }
+            }
+            if ((now?.subtitle ?: -1) >= 0) {
+                SwitchLine("Subtitles", "Hidden, they stay chosen", !now!!.subtitlesHidden) { store.send { toggleSubtitles() } }
+            }
+            val chapters = now?.chapters.orEmpty()
+            if (chapters.isNotEmpty()) {
+                SectionTitle("Chapters")
+                Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { store.send { stepChapter(-1) } }) { Text("Previous") }
+                    OutlinedButton(onClick = { store.send { stepChapter(1) } }) { Text("Next") }
+                }
+                chapters.forEachIndexed { i, c -> Choice(c, "", now?.chapter == i) { store.send { goToChapter(i.toUInt()) } } }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SwitchLine(label: String, detail: String, on: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(label)
+            Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(on, onChange, Modifier.semantics { contentDescription = label })
+    }
+}
+
 // ----------------------------------------------------------------- shared
 
 /** What it sets at the left, the choice at the right. */

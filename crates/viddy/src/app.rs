@@ -12,13 +12,14 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use viddy_core::disc::{self, Part};
 use viddy_core::enhance::{
-    self, Interpolation, Upscaler, INTERPOLATION_HEIGHTS, SLIDERS, UPSCALE_HEIGHTS,
+    self, Deinterlace, Interpolation, Upscaler, INTERPOLATION_HEIGHTS, SLIDERS, UPSCALE_HEIGHTS,
 };
 use viddy_core::export::{Container, VideoCodec, HEIGHTS, QUALITIES};
 use viddy_core::online::{Cookies, SAVE_AS};
 use viddy_core::settings::{pitch_label, speed_label, ReplayGain, Settings};
 use viddy_core::view::{Layout, Projection};
 use viddy_core::{formats, lang, smb, time};
+use viddy_player::details::Section;
 use viddy_player::session::{
     slider_at, slider_step, slider_value, ExportChoices, JobState, Notice, Session,
 };
@@ -28,8 +29,8 @@ use crate::files::{tilde, Files, There};
 use crate::pills::Pills;
 use crate::window::{self, WinPhase};
 use crate::{
-    About, Address, Browser, Choice, Discs, Effect, Enhance, Export, JobRow, Jobs, Look,
-    MainWindow, Now, Panels, Prefs, Subs, Theme,
+    About, Address, Browser, Choice, Discs, Effect, Enhance, Export, Info, InfoRow, InfoSection,
+    JobRow, Jobs, Look, MainWindow, Now, Panels, Prefs, Subs, Theme,
 };
 
 #[derive(Default)]
@@ -65,6 +66,8 @@ pub struct App {
     pub(crate) pills: Rc<RefCell<Pills>>,
     pub(crate) win_phase: WinPhase,
     toast_until: Option<Instant>,
+    /// When the player was last asked for what the information shows.
+    asked: Option<Instant>,
     picker_open: bool,
     looking_for_disc: bool,
     /// The window was asked to close while something was being exported.
@@ -86,6 +89,7 @@ struct Shown {
     open: Option<PathBuf>,
     gpu: bool,
     titles: Vec<(u32, f64)>,
+    details: Vec<Section>,
 }
 
 macro_rules! on {
@@ -152,6 +156,7 @@ impl App {
             pills: Pills::new(ui),
             win_phase: WinPhase::Waiting,
             toast_until: None,
+            asked: None,
             picker_open: false,
             looking_for_disc: false,
             close_asked: false,
@@ -282,6 +287,20 @@ impl App {
         on!(app, n, on_cycle_ab, |a| {
             a.session.player.cycle_ab();
             a.sync_now()
+        });
+        on!(app, n, on_set_deinterlace, |a, i: i32| {
+            let d = Deinterlace::ALL[(i.max(0) as usize).min(Deinterlace::ALL.len() - 1)];
+            a.session.set_deinterlace(d);
+            a.sync_now();
+        });
+        on!(app, n, on_toggle_fill, |a| {
+            let fill = if a.session.view().fill < 1.0 {
+                1.0
+            } else {
+                0.0
+            };
+            a.session.set_fill(fill);
+            a.sync_now();
         });
         on!(app, n, on_set_speed, |a, v: f32| {
             a.session.set_speed(v as f64);
@@ -669,6 +688,9 @@ impl App {
             a.session.set_volume(v);
             a.sync_now();
         });
+        on!(app, ui, on_act, |a, what: SharedString, d: i32| a
+            .act(&what, d));
+        on!(app, ui.global::<Info>(), on_toggle, |a| a.toggle_info());
         let weak = ui.as_weak();
         ui.on_show_pointer(move |show| {
             use slint::winit_030::WinitWindowAccessor;
@@ -1252,10 +1274,121 @@ impl App {
         self.session.changed();
     }
 
+    /// What a key does; what comes of it is said for a moment.
+    fn act(&mut self, what: &str, d: i32) {
+        let s = &mut self.session;
+        let has_video = s.player.state().has_video();
+        if !s.player.state().open && !matches!(what, "volume" | "repeat" | "on-top") {
+            return;
+        }
+        let said = match what {
+            "volume" => {
+                s.set_volume(s.settings.volume + d as f32 * 0.05);
+                format!("Volume {:.0} %", s.settings.volume * 100.0)
+            }
+            "speed" if d == 0 => {
+                s.set_speed(1.0);
+                "Usual speed".into()
+            }
+            "speed" => s.step_speed(d),
+            "chapter" => s.step_chapter(d),
+            "subtitle" => s.step_subtitle(d),
+            "subtitles-shown" => s.toggle_subtitles(),
+            "subtitle-delay" => {
+                s.step_sub_delay(d);
+                format!("Subtitles {}", timing(s.sub_delay()))
+            }
+            "sound" => s.step_sound(),
+            "sound-delay" => {
+                s.step_audio_delay(d);
+                format!("Sound {}", timing(s.audio_delay()))
+            }
+            "repeat" => {
+                s.toggle_repeat();
+                let how = if s.settings.repeat { "on" } else { "off" };
+                format!("Repeat the file: {how}")
+            }
+            "place" => s.place(),
+            "on-top" => self.toggle_on_top(),
+            _ if !has_video => return,
+            "deinterlace" => s.cycle_deinterlace(),
+            "fill" => s.step_fill(d),
+            "picture" => {
+                if let Some((w, h)) = s.picture_size() {
+                    crate::video::take_picture(w, h);
+                    self.ui().window().request_redraw();
+                }
+                return;
+            }
+            _ => return,
+        };
+        self.toast(&said, false);
+        self.ui().set_toast_above(true);
+        self.sync_now();
+        self.sync_subs();
+        self.sync_look();
+    }
+
+    fn toggle_on_top(&mut self) -> String {
+        if crate::desktop::on_wayland() {
+            return "Wayland lets no window do this itself: use your desktop's window menu".into();
+        }
+        let ui = self.ui();
+        let on = !ui.get_on_top();
+        ui.set_on_top(on);
+        let how = if on { "stays" } else { "no longer stays" };
+        format!("The window {how} on top")
+    }
+
+    fn toggle_info(&mut self) {
+        let ui = self.ui();
+        let g = ui.global::<Info>();
+        g.set_shown(!g.get_shown());
+        self.asked = None;
+        self.sync_info();
+    }
+
+    /// The information over the video, while it shows.
+    fn sync_info(&mut self) {
+        let ui = self.ui();
+        let g = ui.global::<Info>();
+        if !g.get_shown() {
+            return;
+        }
+        if self.asked.is_none_or(|t| t.elapsed().as_millis() >= 500) {
+            self.asked = Some(Instant::now());
+            self.session.refresh_details();
+        }
+        let all = self.session.details();
+        if all == self.shown.details {
+            return;
+        }
+        // (The file and its video at the left, the rest at the right.)
+        let column = |left: bool| {
+            let some = all
+                .iter()
+                .filter(|s| matches!(s.title, "File" | "Video") == left);
+            let some: Vec<InfoSection> = some
+                .map(|s| InfoSection {
+                    title: s.title.to_uppercase().into(),
+                    rows: ModelRc::new(VecModel::from_iter(s.rows.iter().map(|r| InfoRow {
+                        name: r.0.into(),
+                        value: ss(&r.1),
+                    }))),
+                })
+                .collect();
+            ModelRc::new(VecModel::from(some))
+        };
+        g.set_left(column(true));
+        g.set_right(column(false));
+        self.shown.details = all;
+    }
+
     pub(crate) fn toast(&mut self, text: &str, error: bool) {
         let ui = self.ui();
         ui.set_toast(ss(text));
         ui.set_toast_error(error);
+        ui.set_toast_above(false);
         let long = if error { 7000 } else { 2200 };
         self.toast_until = Some(Instant::now() + Duration::from_millis(long));
     }
@@ -1319,6 +1452,7 @@ impl App {
             }
         }
         self.session.save_if_due();
+        self.sync_info();
         if self.toast_until.is_some_and(|t| t <= now) {
             self.toast_until = None;
             self.ui().set_toast(ss(""));
@@ -1403,6 +1537,8 @@ impl App {
         n.set_volume(self.session.settings.volume);
         n.set_muted(self.session.settings.muted);
         n.set_repeat(self.session.settings.repeat);
+        n.set_deinterlace(self.session.deinterlace() as i32);
+        n.set_filled(self.session.view().fill >= 1.0);
         n.set_speed(self.session.speed() as f32);
         n.set_speed_text(ss(speed_label(self.session.speed())));
         n.set_pitch(self.session.pitch());
@@ -1604,6 +1740,15 @@ fn open_page(url: &str) {
     }
 }
 
+/// "0.30 s later".
+fn timing(delay: f64) -> String {
+    match delay {
+        d if d.abs() < 0.001 => "in time".into(),
+        d if d > 0.0 => format!("{d:.2} s later"),
+        d => format!("{:.2} s earlier", -d),
+    }
+}
+
 /// Pointer moves and presses, before any element sees them, and what Slint
 /// does not tell of: the window moving, files dropped on it.
 fn watch_window(ui: &MainWindow) {
@@ -1698,6 +1843,11 @@ fn watch_window(ui: &MainWindow) {
                     },
                     _ => None,
                 };
+                // (Where a plus needs Shift, Ctrl with the same key alone zooms.)
+                if let Some(d @ (1 | -1)) = d.filter(|_| modifiers.shift_key()) {
+                    ui.invoke_act("sound-delay".into(), d);
+                    return EventResult::PreventDefault;
+                }
                 if let Some(d) = d {
                     ui.invoke_zoom_by(d);
                     return EventResult::PreventDefault;

@@ -6029,11 +6029,13 @@ name = "viddy-player"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "directories",
  "env_logger",
  "glow",
  "libc",
  "libloading",
  "log",
+ "png 0.18.1",
  "serde_json",
  "tempfile",
  "viddy-core",

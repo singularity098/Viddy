@@ -13,7 +13,8 @@ use viddy_core::camera::{self, Camera, Sphere};
 #[cfg(not(target_os = "android"))]
 use viddy_core::disc::{self, Disc, Part};
 use viddy_core::enhance::{
-    self, Caps, Enhancements, Interpolation, Upscaler, INTERPOLATION_HEIGHTS, UPSCALE_HEIGHTS,
+    self, Caps, Deinterlace, Enhancements, Interpolation, Upscaler, VideoShape,
+    INTERPOLATION_HEIGHTS, UPSCALE_HEIGHTS,
 };
 use viddy_core::estimate;
 use viddy_core::export::{self, Container, Encode, Job, Source, VideoCodec};
@@ -118,6 +119,9 @@ enum JobNews {
     /// How fast Real-ESRGAN is, the network for drawn video or for film.
     #[cfg_attr(target_os = "android", allow(dead_code))]
     Speed(bool, u32),
+    /// The video opened as this one is interlaced.
+    Interlaced(u32),
+    Picture(Result<PathBuf, String>),
 }
 
 /// What the export dialog holds.
@@ -172,6 +176,7 @@ pub struct Session {
     pitch: i32,
     sub_delay: f64,
     audio_delay: f64,
+    subs_hidden: bool,
     /// What kind of 3D the video is was found out, or chosen.
     three_d_known: bool,
     opened: u32,
@@ -182,6 +187,8 @@ pub struct Session {
     other: bool,
     /// It was said that Dolby Vision's colours are wrong.
     told_colours: bool,
+    /// The file is asked whether it is interlaced.
+    asked_fields: bool,
     caps: Caps,
     /// For RIFE; or why there is none.
     gpu: std::result::Result<String, String>,
@@ -253,12 +260,14 @@ impl Session {
             pitch: 0,
             sub_delay: 0.0,
             audio_delay: 0.0,
+            subs_hidden: false,
             three_d_known: false,
             opened: 0,
             camera: None,
             sphere: None,
             other: false,
             told_colours: false,
+            asked_fields: false,
             caps,
             gpu: Err(String::new()),
             caps_known: true,
@@ -388,6 +397,8 @@ impl Session {
             0.0
         };
         (self.sub_delay, self.audio_delay) = (0.0, 0.0);
+        self.show_subtitles(true);
+        self.asked_fields = false;
         let was_3d = self.player.view().three_d.on;
         let name = c.path.as_deref().map(Path::to_string_lossy);
         // (A share's file is looked into where it is, not as it is played.)
@@ -622,6 +633,11 @@ impl Session {
         self.speed = v.clamp(0.25, 4.0);
         self.player.set_speed(self.speed);
     }
+    /// By tenths. Says how fast it is then.
+    pub fn step_speed(&mut self, d: i32) -> String {
+        self.set_speed((self.speed * 100.0 + d as f64 * 10.0).round() / 100.0);
+        format!("Speed {}", viddy_core::settings::speed_label(self.speed))
+    }
     pub fn pitch(&self) -> i32 {
         self.pitch
     }
@@ -634,6 +650,61 @@ impl Session {
         self.settings.replaygain = r;
         self.player.set_replaygain(r);
         self.changed();
+    }
+
+    /// Where it is: "1:02 of 4:10 (25 %) · Chapter 2: The Storm".
+    pub fn place(&self) -> String {
+        let s = self.player.state();
+        let mut out = time::clock(s.position);
+        if s.duration > 0.0 {
+            let part = (s.position / s.duration * 100.0).clamp(0.0, 100.0);
+            out += &format!(" of {} ({part:.0} %)", time::clock(s.duration));
+        }
+        if let Some(i) = s.chapter() {
+            out += &format!(" · {}", self.chapter_label(i));
+        }
+        out
+    }
+
+    /// "Chapter 2: The Storm".
+    pub fn chapter_label(&self, i: usize) -> String {
+        let name = self.player.state().chapters.get(i).map_or("", |c| &c.1);
+        // (Many are only called what they are.)
+        if name.is_empty() || name.to_lowercase().starts_with("chapter ") {
+            format!(
+                "Chapter {} of {}",
+                i + 1,
+                self.player.state().chapters.len()
+            )
+        } else {
+            format!("Chapter {}: {name}", i + 1)
+        }
+    }
+
+    pub fn go_to_chapter(&mut self, i: usize) {
+        if let Some(at) = self.player.state().chapters.get(i).map(|c| c.0) {
+            self.player.seek(at);
+        }
+    }
+
+    /// The next chapter (1), or back (-1): well into one to its start, else to
+    /// the one before. Says which.
+    pub fn step_chapter(&mut self, d: i32) -> String {
+        let s = self.player.state();
+        if s.chapters.is_empty() {
+            return "This video has no chapters".into();
+        }
+        let now = s.chapter();
+        let to = match now {
+            Some(i) if d < 0 && s.position > s.chapters[i].0 + 3.0 => i as i32,
+            i => i.map_or(-1, |i| i as i32) + d,
+        };
+        if to as usize >= s.chapters.len() && to >= 0 {
+            return "This is the last chapter".into();
+        }
+        let to = to.max(0) as usize;
+        self.go_to_chapter(to);
+        self.chapter_label(to)
     }
 
     // ---------------------------------------------------- the view, and 3D
@@ -677,6 +748,25 @@ impl Session {
     /// The whole picture again; straight ahead again.
     pub fn reset_view(&mut self) {
         self.change_view(|v, _| v.reset());
+    }
+
+    /// How much of the bars beside the picture it fills, 0..1.
+    pub fn set_fill(&mut self, fill: f64) -> String {
+        let fill = (fill * 10.0).round().clamp(0.0, 10.0) / 10.0;
+        let [w, h] = self.player.state().window;
+        self.change_view(|v, s| {
+            v.fill = fill;
+            // (Held inside the window's edges, now that these are elsewhere.)
+            v.drag(0.0, 0.0, s, w as f64, h as f64);
+        });
+        match fill {
+            f if f <= 0.0 => "The whole picture".into(),
+            f if f >= 1.0 => "The picture fills the screen".into(),
+            f => format!("Fills {:.0} % of the bars", f * 100.0),
+        }
+    }
+    pub fn step_fill(&mut self, d: i32) -> String {
+        self.set_fill(self.view().fill + d as f64 / 10.0)
     }
 
     fn guess_3d(&self) -> (ThreeD, bool) {
@@ -913,6 +1003,7 @@ impl Session {
     }
 
     pub fn pick_subtitle(&mut self, i: Option<usize>) {
+        self.show_subtitles(true);
         match i.and_then(|i| self.subtitles().into_iter().nth(i)) {
             None => self.player.select("sub", None),
             Some((_, SubItem::Track(id))) => self.player.select("sub", Some(id)),
@@ -960,6 +1051,66 @@ impl Session {
         }
     }
 
+    /// The next of the subtitles (1) or the one before (-1); none is one of
+    /// them. Says which.
+    pub fn step_subtitle(&mut self, d: i32) -> String {
+        let all = self.subtitles();
+        // (Of those online there may be hundreds: only what people wrote.)
+        let use_it = |s: &SubItem| !matches!(s, SubItem::Online(s) if s.auto);
+        let some: Vec<usize> = (0..all.len()).filter(|i| use_it(&all[*i].1)).collect();
+        if some.is_empty() {
+            return "There are no subtitles".into();
+        }
+        let now = self.subtitle();
+        let at = now.map_or(0, |n| {
+            some.iter().position(|i| *i == n).map_or(0, |p| p + 1)
+        });
+        let to = (at as i32 + d).rem_euclid(some.len() as i32 + 1) as usize;
+        if to == 0 {
+            self.pick_subtitle(None);
+            return "Subtitles: off".into();
+        }
+        self.pick_subtitle(Some(some[to - 1]));
+        format!(
+            "Subtitles: {} ({to} of {})",
+            all[some[to - 1]].0,
+            some.len()
+        )
+    }
+
+    fn show_subtitles(&mut self, on: bool) {
+        self.subs_hidden = !on;
+        self.player.show_subtitles(on);
+    }
+
+    /// They are chosen, but don't show.
+    pub fn subtitles_hidden(&self) -> bool {
+        self.subs_hidden
+    }
+
+    pub fn toggle_subtitles(&mut self) -> String {
+        if self.subtitle().is_none() {
+            return "No subtitles are chosen".into();
+        }
+        self.show_subtitles(self.subs_hidden);
+        let how = if self.subs_hidden { "hidden" } else { "shown" };
+        format!("Subtitles {how}")
+    }
+
+    /// The next of the sound tracks.
+    pub fn step_sound(&mut self) -> String {
+        let all = self.sounds();
+        match all.len() {
+            0 => "This video has no sound".into(),
+            1 => format!("Sound: {} (the only one)", all[0]),
+            n => {
+                let to = self.sound().map_or(0, |i| (i + 1) % n);
+                self.pick_sound(to);
+                format!("Sound: {} ({} of {n})", all[to], to + 1)
+            }
+        }
+    }
+
     pub fn sounds(&self) -> Vec<String> {
         self.player.state().of("audio").map(|t| t.label()).collect()
     }
@@ -999,6 +1150,70 @@ impl Session {
         f(&mut self.settings.enhancements);
         self.tell_enhancements();
         self.changed();
+    }
+
+    pub fn deinterlace(&self) -> Deinterlace {
+        self.settings.enhancements.deinterlace
+    }
+
+    /// Says what comes of it.
+    pub fn set_deinterlace(&mut self, d: Deinterlace) -> String {
+        self.enhance(|e| e.deinterlace = d);
+        let s = self.player.state();
+        let to = match (d, s.shape.interlaced) {
+            _ if !s.has_video() => "",
+            (Deinterlace::Auto, true) => " (this video is interlaced)",
+            (Deinterlace::Auto, false) => " (this video isn't interlaced)",
+            _ => "",
+        };
+        format!("Deinterlacing: {}{to}", d.label())
+    }
+
+    /// Auto, on, off, and around again.
+    pub fn cycle_deinterlace(&mut self) -> String {
+        self.set_deinterlace(self.deinterlace().next())
+    }
+
+    /// The video as the enhancements get it.
+    pub(crate) fn shape(&self) -> VideoShape {
+        let shape = self.player.state().shape;
+        if self.caps.filters {
+            self.settings.enhancements.deinterlaced(&shape)
+        } else {
+            shape
+        }
+    }
+
+    /// It is being deinterlaced.
+    pub fn deinterlacing(&self) -> bool {
+        let e = &self.settings.enhancements;
+        let s = self.player.state();
+        self.caps.filters && s.has_video() && e.deinterlaces(&s.shape)
+    }
+
+    /// Phones' decoders don't say which pictures are interlaced: the file is
+    /// asked, in the background.
+    fn ask_fields(&mut self) {
+        let s = self.player.state();
+        if self.asked_fields || !s.loaded || !s.hwdec.contains("mediacodec") {
+            return;
+        }
+        self.asked_fields = true;
+        let Some(c) = &self.current else { return };
+        // (What has more lines, or comes from the web, never is; and an
+        // address lent by another app can be read only once.)
+        if s.shape.height > 1088 || c.path.is_none() {
+            return;
+        }
+        let (source, n) = (c.source.clone(), self.opened);
+        let (tx, wake) = (self.news_tx.clone(), self.wake.clone());
+        std::thread::spawn(move || {
+            let p = viddy_core::probe::probe(&source);
+            if p.is_ok_and(|p| p.video().is_some_and(|v| v.interlaced)) {
+                let _ = tx.send(JobNews::Interlaced(n));
+                wake();
+            }
+        });
     }
 
     /// To the player. How fast Real-ESRGAN is here is tried first, when it is
@@ -1145,10 +1360,11 @@ impl Session {
                 out.push("The motion is followed when exporting".into());
             }
             Interpolation::Motion | Interpolation::Rife if works && s.shape.fps > 0.0 => {
-                let to = s.shape.fps * e.factor as f64;
+                let from = self.shape().fps;
+                let to = from * e.factor as f64;
                 out.push(format!(
                     "{} → {} frames a second",
-                    fps_label(s.shape.fps),
+                    fps_label(from),
                     fps_label(to)
                 ));
                 if let (Interpolation::Rife, Ok(g)) = (e.interpolation, &self.gpu) {
@@ -1159,13 +1375,13 @@ impl Session {
             _ => {}
         }
         if e.upscaler.filters() && self.caps.esrgan && s.shape.height > 0 {
-            match e.redrawn(&s.shape, self.caps) {
+            match e.redrawn(&self.shape(), self.caps) {
                 Some(_) if self.untried() => {
                     out.push("Trying how fast Real-ESRGAN is on this GPU…".into());
                 }
                 Some((w, h)) => {
                     let to = format!("Redrawn from {} to {h} lines ({w}×{h})", h / 2);
-                    out.push(match e.upscale_keeps_up(&s.shape, self.caps) {
+                    out.push(match e.upscale_keeps_up(&self.shape(), self.caps) {
                         Some(false) => format!("{to}: more than this GPU can do as it plays"),
                         _ => to,
                     });
@@ -1191,6 +1407,82 @@ impl Session {
             .iter()
             .position(|h| *h == self.settings.enhancements.interpolation_height)
             .unwrap_or(1)
+    }
+
+    pub(crate) fn caps(&self) -> Caps {
+        self.caps
+    }
+
+    // -------------------------------------------------- a picture of it
+
+    /// How large a picture of what shows is made (None: there is nothing): as
+    /// large as the video, or as it is shown if that is larger.
+    pub fn picture_size(&self) -> Option<(u32, u32)> {
+        let s = self.player.state();
+        let [w, h] = s.window.map(f64::from);
+        if !s.loaded || !s.has_video() || s.shape.height == 0 || w < 1.0 || h < 1.0 {
+            return None;
+        }
+        let v = self.view();
+        let shape = self.player.shape();
+        // Come nearer to, or filling the window: what of it one sees. Else the
+        // whole picture, without the bars beside it.
+        let aspect = if v.changed() && (v.zoom > 1.0 || v.inside()) || v.fill > 0.0 {
+            w / h
+        } else {
+            v.aspect(&shape)
+        };
+        let [l, r, t, b] = shape.crop;
+        let (mut vw, mut vh) = (s.shape.width as f64, s.shape.height as f64);
+        if s.turned % 180 == 90 {
+            (vw, vh) = (vh, vw);
+        }
+        // (Pixels that aren't square make it wider, never less high.)
+        let lines = (vh * (1.0 - t - b)).max(vw * (1.0 - l - r) / aspect);
+        let shown = h.min(w / aspect);
+        let high = lines
+            .max(shown)
+            .min(PICTURE_MOST)
+            .min(PICTURE_MOST / aspect);
+        Some((
+            ((high * aspect).round() as u32).max(1),
+            (high.round() as u32).max(1),
+        ))
+    }
+
+    /// Writes such a picture (four bytes for each pixel, the top line first)
+    /// among the user's own. What comes of it is a `Notice`.
+    #[cfg(not(target_os = "android"))]
+    pub fn save_picture(&self, w: u32, h: u32, mut pixels: Vec<u8>) {
+        let name = self.picture_name();
+        let users = directories::UserDirs::new();
+        let pictures = users.and_then(|u| u.picture_dir().map(Path::to_path_buf));
+        let dir = pictures.unwrap_or_else(|| self.settings.local_dir());
+        let dir = dir.join("Viddy");
+        let (tx, wake) = (self.news_tx.clone(), self.wake.clone());
+        std::thread::spawn(move || {
+            let mut write = || -> Result<PathBuf> {
+                std::fs::create_dir_all(&dir)?;
+                let path = export::free_name(&dir, &name, "png");
+                pixels.iter_mut().skip(3).step_by(4).for_each(|a| *a = 255);
+                let file = std::io::BufWriter::new(std::fs::File::create(&path)?);
+                let mut png = png::Encoder::new(file, w, h);
+                png.set_color(png::ColorType::Rgba);
+                png.set_depth(png::BitDepth::Eight);
+                let mut png = png.write_header()?;
+                png.write_image_data(&pixels)?;
+                png.finish()?;
+                Ok(path)
+            };
+            let _ = tx.send(JobNews::Picture(write().map_err(|e| format!("{e:#}"))));
+            wake();
+        });
+    }
+
+    /// "The Film 1.02.03", the moment in it.
+    pub fn picture_name(&self) -> String {
+        let at = time::clock(self.player.state().position).replace(':', ".");
+        format!("{} {at}", self.title())
     }
 
     // ---------------------------------------------------------- an address
@@ -1427,6 +1719,13 @@ impl Session {
         if !e.is_empty() {
             parts.push(e);
         }
+        if self
+            .settings
+            .enhancements
+            .deinterlaces(&self.player.state().shape)
+        {
+            parts.push("deinterlaced".into());
+        }
         if self.speed != 1.0 {
             parts.push(format!(
                 "speed {}",
@@ -1536,6 +1835,7 @@ impl Session {
                 hardware: c.hardware,
                 height: export::HEIGHTS[c.height.min(export::HEIGHTS.len() - 1)],
                 enhancements,
+                interlaced: self.player.state().shape.interlaced,
                 speed: self.speed,
                 pitch: self.pitch,
                 // (The motion filter is for Android's player: the FFmpeg that
@@ -1707,6 +2007,7 @@ impl Session {
             self.player.go_on();
         }
         self.settle_3d();
+        self.ask_fields();
         if !self.told_colours
             && self.caps_known
             && !cfg!(target_os = "android")
@@ -1729,6 +2030,12 @@ impl Session {
                     self.tell_enhancements();
                     self.player.go_on();
                 }
+                JobNews::Interlaced(n) if n == self.opened => self.player.saw_interlaced(),
+                JobNews::Interlaced(_) => {}
+                JobNews::Picture(r) => out.push(match r {
+                    Ok(p) => Notice::Toast(saved_text(&p), false),
+                    Err(e) => Notice::Toast(format!("The picture can't be saved: {e}"), true),
+                }),
                 JobNews::Speed(drawn, speed) => {
                     self.trying = false;
                     self.caps.esrgan_speed[drawn as usize] = speed;
@@ -1817,7 +2124,7 @@ impl Session {
     }
 
     /// What kind of HDR the video is, if it is.
-    fn hdr(&self) -> Option<String> {
+    pub(crate) fn hdr(&self) -> Option<String> {
         let s = self.player.state();
         if let Some(p) = s.video().and_then(|t| t.dolby_vision) {
             return Some(format!("Dolby Vision {p}"));
@@ -1839,7 +2146,7 @@ impl Session {
             let e = &self.settings.enhancements;
             let size = format!("{}×{}", s.shape.width, s.shape.height);
             let upscales = if e.upscaler.filters() {
-                e.redrawn(&s.shape, self.caps).is_some() && !self.untried()
+                e.redrawn(&self.shape(), self.caps).is_some() && !self.untried()
             } else {
                 e.enabled && e.upscaler != Upscaler::Off
             };
@@ -1849,15 +2156,19 @@ impl Session {
                 size
             });
             if s.shape.fps > 0.0 {
-                let fps = fps_label(s.shape.fps);
-                parts.push(if e.moves(&s.shape, self.caps) {
-                    let to = fps_label(s.shape.fps * e.factor as f64);
+                let shape = self.shape();
+                let fps = fps_label(shape.fps);
+                parts.push(if e.moves(&self.shape(), self.caps) {
+                    let to = fps_label(shape.fps * e.factor as f64);
                     format!("{fps}→{to} fps {}", e.interpolation.short())
                 } else if e.enabled && e.interpolation == Interpolation::Blend {
                     format!("{fps} fps {}", e.interpolation.short())
                 } else {
                     format!("{fps} fps")
                 });
+            }
+            if self.deinterlacing() {
+                parts.push("deinterlaced".into());
             }
             parts.extend(self.hdr());
             parts.push(s.video_codec.clone());
@@ -1874,10 +2185,24 @@ impl Session {
     /// Where the upscaling and the motion are worked out at the moment:
     /// "Upscaling on the GPU · motion on the CPU"; "" for neither.
     pub fn worked_out(&self) -> String {
+        match self.works() {
+            (None, None) => String::new(),
+            (Some(""), None) => "Not enlarged: no upscaling".into(),
+            (Some(""), Some(m)) => format!("Motion on the {m} · not enlarged: no upscaling"),
+            (Some(u), None) => format!("Upscaling on the {u}"),
+            (None, Some(m)) => format!("Motion on the {m}"),
+            (Some(u), Some(m)) if u == m => format!("Upscaling and motion on the {u}"),
+            (Some(u), Some(m)) => format!("Upscaling on the {u} · motion on the {m}"),
+        }
+    }
+
+    /// Where the upscaling is worked out, and the motion: "GPU" or "CPU", None
+    /// where there is none, and "" for upscaling with nothing to do.
+    pub(crate) fn works(&self) -> (Option<&'static str>, Option<&'static str>) {
         let s = self.player.state();
         let e = &self.settings.enhancements;
         if !e.enabled || !s.has_video() || s.shape.height == 0 {
-            return String::new();
+            return (None, None);
         }
         let on = |cpu: bool| if cpu { "CPU" } else { "GPU" };
         // (Real-ESRGAN and RIFE by Vulkan, the shaders by OpenGL.)
@@ -1887,7 +2212,7 @@ impl Session {
         let upscaling = if u == Upscaler::Off || self.upscaler_missing(u).is_some() {
             None
         } else if u.filters() {
-            (e.redrawn(&s.shape, self.caps).is_some() && !self.untried()).then_some(vulkan)
+            (e.redrawn(&self.shape(), self.caps).is_some() && !self.untried()).then_some(vulkan)
         } else if self.enlarged(u) {
             Some(opengl)
         } else {
@@ -1895,21 +2220,13 @@ impl Session {
         };
         let motion = match e.interpolation {
             Interpolation::Blend => Some(opengl),
-            i if e.moves(&s.shape, self.caps) => Some(match i {
+            i if e.moves(&self.shape(), self.caps) => Some(match i {
                 Interpolation::Rife => vulkan,
                 _ => "CPU",
             }),
             _ => None,
         };
-        match (upscaling, motion) {
-            (None, None) => String::new(),
-            (Some(""), None) => "Not enlarged: no upscaling".into(),
-            (Some(""), Some(m)) => format!("Motion on the {m} · not enlarged: no upscaling"),
-            (Some(u), None) => format!("Upscaling on the {u}"),
-            (None, Some(m)) => format!("Motion on the {m}"),
-            (Some(u), Some(m)) if u == m => format!("Upscaling and motion on the {u}"),
-            (Some(u), Some(m)) => format!("Upscaling on the {u} · motion on the {m}"),
-        }
+        (upscaling, motion)
     }
 
     /// The video is shown so much larger than it is that this shader works.
@@ -1930,6 +2247,20 @@ impl Session {
     }
 }
 
+/// The longest side of a picture made of a video.
+const PICTURE_MOST: f64 = 8192.0;
+
+/// "Saved in Pictures/Viddy: The Film 1.02.03.png".
+fn saved_text(p: &Path) -> String {
+    let name = |p: Option<&Path>| {
+        let n = p.and_then(Path::file_name).unwrap_or_default();
+        n.to_string_lossy().into_owned()
+    };
+    let dir = p.parent();
+    let above = name(dir.and_then(Path::parent));
+    format!("Saved in {above}/{}: {}", name(dir), name(Some(p)))
+}
+
 /// "About 120 MB (the original: 340 MB)".
 fn size_text(s: &estimate::Size) -> String {
     let about = if s.sure { "About" } else { "Roughly" };
@@ -1941,7 +2272,7 @@ fn size_text(s: &estimate::Size) -> String {
 }
 
 /// "25", "23.976".
-fn fps_label(v: f64) -> String {
+pub(crate) fn fps_label(v: f64) -> String {
     let t = format!("{v:.3}");
     t.trim_end_matches('0').trim_end_matches('.').to_string()
 }

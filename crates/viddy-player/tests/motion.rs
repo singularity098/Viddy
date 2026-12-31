@@ -44,6 +44,7 @@ fn follows_what_moves() {
         width: 320,
         height: 192,
         fps: 10.0,
+        interlaced: false,
     };
     let filters = e.export_filters(&shape, (320, 192), caps, None, false);
     let grey = |filters: &str| {

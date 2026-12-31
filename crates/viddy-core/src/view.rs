@@ -155,6 +155,9 @@ pub struct View {
     pub zoom: f64,
     /// How far the picture is moved, in its own (zoomed) widths and heights.
     pub pan: (f64, f64),
+    /// How much of the bars beside the picture it fills, 0 (none) to 1, when
+    /// its edges are cut off instead.
+    pub fill: f64,
     pub three_d: ThreeD,
     /// Those of an Insta360's file.
     pub lenses: Lenses,
@@ -170,6 +173,7 @@ impl Default for View {
         View {
             zoom: 1.0,
             pan: (0.0, 0.0),
+            fill: 0.0,
             three_d: ThreeD::default(),
             lenses: Lenses::default(),
             yaw: 0.0,
@@ -185,7 +189,7 @@ impl View {
         self.three_d.on && self.three_d.projection != Projection::Flat
     }
 
-    /// Not simply the whole frame.
+    /// Not simply the whole frame. (To `fill` the window mpv does itself.)
     pub fn changed(&self) -> bool {
         self.three_d.on || self.zoom > 1.0
     }
@@ -243,7 +247,8 @@ impl View {
     /// How large the picture is in a window (`w`×`h` of anything).
     fn size(&self, s: &Shape, w: f64, h: f64) -> (f64, f64) {
         let aspect = self.picture(s).1;
-        let fit = w.min(h * aspect);
+        let (least, most) = (w.min(h * aspect), w.max(h * aspect));
+        let fit = least + (most - least) * self.fill;
         (fit * self.zoom, fit / aspect * self.zoom)
     }
 
@@ -255,6 +260,10 @@ impl View {
             pan.clamp(-most, most)
         };
         self.pan = (hold(self.pan.0, pw, w), hold(self.pan.1, ph, h));
+        // (Only filling the window, it stays in the middle.)
+        if self.zoom <= 1.0 {
+            self.pan = (0.0, 0.0);
+        }
     }
 
     /// The picture follows a finger (or the mouse) by `dx`, `dy` in a window
@@ -345,7 +354,15 @@ impl View {
             ("y", y),
             ("w", w),
             ("h", h),
-            ("angle", around.to_radians()),
+            // (A flat picture has no angle: how much it fills goes there.)
+            (
+                "angle",
+                if kind == 0 {
+                    self.fill
+                } else {
+                    around.to_radians()
+                },
+            ),
             ("yaw", self.yaw),
             ("pitch", self.pitch),
             ("reach", (self.angle.to_radians() / 2.0).tan()),
@@ -542,6 +559,27 @@ mod tests {
         aspect: 16.0 / 9.0,
         crop: [0.0; 4],
     };
+
+    #[test]
+    fn fills_the_window() {
+        let mut v = View {
+            fill: 1.0,
+            ..View::default()
+        };
+        assert!(!v.changed() && !v.movable());
+        // A window twice as wide as high: the top and bottom are cut off.
+        let (w, h) = v.size(&HD, 2000.0, 1000.0);
+        assert!((w - 2000.0).abs() < 0.1 && (h - 1125.0).abs() < 0.1);
+        v.fill = 0.5;
+        assert!((v.size(&HD, 2000.0, 1000.0).1 - 1062.5).abs() < 0.1);
+        // Come nearer to and gone back from, it is in the middle again.
+        v.nearer(2.0, 500.0, 300.0, &HD, 2000.0, 1000.0);
+        assert!(v.pan != (0.0, 0.0) && v.shader_options(&HD).contains("view_angle=0.5"));
+        v.nearer(0.1, 0.0, 0.0, &HD, 2000.0, 1000.0);
+        assert_eq!((v.zoom, v.pan), (1.0, (0.0, 0.0)));
+        v.reset();
+        assert_eq!(v, View::default());
+    }
 
     #[test]
     fn names_tell() {

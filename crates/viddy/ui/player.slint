@@ -66,6 +66,12 @@ export global Now {
     callback open-file;
     callback open-address;
     callback export;
+    // Auto, On, Off.
+    in property <int> deinterlace;
+    callback set-deinterlace(int);
+    // The picture fills the window, its edges cut off.
+    in property <bool> filled;
+    callback toggle-fill;
 }
 
 // The DVD or Blu-ray that plays.
@@ -277,14 +283,16 @@ export component AdjustPanel inherits Panel {
         alignment: start;
         Row {
             text: "Speed";
-            detail: "< and >";
+            detail: "< and >, or finer: [ and ]";
             Dropdown {
                 y: (parent.height - self.height) / 2;
                 width: 190px;
                 list-width: 190px;
                 above: true;
                 items: ["0.25×", "0.5×", "0.75×", "1× (normal)", "1.25×", "1.5×", "1.75×", "2×", "2.5×", "3×", "4×"];
-                current: Now.speed <= 2 ? round(Now.speed * 4) - 1 : Now.speed < 2.75 ? 8 : Now.speed < 3.5 ? 9 : 10;
+                // (Between two of them: only told.)
+                placeholder: Now.speed-text;
+                current: Now.speed != 1 && Now.speed <= 2 && abs(Now.speed * 4 - round(Now.speed * 4)) > 0.01 ? -1 : Now.speed > 2 && Now.speed != 2.5 && Now.speed != 3 && Now.speed != 4 ? -1 : Now.speed <= 2 ? round(Now.speed * 4) - 1 : Now.speed < 2.75 ? 8 : Now.speed < 3.5 ? 9 : 10;
                 picked(i) => { Now.set-speed(i < 8 ? (i + 1) / 4 : i == 8 ? 2.5 : i == 9 ? 3 : 4); }
             }
         }
@@ -308,6 +316,20 @@ export component AdjustPanel inherits Panel {
                 IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 14px; icon: Icons.plus; outlined: true; enabled: Now.pitch < 12; clicked => { Now.set-pitch(Now.pitch + 1); } }
             }
         }
+        Row {
+            text: "Deinterlacing";
+            detail: "D: for older TV video";
+            Dropdown {
+                y: (parent.height - self.height) / 2;
+                width: 190px;
+                list-width: 190px;
+                above: true;
+                items: ["Auto", "On", "Off"];
+                current: Now.deinterlace;
+                picked(i) => { Now.set-deinterlace(i); }
+            }
+        }
+        Row { text: "Fill the screen"; detail: "Shift+W: no bars, the edges cut off"; Toggle { checked: Now.filled; toggled => { Now.toggle-fill(); } } }
         Row { text: "Repeat"; detail: "R"; Toggle { checked: Now.repeat; toggled => { Now.toggle-repeat(); } } }
         Row { text: "Close Viddy at the end"; detail: "When the video has played to its end"; Toggle { checked: Now.close-at-end; toggled => { Now.toggle-close-at-end(); } } }
         Row { text: "Only if opened from outside"; detail: "Not a video picked in Viddy"; Toggle { enabled: Now.close-at-end; checked: Now.close-only-outside; toggled => { Now.toggle-close-only-outside(); } } }

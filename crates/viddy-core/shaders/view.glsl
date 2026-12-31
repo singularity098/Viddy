@@ -22,7 +22,7 @@
 1.0
 
 //!PARAM view_angle
-//!DESC how far the picture reaches around, in radians
+//!DESC how far the picture reaches around, in radians; of a flat one, how much of the bars beside it it fills
 //!TYPE float
 3.14159265
 
@@ -237,12 +237,18 @@ vec2 lenses(vec3 d) {
     return vec2(clamp(at1.x * 0.5 + 0.5, 0.5 + edge, 1.0 - edge), clamp(at1.y, 0.0, 1.0));
 }
 
+// How wide a flat picture is in the window, before one comes nearer.
+float wide() {
+    float other = target_size.y * view_aspect;
+    return mix(min(target_size.x, other), max(target_size.x, other), view_angle);
+}
+
 // Where in the eye's picture what is seen at `p` of the window (-0.5..0.5)
 // is; outside 0..1 there is nothing.
 vec2 seen(vec2 p) {
     share = 0.0;
     if (view_kind == 0) {
-        vec2 fit = vec2(min(target_size.x, target_size.y * view_aspect), 0.0);
+        vec2 fit = vec2(wide(), 0.0);
         fit.y = fit.x / view_aspect;
         return p * target_size / (fit * view_zoom) - vec2(view_pan_x, view_pan_y) + 0.5;
     }
@@ -286,7 +292,7 @@ vec4 hook() {
     vec2 size = vec2(view_w, view_h) * HOOKED_size;
     float dense;
     if (view_kind == 0) {
-        dense = size.x / (min(target_size.x, target_size.y * view_aspect) * view_zoom);
+        dense = size.x / (wide() * view_zoom);
     } else {
         float across = view_kind == 1 ? size.x / view_angle
             : view_kind == 2 ? size.x / view_angle

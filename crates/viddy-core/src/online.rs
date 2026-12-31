@@ -571,6 +571,7 @@ pub fn save(s: &Save, cancel: &Cancel, mut progress: impl FnMut(SaveProgress)) -
         quality: 2,
         hardware: false,
         height: 0,
+        interlaced: false,
         enhancements: Default::default(),
         speed: 1.0,
         pitch: 0,

@@ -2,7 +2,7 @@
 //! nothing lost), or re-encoded with the enhancements that are on.
 
 use crate::enhance::{Caps, Enhancements, Upscaler, VideoShape};
-use crate::probe::Probe;
+use crate::probe::{Probe, Stream};
 use crate::process::{self, Cancel};
 use crate::tools;
 use anyhow::{bail, Context, Result};
@@ -264,10 +264,21 @@ pub struct Encode {
     /// 0: the video's own.
     pub height: u32,
     pub enhancements: Enhancements,
+    /// The player saw that the video is interlaced (not every file says so).
+    pub interlaced: bool,
     pub speed: f64,
     /// In semitones.
     pub pitch: i32,
     pub caps: Caps,
+}
+
+impl Encode {
+    /// The video that goes in.
+    pub(crate) fn shape(&self, v: &Stream) -> VideoShape {
+        let mut s = v.shape();
+        s.interlaced |= self.interlaced;
+        s
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -355,8 +366,9 @@ pub fn output_size(e: &Encode, v: &VideoShape, sar: f64) -> (u32, u32) {
 }
 
 /// The frames a second it comes out with, about.
-pub(crate) fn output_fps(e: &Encode, fps: f64) -> f64 {
+pub(crate) fn output_fps(e: &Encode, v: &VideoShape) -> f64 {
     let x = &e.enhancements;
+    let fps = x.deinterlaced(v).fps;
     let more = if x.enabled && x.interpolation != Default::default() {
         x.factor as f64
     } else {
@@ -485,14 +497,15 @@ fn arguments(
             None => push(&["-c:v", "copy"]),
             Some(e) => {
                 let ten = v.ten_bit && !matches!(e.codec, VideoCodec::H264);
-                let size = output_size(e, &v.shape(), v.sar);
+                let shape = e.shape(v);
+                let size = output_size(e, &shape, v.sar);
                 let mut f = Vec::new();
                 if v.own_colours {
                     f.push(DOLBY_VISION.to_string());
                 }
                 f.extend(
                     e.enhancements
-                        .export_filters(&v.shape(), size, e.caps, gpu, ten),
+                        .export_filters(&shape, size, e.caps, gpu, ten),
                 );
                 if e.speed != 1.0 {
                     f.push(format!("setpts=PTS/{:.4}", e.speed));
@@ -504,7 +517,7 @@ fn arguments(
                     ));
                 }
                 push(&["-vf", &f.join(","), "-c:v", encoder]);
-                let fps = output_fps(e, v.fps);
+                let fps = output_fps(e, &shape);
                 let q = quality_arguments(e, encoder, size, fps);
                 push(&q.iter().map(String::as_str).collect::<Vec<_>>());
                 if e.codec == VideoCodec::Hevc
@@ -854,6 +867,7 @@ mod tests {
             quality: 1,
             hardware: false,
             height: 0,
+            interlaced: false,
             enhancements: Enhancements::default(),
             speed: 1.0,
             pitch: 0,

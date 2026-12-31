@@ -61,6 +61,7 @@ import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -90,6 +91,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.singularity098.viddy.Pictures
 import io.github.singularity098.viddy.Store
 import io.github.singularity098.viddy.core.Edges
 import io.github.singularity098.viddy.core.JobRow
@@ -99,9 +101,10 @@ import io.github.singularity098.viddy.core.PlayState
 import io.github.singularity098.viddy.core.clock
 import kotlin.math.floor
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** Which sheet is up. */
-private enum class Sheet { Subtitles, Enhance, ThreeD, Speed }
+private enum class Sheet { Subtitles, Enhance, ThreeD, Speed, More }
 
 /** The buttons beside play, and play itself where there is little height. */
 private val SMALL = 42.dp
@@ -146,6 +149,10 @@ fun PlayerScreen(
     val music = open && now?.hasVideo == false && !now.buffering
     val watching = open && !music
     var sheet by rememberSaveable { mutableStateOf<Sheet?>(null) }
+    // The information over the video.
+    var info by rememberSaveable { mutableStateOf(false) }
+    var surface by remember { mutableStateOf<SurfaceView?>(null) }
+    val scope = rememberCoroutineScope()
     var wanted by remember { mutableStateOf(false) }
     // Counts touches of the controls: each keeps them a while longer.
     var touched by remember { mutableIntStateOf(0) }
@@ -224,7 +231,7 @@ fun PlayerScreen(
         val oneRow = maxWidth >= 600.dp
         // Always of the window's size: as the controls come and go, the
         // picture stays where it is.
-        VideoSurface(store)
+        VideoSurface(store) { surface = it }
         look?.edges?.let { Edging(it) }
         if (!watching) Box(Modifier.fillMaxSize().background(if (open) Color.Black else ViddyBackground))
         Column(Modifier.fillMaxSize()) {
@@ -243,6 +250,7 @@ fun PlayerScreen(
                     IconButton(onClick = onBrowser) { Icon(ViddyIcons.Folder, "File browser") }
                     Column(Modifier.weight(1f)) { if (low && open) TitleLines(now, dim) }
                     if (open) IconButton(onClick = { store.send { stop() } }) { Icon(ViddyIcons.Close, "Close the video") }
+                    if (open) IconButton(onClick = { sheet = Sheet.More }) { Icon(ViddyIcons.More, "More: information, deinterlacing, chapters") }
                     IconButton(onClick = onSettings) { Icon(ViddyIcons.Gear, "Settings") }
                 }
             }
@@ -264,6 +272,11 @@ fun PlayerScreen(
                         Modifier.align(Alignment.TopEnd).padding(12.dp),
                     ) { Text("${look.text}  ·  " + if (look.inside) "straight ahead" else "show all") }
                     music -> PaintedIcon(ViddyIcons.Note, Modifier.size(96.dp))
+                }
+                if (info && open && !small) {
+                    // (Clear of a camera, also while the controls are away.)
+                    val clear = if (controls) WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal) else above
+                    InfoPanel(store, Modifier.align(Alignment.TopStart).windowInsetsPadding(clear)) { info = false }
                 }
             }
             AnimatedVisibility(controls, enter = fadeIn(), exit = fadeOut()) {
@@ -298,6 +311,22 @@ fun PlayerScreen(
         Sheet.Enhance -> EnhanceSheet(store, onClose = { sheet = null })
         Sheet.ThreeD -> ThreeDSheet(store, onClose = { sheet = null })
         Sheet.Speed -> SpeedSheet(store, now, onClose = { sheet = null })
+        Sheet.More -> MoreSheet(
+            store, now,
+            onInfo = {
+                info = !info
+                sheet = null
+            },
+            onPicture = {
+                sheet = null
+                scope.launch {
+                    val what = store.ask { pictureToSave() }
+                    val from = surface
+                    if (what != null && from != null) Pictures.save(from, what, store::toast)
+                }
+            },
+            onClose = { sheet = null },
+        )
         null -> {}
     }
 }
@@ -351,10 +380,11 @@ private fun Edging(e: Edges) {
 
 /** Where mpv draws. */
 @Composable
-private fun VideoSurface(store: Store) {
+private fun VideoSurface(store: Store, onMade: (SurfaceView) -> Unit) {
     AndroidView(
         factory = { context ->
             SurfaceView(context).apply {
+                onMade(this)
                 holder.addCallback(object : SurfaceHolder.Callback {
                     override fun surfaceCreated(h: SurfaceHolder) = store.surface(h.surface)
                     override fun surfaceChanged(h: SurfaceHolder, format: Int, w: Int, height: Int) =

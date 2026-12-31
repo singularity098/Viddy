@@ -101,8 +101,8 @@ fn guess(job: &Job, p: &Probe, plan: &Plan, e: &Encode) -> (f64, bool) {
     let Some(v) = p.video().filter(|_| !job.container.audio_only()) else {
         return (sound, false);
     };
-    let size = export::output_size(e, &v.shape(), v.sar);
-    let fps = export::output_fps(e, v.fps);
+    let size = export::output_size(e, &e.shape(v), v.sar);
+    let fps = export::output_fps(e, &e.shape(v));
     let asked = export::quality_arguments(e, plan.encoder, size, fps);
     let rate = asked
         .iter()
@@ -352,6 +352,7 @@ mod tests {
                 quality: 1,
                 hardware: false,
                 height: 0,
+                interlaced: false,
                 enhancements: Enhancements::default(),
                 speed: 1.0,
                 pitch: 0,
