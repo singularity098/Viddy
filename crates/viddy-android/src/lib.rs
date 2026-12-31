@@ -592,6 +592,7 @@ impl Engine {
     pub fn list(&self, dir: String, anew: bool) -> Folder {
         let all = lock(&self.inner).session.settings.show_all_files;
         let p = Path::new(&dir);
+        viddy_core::smb::opened(p);
         let remote = files::on_share(p);
         if anew && remote {
             shares::refresh(p);
@@ -641,6 +642,11 @@ impl Engine {
             file: files::is_file(&p),
             path: p.to_string_lossy().into_owned(),
         }
+    }
+
+    /// Whether a path is on a share not gone to since Viddy started.
+    pub fn asleep(&self, path: String) -> bool {
+        viddy_core::smb::is_asleep(Path::new(&path))
     }
 
     /// How the path being typed can be finished (see `browse::completions`).

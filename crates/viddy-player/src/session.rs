@@ -415,6 +415,7 @@ impl Session {
             self.add_subtitle_file(path);
             return Ok(());
         }
+        smb::opened(path);
         if files::on_share(path) {
             let m = files::metadata(path)?;
             anyhow::ensure!(!m.dir, "{} is a folder", path.display());

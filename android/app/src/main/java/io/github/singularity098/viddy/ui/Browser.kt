@@ -1,5 +1,6 @@
 package io.github.singularity098.viddy.ui
 
+import android.os.Environment
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -9,6 +10,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -80,7 +83,7 @@ private fun FileKind.icon() = when (this) {
 }
 
 /** The folders of the device: a tap opens a folder or plays a file, a long press offers more. */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun BrowserScreen(
     store: Store,
@@ -95,10 +98,23 @@ fun BrowserScreen(
     onNetworkShare: (ShareRequest) -> Unit,
 ) {
     val home = settings?.videoDirs?.firstOrNull { it.home }?.path ?: return
+    // A folder of the phone: a share would be woken unasked.
+    val local = settings.videoDirs.firstOrNull { it.home && !it.remote }?.path
+        ?: settings.videoDirs.firstOrNull { !it.remote }?.path
+        ?: Environment.getExternalStorageDirectory().path
     // Where it was the last time: beside what plays, else home.
-    var path by rememberSaveable { mutableStateOf(playing?.substringBeforeLast('/') ?: home) }
+    var path by rememberSaveable { mutableStateOf(playing?.substringBeforeLast('/') ?: local) }
     // Folders opened since: Back goes through them, then closes the browser.
     var trail by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    // (Brought back after the system ended Viddy: not to a share by itself.)
+    remember {
+        (store.engine?.asleep(path) == true).also {
+            if (it) {
+                path = local
+                trail = emptyList()
+            }
+        }
+    }
     var folder by remember { mutableStateOf<Folder?>(null) }
     // A network share that is slow to answer.
     var waiting by remember { mutableStateOf(false) }
@@ -193,17 +209,20 @@ fun BrowserScreen(
             IconButton(onClick = onAddress) { Icon(ViddyIcons.Globe, "Open an address") }
         }
         if (settings.videoDirs.size > 1) {
-            Row(
-                Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                settings.videoDirs.forEach { d ->
-                    FilterChip(
-                        path == d.path || path.startsWith(d.path + "/"), { go(d.path) }, { Text(d.label) },
-                        leadingIcon = if (d.remote) {
-                            { Icon(ViddyIcons.Network, "On a network share", Modifier.size(18.dp)) }
-                        } else null,
-                    )
+            // Local folders, then network shares on a line of their own.
+            settings.videoDirs.partition { !it.remote }.toList().filter { it.isNotEmpty() }.forEach { dirs ->
+                FlowRow(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    dirs.forEach { d ->
+                        FilterChip(
+                            path == d.path || path.startsWith(d.path + "/"), { go(d.path) }, { Text(d.label) },
+                            leadingIcon = if (d.remote) {
+                                { Icon(ViddyIcons.Network, "On a network share", Modifier.size(18.dp)) }
+                            } else null,
+                        )
+                    }
                 }
             }
         }

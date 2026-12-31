@@ -46,6 +46,12 @@ export global Browser {
     callback toggle-show-all;
     // The video folders (set in Settings).
     in property <[VideoDir]> dirs;
+    // Their pills wrap: the UI reports each one's width and the room, and
+    // Rust says where they go (see pills.rs).
+    in property <int> pill-lines: 1;
+    in property <length> pills-width;
+    callback pill-width(int, length);
+    callback pill-room(length);
     // How the path being typed can be finished.
     in-out property <[Suggestion]> suggestions;
     callback suggest(string);
@@ -279,30 +285,38 @@ export component BrowserPanel inherits Rectangle {
                 }
             }
 
-            // The video folders, one tap apart; they scroll sideways (with
-            // the mouse wheel over them too).
+            // The video folders, one tap apart: local folders, then network
+            // shares on a line of their own. They wrap onto a few lines; any
+            // more scroll sideways (with the mouse wheel over them too).
             if Browser.dirs.length > 1: TouchArea {
-                height: 32px;
+                height: max(1, Browser.pill-lines) * 38px - 6px;
+                init => { Browser.pill-room(self.width); }
+                changed width => { Browser.pill-room(self.width); }
                 scroll-event(e) => {
                     let d = e.delta-y != 0 ? e.delta-y : e.delta-x;
-                    pills.viewport-x = max(min(0px, pills.width - pills.viewport-width), min(0px, pills.viewport-x + d));
-                    return accept;
+                    if pills.viewport-width > pills.width && d != 0 {
+                        pills.viewport-x = max(pills.width - pills.viewport-width, min(0px, pills.viewport-x + d));
+                        return accept;
+                    }
+                    reject
                 }
                 pills := Flickable {
-                    viewport-width: max(self.width, pill-row.preferred-width);
-                    pill-row := HorizontalLayout {
-                        alignment: start;
-                        spacing: 6px;
-                        for d in Browser.dirs: Chip {
-                            height: 32px;
-                            border-radius: 16px;
-                            text: d.label;
-                            icon: d.remote ? Icons.network-line : d.home ? Icons.home-line : "";
-                            icon2: d.remote && d.home ? Icons.home-line : "";
-                            tip: d.remote ? "Network share: " + d.path : d.path;
-                            selected: d.current;
-                            clicked => { root.interacted(); Browser.go(d.path); keys.focus(); }
-                        }
+                    viewport-width: max(self.width, Browser.pills-width);
+                    viewport-height: self.height;
+                    for d[i] in Browser.dirs: Chip {
+                        x: d.x;
+                        y: d.line * 38px;
+                        width: self.preferred-width;
+                        height: 32px;
+                        border-radius: 16px;
+                        text: d.label;
+                        icon: d.remote ? Icons.network-line : d.home ? Icons.home-line : "";
+                        icon2: d.remote && d.home ? Icons.home-line : "";
+                        tip: d.remote ? "Network share: " + d.path : d.path;
+                        selected: d.current;
+                        init => { Browser.pill-width(i, self.preferred-width); }
+                        changed preferred-width => { Browser.pill-width(i, self.preferred-width); }
+                        clicked => { root.interacted(); Browser.go(d.path); keys.focus(); }
                     }
                 }
             }

@@ -167,14 +167,15 @@ pub fn typed_path(s: &str, home: Option<&Path>) -> PathBuf {
 /// far (up to the last "/") whose name starts with what follows it, in any
 /// case. A folder ends in "/"; the start stays as typed. Hidden files only
 /// when `all`, or when a "." is typed. It reads the folder, which on a share
-/// can take a while.
+/// can take a while; a share not gone to yet is not read.
 pub fn completions(typed: &str, home: Option<&Path>, all: bool, max: usize) -> Vec<String> {
     let Some(cut) = typed.rfind('/') else {
         return Vec::new();
     };
     let (head, start) = typed.split_at(cut + 1);
     let dir = typed_path(head, home);
-    if !(dir.is_absolute() || smb::is_url(&dir)) {
+    // (Typing a share's path does not wake it.)
+    if !(dir.is_absolute() || smb::is_url(&dir)) || smb::is_asleep(&dir) {
         return Vec::new();
     }
     let Ok(entries) = smb::local(&dir).and_then(|at| Ok(list(&at, all || start.starts_with('.'))?))

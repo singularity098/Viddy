@@ -267,6 +267,17 @@ folder has a network icon on its button in the file browser and in Settings.
   the app's own folder, which other apps can't read and backups leave out.
   Settings lists the servers signed in to, and forgets them.
 
+Above the browser, shares get a line of their own below the local video
+folders, and both wrap onto further lines when there are many.
+
+Viddy does not wake a share's disks unasked. It starts in a local folder,
+even when the Home folder is a share, and reads a share only once you go to it
+or open a file on it: a tap on its button (or on Home, if it is one), a folder
+added from it, or its path entered. Suggestions while typing a path are not
+read from a share you have not been to yet. (Folders your system mounts
+itself, such as NFS or CIFS in `/etc/fstab`, look like any other folder to
+Viddy and are not held back.)
+
 ## Where the platforms differ
 
 The desktop and Android versions do the same, except:

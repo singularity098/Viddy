@@ -25,6 +25,7 @@ use viddy_player::session::{
 
 use crate::appicon;
 use crate::files::{tilde, Files, There};
+use crate::pills::Pills;
 use crate::window::{self, WinPhase};
 use crate::{
     About, Address, Browser, Choice, Discs, Effect, Enhance, Export, JobRow, Jobs, Look,
@@ -60,6 +61,8 @@ pub struct App {
     ui: slint::Weak<MainWindow>,
     pub(crate) session: Session,
     pub(crate) files: Files,
+    /// The video folders' pills (laid out apart from the App).
+    pub(crate) pills: Rc<RefCell<Pills>>,
     pub(crate) win_phase: WinPhase,
     toast_until: Option<Instant>,
     picker_open: bool,
@@ -146,6 +149,7 @@ impl App {
             ui: ui.as_weak(),
             session,
             files: Files::default(),
+            pills: Pills::new(ui),
             win_phase: WinPhase::Waiting,
             toast_until: None,
             picker_open: false,
@@ -162,7 +166,8 @@ impl App {
         {
             let mut a = app.borrow_mut();
             a.init_ui();
-            let start = a.session.settings.home_dir();
+            // Never on a share, whose disks would be woken unasked.
+            let start = a.session.settings.local_dir();
             a.navigate(&start);
             a.at_start = opts.open;
         }
@@ -1196,10 +1201,14 @@ impl App {
         p.set_native_wayland(s.native_wayland);
         p.set_single_instance(s.single_instance);
         p.set_theme(ui.global::<Theme>().get_index());
-        p.set_download_dir(ss(tilde(&s.save_dir(&s.download_dir))));
+        // (A share is not looked at just to show its name.)
+        p.set_download_dir(ss(tilde(&match &s.download_dir {
+            Some(d) if smb::is_remote(d) => d.clone(),
+            _ => s.save_dir(&s.download_dir),
+        })));
         p.set_exports_set(s.export_dir.is_some());
         p.set_export_dir(ss(match &s.export_dir {
-            Some(d) if d.is_dir() => tilde(d),
+            Some(d) if smb::is_remote(d) || d.is_dir() => tilde(d),
             Some(d) => format!("{} (not there now: beside the video)", tilde(d)),
             None => "Beside the video".into(),
         }));

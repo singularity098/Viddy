@@ -16,6 +16,7 @@
 
 use anyhow::{anyhow, bail, Result};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 /// A share and a path in it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -148,6 +149,29 @@ pub fn place(p: &Path) -> PathBuf {
     u.to_string().into()
 }
 
+/// The shares gone to since Viddy started.
+static OPENED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn share_of(p: &Path) -> Option<String> {
+    let u = Url::parse(place(p).to_str()?)?;
+    Some(format!("{}/{}", u.authority, u.share).to_lowercase())
+}
+
+/// Notes that the user went to a share, or opened a file on it.
+pub fn opened(p: &Path) {
+    if let (Some(share), Ok(mut all)) = (share_of(p), OPENED.lock()) {
+        if !all.contains(&share) {
+            all.push(share);
+        }
+    }
+}
+
+/// Whether a path is on a share not gone to yet: nothing may read it
+/// unasked, as that can wake its disks.
+pub fn is_asleep(p: &Path) -> bool {
+    is_remote(p) && !share_of(p).is_some_and(|s| OPENED.lock().is_ok_and(|a| a.contains(&s)))
+}
+
 /// An `smb:` URL from another program, which escapes what is odd in it
 /// (`My%20Videos`), as Viddy writes them.
 pub fn from_outside(p: &Path) -> PathBuf {
@@ -268,7 +292,6 @@ fn unescape_gvfs(s: &str) -> String {
 #[cfg(all(unix, not(target_os = "android"), not(target_vendor = "apple")))]
 fn mount(url: &Url) -> Result<PathBuf> {
     use std::collections::HashMap;
-    use std::sync::Mutex;
     static MOUNTS: Mutex<Option<HashMap<String, PathBuf>>> = Mutex::new(None);
 
     let key = url.share_url().to_lowercase();
@@ -421,6 +444,16 @@ mod tests {
         assert_eq!(place(Path::new("/a")), Path::new("/a"));
         let o = Path::new("smb://nas/My%20Films/a%23.mkv");
         assert_eq!(from_outside(o), Path::new("smb://nas/My Films/a#.mkv"));
+    }
+
+    #[test]
+    fn shares_sleep_until_opened() {
+        let top = Path::new("smb://sleepy/films");
+        assert!(is_asleep(top));
+        assert!(!is_asleep(Path::new("/home/me")));
+        opened(Path::new("smb://me@SLEEPY/Films/New"));
+        assert!(!is_asleep(top));
+        assert!(is_asleep(Path::new("smb://sleepy/music")));
     }
 
     #[test]

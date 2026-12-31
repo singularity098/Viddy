@@ -106,6 +106,7 @@ impl App {
                 }
                 match r {
                     Ok((at, there)) => {
+                        smb::opened(&at);
                         a.relist();
                         then(a, at, there);
                     }
@@ -502,11 +503,12 @@ impl App {
                 home: i == s.home,
                 remote: smb::is_remote(d),
                 current: Some(i) == current,
+                ..Default::default()
             })
             .collect();
+        self.pills.borrow_mut().set(dirs.clone());
         let dirs = ModelRc::new(VecModel::from(dirs));
         let ui = self.ui();
-        ui.global::<Browser>().set_dirs(dirs.clone());
         let place = browse::root_of(here, &s.video_dirs).map(folder_name);
         ui.global::<Browser>()
             .set_search_place(ss(place.unwrap_or_default()));

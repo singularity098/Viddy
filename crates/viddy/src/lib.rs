@@ -8,6 +8,7 @@ mod desktop;
 mod files;
 mod glide;
 mod icons;
+mod pills;
 mod single;
 mod video;
 mod window;
