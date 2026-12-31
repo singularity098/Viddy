@@ -549,11 +549,13 @@ impl Engine {
         }
     }
 
-    /// What is below `dir` with these words in its name (a folder's files'
-    /// detail is where they are).
+    /// What has these words in its name in the video folder `dir` is in,
+    /// else below `dir` (a file's detail is where it is).
     pub fn search(&self, dir: String, words: String) -> Vec<FileRow> {
         let mut out = Vec::new();
+        let dirs = lock(&self.inner).session.settings.video_dirs.clone();
         let top = Path::new(&dir);
+        let top = browse::root_of(top, &dirs).unwrap_or(top);
         browse::search(top, &words, 500, &Cancel::default(), |e| {
             let at = e.path.parent().and_then(|p| p.strip_prefix(top).ok());
             let at = at.map(|p| p.to_string_lossy().into_owned());

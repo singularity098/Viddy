@@ -28,6 +28,8 @@ pub(crate) struct Files {
     due: Option<Instant>,
     looking: Option<(Cancel, Receiver<Entry>)>,
     in_results: bool,
+    /// The folder searched: the video folder `dir` is in, else `dir`.
+    top: PathBuf,
 }
 
 /// Where the user's own folder is.
@@ -42,6 +44,12 @@ pub(crate) fn tilde(p: &Path) -> String {
         Some(rest) => format!("~/{}", rest.display()),
         None => p.display().to_string(),
     }
+}
+
+/// A folder as it is named on its button.
+fn folder_name(d: &Path) -> String {
+    d.file_name()
+        .map_or("/".into(), |n| n.to_string_lossy().into_owned())
 }
 
 impl App {
@@ -199,9 +207,13 @@ impl App {
             let (tx, rx) = channel();
             let cancel = Cancel::default();
             self.files.looking = Some((cancel.clone(), rx));
-            let (dir, words) = (self.files.dir.clone(), self.files.search.clone());
+            let top = browse::root_of(&self.files.dir, &self.session.settings.video_dirs)
+                .unwrap_or(&self.files.dir)
+                .to_path_buf();
+            self.files.top = top.clone();
+            let words = self.files.search.clone();
             std::thread::spawn(move || {
-                browse::search(&dir, &words, SEARCH_LIMIT, &cancel, |e| {
+                browse::search(&top, &words, SEARCH_LIMIT, &cancel, |e| {
                     let _ = tx.send(e);
                 });
             });
@@ -253,7 +265,7 @@ impl App {
                 let detail = if f.in_results {
                     e.path
                         .parent()
-                        .and_then(|p| p.strip_prefix(&f.dir).ok())
+                        .and_then(|p| p.strip_prefix(&f.top).ok())
                         .map(|p| p.display().to_string())
                         .unwrap_or_default()
                 } else if e.kind == Kind::Folder {
@@ -291,7 +303,10 @@ impl App {
             status = if f.looking.is_some() {
                 format!("Searching… {status}")
             } else {
-                format!("{status} found below this folder")
+                match browse::root_of(&f.dir, &self.session.settings.video_dirs) {
+                    Some(top) => format!("{status} found in {}", folder_name(top)),
+                    None => format!("{status} found below this folder"),
+                }
             };
             if f.entries.len() >= SEARCH_LIMIT {
                 status += &format!(" (the first {SEARCH_LIMIT})");
@@ -348,7 +363,7 @@ impl App {
             .iter()
             .enumerate()
             .map(|(i, d)| VideoDir {
-                label: ss(d.file_name().map_or("/".into(), |n| n.to_string_lossy())),
+                label: ss(folder_name(d)),
                 path: ss(tilde(d)),
                 home: i == s.home,
                 current: Some(i) == current,
@@ -357,6 +372,9 @@ impl App {
         let dirs = ModelRc::new(VecModel::from(dirs));
         let ui = self.ui();
         ui.global::<Browser>().set_dirs(dirs.clone());
+        let place = browse::root_of(here, &s.video_dirs).map(folder_name);
+        ui.global::<Browser>()
+            .set_search_place(ss(place.unwrap_or_default()));
         let p = ui.global::<crate::Prefs>();
         p.set_video_dirs(dirs);
         p.set_browser_dir(ss(tilde(here)));

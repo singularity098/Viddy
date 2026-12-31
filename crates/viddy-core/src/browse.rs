@@ -169,6 +169,16 @@ pub fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// The one of `folders` that `dir` is in (the deepest, should they nest):
+/// what a search from `dir` looks through, rather than only below it.
+pub fn root_of<'a>(dir: &Path, folders: &'a [PathBuf]) -> Option<&'a Path> {
+    folders
+        .iter()
+        .filter(|f| dir.starts_with(f))
+        .max_by_key(|f| f.components().count())
+        .map(PathBuf::as_path)
+}
+
 /// Everything playable below `dir` whose name has all of the words, handed
 /// over as it is found; at most `max`.
 pub fn search(dir: &Path, words: &str, max: usize, cancel: &Cancel, mut found: impl FnMut(Entry)) {
@@ -234,6 +244,10 @@ mod tests {
         let mut hits = Vec::new();
         search(d, "pilot EP", 9, &Cancel::default(), |e| hits.push(e.name));
         assert_eq!(hits, ["Ep 1 Pilot.mkv"]);
+        let folders = [d.to_path_buf(), d.join("Shows")];
+        assert_eq!(root_of(&d.join("Shows/S1"), &folders), Some(&*folders[1]));
+        assert_eq!(root_of(&d.join("Other"), &folders), Some(d));
+        assert_eq!(root_of(Path::new("/elsewhere"), &folders), None);
     }
 
     #[test]

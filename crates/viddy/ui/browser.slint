@@ -27,6 +27,9 @@ export global Browser {
     // and whether the list shows its results (not the folder).
     in-out property <string> search;
     in property <bool> searching;
+    // The video folder the shown one is in, which a search looks through
+    // ("": none of them, so only below the folder).
+    in property <string> search-place;
     in property <bool> in-results;
     // Bumped by Rust when the folder changes, to scroll back to the top.
     in property <int> folder-serial;
@@ -356,7 +359,7 @@ export component BrowserPanel inherits Rectangle {
             // filter then narrows what it found.
             search-field := TextField {
                 icon: Icons.search-line;
-                placeholder: "Search below this folder (Ctrl+F)";
+                placeholder: (Browser.search-place == "" ? "Search below this folder" : "Search " + Browser.search-place) + " (Ctrl+F)";
                 text <=> Browser.search;
                 edited(t) => { root.interacted(); Browser.set-search(t); }
                 escape => {
@@ -386,7 +389,7 @@ export component BrowserPanel inherits Rectangle {
                     }
                 }
                 if Browser.items.length == 0: Text {
-                    text: Browser.in-results ? (Browser.searching ? "Searching…" : "Nothing found below this folder")
+                    text: Browser.in-results ? (Browser.searching ? "Searching…" : Browser.search-place == "" ? "Nothing found below this folder" : "Nothing found in " + Browser.search-place)
                         : Browser.filter != "" ? "Nothing matches \"" + Browser.filter + "\"" : Browser.status-error ? "" : "Nothing to play here";
                     color: Theme.text-faint;
                     horizontal-alignment: center;

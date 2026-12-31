@@ -55,8 +55,9 @@ mpv, FFmpeg and yt-dlp are inside the other two.
   Decoding is done by the graphics card where it can (VA-API and NVDEC,
   MediaCodec). Not Bink 2 (.bk2) or Flash animations (.swf), which FFmpeg
   can't play.
-- **File browser** from the left edge: your folders, a filter, a search below
-  the folder.
+- **File browser** from the left edge: your folders, a filter, and a search. The
+  search looks through the whole video folder you are in, not only below the
+  folder shown; outside your video folders, only below it.
 - **Subtitles**: a button lists all there are (in the file, beside it, online,
   or from a file you choose), with their size and delay; also the sound tracks.
   TTML (.ttml, .dfxp) is converted to SRT, without its colours and places.

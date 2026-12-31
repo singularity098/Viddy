@@ -114,6 +114,13 @@ fun BrowserScreen(
         searching = null
     }
     fun go(to: String) {
+        // (A search can find the folder shown: that only ends the search.)
+        if (to == path) {
+            text = ""
+            found = null
+            focus.clearFocus()
+            return
+        }
         trail = trail + path
         path = to
         focus.clearFocus()
@@ -161,6 +168,10 @@ fun BrowserScreen(
                 }
             }
         }
+        // The video folder a search looks through (none: below this one).
+        val place = settings.videoDirs
+            .filter { path == it.path || path.startsWith(it.path.trimEnd('/') + "/") }
+            .maxByOrNull { it.path.length }
         OutlinedTextField(
             text,
             {
@@ -169,7 +180,7 @@ fun BrowserScreen(
             },
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
             singleLine = true,
-            placeholder = { Text("Filter; Enter searches below") },
+            placeholder = { Text("Filter; Enter searches ${place?.label ?: "below"}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             leadingIcon = { Icon(ViddyIcons.Search, null) },
             trailingIcon = if (text.isNotEmpty()) {
                 {
