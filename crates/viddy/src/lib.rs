@@ -19,6 +19,7 @@ pub use app::StartOptions;
 /// Opens the window and runs until it is closed.
 pub fn run(opts: StartOptions) -> anyhow::Result<()> {
     use slint::ComponentHandle;
+    desktop::mend_desktop_entry();
     let settings = viddy_core::settings::Settings::load();
     let dir = viddy_core::settings::config_dir();
     if settings.single_instance && single::hand_over(&dir, opts.open.as_slice()) {

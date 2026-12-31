@@ -1702,7 +1702,7 @@ impl Session {
         }
     }
 
-    /// "1920×1080 · HDR10 · H.265 · 23.976 fps · VAAPI", or the sound's
+    /// "1920×1080 · 23.976 fps · HDR10 · H.265 · VAAPI", or the sound's
     /// codec.
     pub fn info(&self) -> String {
         let s = self.player.state();

@@ -346,7 +346,16 @@ pub fn find_caps() -> (Caps, std::result::Result<String, String>) {
 #[cfg(not(target_os = "android"))]
 fn find_rife() -> std::result::Result<String, String> {
     if viddy_core::tools::bundle_dir().is_none() {
-        return Err("Needs a graphics card with Vulkan, and Viddy's package.".into());
+        // (Not about the graphics card: that has not been looked at yet.)
+        let here = std::env::current_exe().and_then(|p| p.canonicalize());
+        let here = here
+            .ok()
+            .and_then(|p| Some(p.parent()?.display().to_string()));
+        return Err(format!(
+            "Its files are missing: the package's lib and models folders belong beside the program, in {}. \
+             The package's install.sh puts everything in place.",
+            here.as_deref().unwrap_or("its folder")
+        ));
     }
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {

@@ -98,10 +98,15 @@ fn opens_as_what_it_is() {
     let plain = make(at("a.mp4"), "320x240", 1, true, "").unwrap();
     open(&mut s, &plain);
     until(&mut s, "a usual one", |s| {
-        s.player.state().shape.width == 320
+        let shape = &s.player.state().shape;
+        shape.width == 320 && shape.fps > 0.0
     });
     assert_eq!(seen(&s), None);
-    assert!(s.info().starts_with("320×240 · H.264"), "{}", s.info());
+    assert!(
+        s.info().starts_with("320×240 · 25 fps · H.264"),
+        "{}",
+        s.info()
+    );
 
     // An Insta360 with both lenses in one file, and in one video.
     let x4 = make(at("VID_1_2_00_001.insv"), "320x320", 2, true, "").unwrap();
@@ -136,8 +141,12 @@ fn opens_as_what_it_is() {
     assert_eq!(s.view().lenses.only, Some(0));
 
     for (name, how, says) in [
-        ("pq.mp4", "smpte2084", "320×240 · HDR10 · H.264"),
-        ("hlg.mp4", "arib-std-b67", "320×240 · HDR (HLG) · H.264"),
+        ("pq.mp4", "smpte2084", "320×240 · 25 fps · HDR10 · H.264"),
+        (
+            "hlg.mp4",
+            "arib-std-b67",
+            "320×240 · 25 fps · HDR (HLG) · H.264",
+        ),
     ] {
         let more = format!("-x264-params transfer={how}:colorprim=bt2020:colormatrix=bt2020nc");
         let f = make(at(name), "320x240", 1, false, &more).unwrap();

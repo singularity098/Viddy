@@ -20,6 +20,8 @@ Files are named `Viddy-<version>-<platform>-<architecture>`:
 - **Linux** (`…-linux-x86_64.tar.gz`; glibc 2.35 or newer): unpack it and run
   `./viddy`. `./install.sh` adds the menu entry, the `viddy` command, the file
   types and their icons (`./install.sh --uninstall` takes them away again).
+  Keep the package's files together: `viddy` copied somewhere alone has no RIFE.
+  If your menu entry's program has gone, starting Viddy once by hand mends it.
   To make it the default in KDE Plasma 6: *System Settings › Default
   Applications › Video player*. That page leaves out the rarer types; this
   takes them as well:

@@ -1,7 +1,7 @@
 //! Fitting in on the desktop: which window system to use, the desktop entry
 //! that lets a Wayland compositor show Viddy's icon.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// The id the window gives the window manager (Wayland app id, X11
 /// WM_CLASS); desktop entries and taskbars match it to `viddy.desktop`.
@@ -57,6 +57,79 @@ pub fn data_home() -> Option<PathBuf> {
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
 }
 
+/// The program to start Viddy with.
+fn this_program() -> Option<PathBuf> {
+    // An AppImage is run through $APPIMAGE; the binary itself would be gone
+    // once it exits.
+    std::env::var_os("APPIMAGE")
+        .map(PathBuf::from)
+        .or_else(|| std::env::current_exe().ok())
+}
+
+/// A program as a desktop entry's `Exec` has it.
+fn quoted(program: &Path) -> String {
+    let mut out = String::from("\"");
+    for c in program.to_string_lossy().chars() {
+        match c {
+            // (Once for the quotes, and once more for the entry's strings.)
+            '\\' => out.push_str("\\\\\\\\"),
+            '"' | '`' | '$' => {
+                out.push_str("\\\\");
+                out.push(c);
+            }
+            '%' => out.push_str("%%"),
+            _ => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// The user's own menu entry may name a program that is gone (an unpacked
+/// package since deleted or moved), or only `viddy`, which file managers
+/// look for in fewer places than a terminal does: files would not open from
+/// there. It then gets the program that runs now. (One for everybody is
+/// left as it is.)
+pub fn mend_desktop_entry() {
+    if std::env::var_os("VIDDY_HOME").is_some() {
+        return;
+    }
+    let (Some(data), Some(exe)) = (data_home(), this_program()) else {
+        return;
+    };
+    let entry = data.join("applications/viddy.desktop");
+    let Ok(old) = std::fs::read_to_string(&entry) else {
+        return;
+    };
+    let Some(new) = mended(&old, &exe) else {
+        return;
+    };
+    match std::fs::write(&entry, new) {
+        Ok(()) => log::info!("{} starts {} now", entry.display(), exe.display()),
+        Err(e) => log::warn!("could not mend {}: {e}", entry.display()),
+    }
+}
+
+/// The entry with `exe` in place of a program that can't be found; `None`
+/// where there is nothing to mend.
+fn mended(entry: &str, exe: &Path) -> Option<String> {
+    let line = entry.lines().find(|l| l.starts_with("Exec="))?;
+    let command = &line["Exec=".len()..];
+    let (program, rest) = match command.strip_prefix('"') {
+        Some(c) => c.split_once('"')?,
+        None => command.split_at(command.find(' ').unwrap_or(command.len())),
+    };
+    // (With anything escaped in it, or another program before Viddy, it is
+    // not for us to judge.)
+    let path = Path::new(program);
+    if program.contains(['\\', '%']) || path.file_name()? != "viddy" {
+        return None;
+    }
+    let lost = program == "viddy" || (path.is_absolute() && !path.is_file());
+    let new = format!("Exec={}{rest}", quoted(exe));
+    (lost && new != line).then(|| entry.replacen(line, &new, 1))
+}
+
 /// On Wayland a window has no icon of its own: the compositor shows the one
 /// of the desktop entry matching its app id. When no `viddy.desktop` is
 /// installed (an AppImage, or `cargo run`), one is written to the user's
@@ -78,16 +151,11 @@ fn install_desktop_entry() {
     if installed {
         return;
     }
-    // An AppImage is run through $APPIMAGE; the binary itself would be gone
-    // once it exits.
-    let exe = std::env::var_os("APPIMAGE")
-        .map(PathBuf::from)
-        .or_else(|| std::env::current_exe().ok());
-    let Some(exe) = exe else { return };
+    let Some(exe) = this_program() else { return };
     let icon_dir = data_home.join("icons/hicolor/scalable/apps");
     let apps = data_home.join("applications");
     let entry = include_str!("../../../packaging/linux/viddy.desktop")
-        .replace("Exec=viddy %U", &format!("Exec=\"{}\" %U", exe.display()));
+        .replace("Exec=viddy %U", &format!("Exec={} %U", quoted(&exe)));
     let result = (|| -> std::io::Result<()> {
         std::fs::create_dir_all(&icon_dir)?;
         std::fs::write(
@@ -100,5 +168,43 @@ fn install_desktop_entry() {
     match result {
         Ok(()) => log::info!("installed {}", apps.join("viddy.desktop").display()),
         Err(e) => log::warn!("could not install a desktop entry: {e}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mends_only_what_is_lost() {
+        let d = tempfile::tempdir().unwrap();
+        let there = d.path().join("viddy");
+        std::fs::write(&there, "").unwrap();
+        let new = Path::new("/new place/viddy");
+        let entry = |exec: &str| format!("[Desktop Entry]\nExec={exec}\nIcon=viddy\n");
+        let good = entry("\"/new place/viddy\" %U");
+        for lost in ["viddy %U", "/gone/viddy %U", "\"/gone for good/viddy\" %U"] {
+            assert_eq!(mended(&entry(lost), new).as_ref(), Some(&good), "{lost}");
+        }
+        assert_eq!(
+            mended(&entry("viddy --fullscreen %U"), new),
+            Some(entry("\"/new place/viddy\" --fullscreen %U"))
+        );
+        // One that works, and what somebody made of it.
+        for fine in [
+            format!("\"{}\" %U", there.display()),
+            format!("{} %U", there.display()),
+            "env VIDDY_WAYLAND=1 viddy %U".into(),
+            "/gone/wrapper.sh %U".into(),
+        ] {
+            assert_eq!(mended(&entry(&fine), new), None, "{fine}");
+        }
+        assert_eq!(mended("Icon=viddy\n", new), None);
+    }
+
+    #[test]
+    fn quotes_programs() {
+        assert_eq!(quoted(Path::new("/a b/viddy")), "\"/a b/viddy\"");
+        assert_eq!(quoted(Path::new("/5%$/viddy")), "\"/5%%\\\\$/viddy\"");
     }
 }
