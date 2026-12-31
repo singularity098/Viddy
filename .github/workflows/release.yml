@@ -1,10 +1,11 @@
 name: Build and release
 
-# Builds one Linux package (x86_64 .tar.gz) on every push, kept as a
-# workflow artifact on the run's page. It also runs the tests and the Android
+# Builds the Linux packages (x86_64 .tar.gz), full and light, on every push, kept as
+# workflow artifacts on the run's page. It also runs the tests and the Android
 # build, then publishes: main to the "dev" pre-release, a v* tag as a release.
-# The package carries mpv, FFmpeg, RIFE and yt-dlp (packaging/build-native.sh),
-# so it does not depend on what the system has.
+# The full package carries mpv, FFmpeg, RIFE and yt-dlp (packaging/build-native.sh),
+# so it does not depend on what the system has. The light one carries only RIFE and uses
+# the system's of the rest; it is tried on Arch Linux, with the packages of the day.
 
 on:
   push:
@@ -74,21 +75,55 @@ jobs:
           fi
           name="Viddy-${version}-linux-x86_64"
           packaging/package-linux.sh "$name"
+          packaging/package-linux.sh "$name-light"
           echo "name=$name" >> "$GITHUB_OUTPUT"
       - name: Check the libraries it needs
         # Only libraries every Linux desktop has, or that come with it.
-        run: packaging/check-package.sh "dist/${{ steps.package.outputs.name }}"
+        run: |
+          packaging/check-package.sh "dist/${{ steps.package.outputs.name }}"
+          packaging/check-package.sh "dist/${{ steps.package.outputs.name }}-light"
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.package.outputs.name }}
           path: dist/${{ steps.package.outputs.name }}.tar.gz
           compression-level: 0
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.package.outputs.name }}-light
+          path: dist/${{ steps.package.outputs.name }}-light.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+
+  # The light package with a rolling distribution's mpv, FFmpeg and RIFE's Vulkan (in software).
+  light:
+    needs: build
+    runs-on: ubuntu-24.04
+    container: archlinux:latest
+    steps:
+      - name: The system's packages
+        run: |
+          pacman -Syu --noconfirm --needed base-devel git rust mpv ffmpeg yt-dlp quickjs-ng \
+            vulkan-icd-loader vulkan-swrast
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: arch
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Viddy-*-light
+          path: light
+          merge-multiple: true
+      - name: Test
+        run: |
+          tar -xzf light/Viddy-*-light.tar.gz -C light
+          export VIDDY_BUNDLE="$(echo "$PWD"/light/Viddy-*-light)" VIDDY_NEEDS_ALL=1
+          cargo test --locked -p viddy-core -p viddy-player
 
   # A passing main replaces the files of the rolling "dev" pre-release; a v* tag becomes a release.
   # It only publishes what was built above (.github/scripts/publish-release.sh).
   publish:
-    needs: [test, build, android]
+    needs: [test, build, light, android]
     if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     permissions:
@@ -104,7 +139,7 @@ jobs:
       - name: Gather
         run: |
           mkdir dist
-          cp artifacts/Viddy-*-linux-x86_64/*.tar.gz artifacts/Viddy-*.apk/*.apk dist/
+          cp artifacts/Viddy-*-linux-x86_64{,-light}/*.tar.gz artifacts/Viddy-*.apk/*.apk dist/
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -115,4 +150,5 @@ jobs:
           export APP_VERSION
           .github/scripts/publish-release.sh \
             "Linux (x86_64)=dist/*-linux-x86_64.tar.gz" \
+            "Linux, light (x86_64, uses the system's mpv, FFmpeg and yt-dlp)=dist/*-linux-x86_64-light.tar.gz" \
             "Android (arm64)=dist/*.apk"

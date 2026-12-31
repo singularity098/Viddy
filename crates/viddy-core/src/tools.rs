@@ -1,9 +1,10 @@
 //! Where the programs Viddy runs are: ffmpeg, ffprobe, yt-dlp and QuickJS.
 //!
-//! The Linux package carries them in `bin/` beside the program (and libraries
-//! in `lib/`); a build run from the source tree finds those of
-//! `packaging/build-native.sh`; failing that, whatever `PATH` has. On Android
-//! the app says where they are (`set`), as they come from its APK.
+//! The full Linux package carries them in `bin/` beside the program (and
+//! libraries in `lib/`); a build run from the source tree finds those of
+//! `packaging/build-native.sh`; failing that, whatever `PATH` has. The light
+//! package has only RIFE with it, and takes everything else from the system.
+//! On Android the app says where they are (`set`), as they come from its APK.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -57,7 +58,8 @@ pub fn get() -> Tools {
     t
 }
 
-/// The folder with `bin/`, `lib/` and `models/` in it.
+/// The folder with `bin/`, `lib/` and `models/` in it; the light package's
+/// has no `bin/`, and only RIFE in `lib/`.
 pub fn bundle_dir() -> Option<PathBuf> {
     static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
     DIR.get_or_init(|| {
@@ -72,10 +74,16 @@ pub fn bundle_dir() -> Option<PathBuf> {
         places.extend(here.ancestors().map(|a| a.join("build/native/linux")));
         places
             .into_iter()
-            .find(|p| p.join("lib/libmpv.so.2").is_file())
+            .find(|p| p.join("lib/libmpv.so.2").is_file() || p.join("lib/viddy_rife.so").is_file())
             .and_then(|p| p.canonicalize().ok())
     })
     .clone()
+}
+
+/// mpv, FFmpeg and yt-dlp are the system's, and kept up to date by it: this
+/// is the light package, or a build without `packaging/build-native.sh`.
+pub fn from_system() -> bool {
+    !bundle_dir().is_some_and(|b| b.join("lib/libmpv.so.2").is_file())
 }
 
 /// yt-dlp keeps up with the sites by updating often. The one in the package
@@ -131,8 +139,9 @@ fn find() -> Tools {
     Tools {
         ffmpeg: ff("ffmpeg"),
         ffprobe: ff("ffprobe"),
+        // (One fetched by the full package would hide the system's, and grow old.)
         ytdlp: Some(updated_ytdlp())
-            .filter(|p| is_program(p))
+            .filter(|p| !from_system() && is_program(p))
             .or_else(|| bundled("yt-dlp"))
             .or_else(|| in_path("yt-dlp"))
             .map(|program| Tool {

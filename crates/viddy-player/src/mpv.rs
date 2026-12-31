@@ -163,7 +163,9 @@ fn load() -> Result<Api> {
         #[cfg(not(target_os = "android"))]
         let mut lib = None;
         #[cfg(not(target_os = "android"))]
-        if let Some(b) = viddy_core::tools::bundle_dir() {
+        if let Some(b) =
+            viddy_core::tools::bundle_dir().filter(|_| !viddy_core::tools::from_system())
+        {
             let dir = b.join("lib");
             match load_bundled(&dir) {
                 Ok(l) => lib = Some(l),
@@ -174,7 +176,7 @@ fn load() -> Result<Api> {
             Some(l) => l,
             None => open("libmpv.so.2", false)
                 .or_else(|_| open("libmpv.so", false))
-                .context("libmpv was not found: install mpv, or use Viddy's package")?,
+                .context("libmpv was not found: install mpv, or use Viddy's full package")?,
         };
         let api = Api::from(&lib)?;
         let v = (api.client_api_version)();

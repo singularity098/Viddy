@@ -14,9 +14,12 @@ while read -r file; do
     echo "::error::$(basename "$file") needs $need, which may be missing on users' systems"
     bad=1
   done < <(readelf -d "$file" 2> /dev/null | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p')
-done < <(find "$dir/viddy" "$dir/lib" "$dir/bin" -type f)
+done < <(find "$dir" \( -path "$dir/viddy" -o -path "$dir/lib/*" -o -path "$dir/bin/*" \) -type f)
 [ "$bad" = 0 ] && echo "Every library is there."
 VIDDY_BUNDLE="$dir" "$dir/viddy" --version
-"$dir/bin/yt-dlp" --version
-LD_LIBRARY_PATH="$dir/lib" "$dir/bin/ffmpeg" -hide_banner -version | head -1
+# (The light package has no programs of its own.)
+if [ -d "$dir/bin" ]; then
+  "$dir/bin/yt-dlp" --version
+  LD_LIBRARY_PATH="$dir/lib" "$dir/bin/ffmpeg" -hide_banner -version | head -1
+fi
 exit "$bad"

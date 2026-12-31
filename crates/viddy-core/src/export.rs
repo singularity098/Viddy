@@ -407,6 +407,19 @@ pub fn gpu_filters_work() -> bool {
     })
 }
 
+/// Whether the system's FFmpeg can run the RIFE filter: not every one is built
+/// with frei0r. (Where the filter is, `FREI0R_PATH` says.)
+pub fn rife_works() -> bool {
+    tools::get().ffmpeg.is_some_and(|t| {
+        let mut c = t.command();
+        c.args(["-v", "error", "-nostdin", "-f", "lavfi", "-i"]);
+        c.args(["color=gray:s=64x64:d=0.04", "-vf"]);
+        c.arg("frei0r=filter_name=viddy_rife:filter_params=2|n");
+        c.args(["-frames:v", "1", "-f", "null", "-"]);
+        c.output().is_ok_and(|o| o.status.success())
+    })
+}
+
 /// What makes of Dolby Vision without a usual picture in it (profile 5, whose
 /// colours are its own) one that is HDR10: libplacebo, on the GPU.
 pub const DOLBY_VISION: &str = "libplacebo=format=yuv420p10:colorspace=bt2020nc:\

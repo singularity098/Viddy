@@ -27,7 +27,19 @@ pub fn run(opts: StartOptions) -> anyhow::Result<()> {
     desktop::select_backend(settings.native_wayland);
     let ui = MainWindow::new()?;
     icons::install(&ui);
-    let app = app::App::new(&ui, opts)?;
+    let app = match app::App::new(&ui, opts) {
+        Ok(a) => a,
+        Err(e) => {
+            // (Without the system's mpv, say.)
+            let p = Problem::new()?;
+            p.set_text(format!("{e:#}").into());
+            p.on_close(|| {
+                let _ = slint::quit_event_loop();
+            });
+            p.run()?;
+            return Err(e);
+        }
+    };
     video::install(&ui, &app);
     // Later starts hand their file to this window.
     let _listening = {

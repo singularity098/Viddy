@@ -3,6 +3,10 @@
 # target/release/viddy and build/native/linux (packaging/build-native.sh).
 #
 #   packaging/package-linux.sh Viddy-<version>-linux-x86_64
+#   packaging/package-linux.sh Viddy-<version>-linux-x86_64-light
+#
+# The light one (named so) carries only RIFE, which no system has: mpv, FFmpeg
+# and yt-dlp are then the system's.
 set -euo pipefail
 name="${1:?the name of the package}"
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -15,7 +19,15 @@ fi
 mkdir -p "$to"
 cp target/release/viddy "$to/"
 strip "$to/viddy"
-cp -r build/native/linux/{lib,bin,models} "$to/"
+native=build/native/linux
+if [[ "$name" == *-light ]]; then
+  mkdir "$to/lib"
+  cp "$native/lib/viddy_rife.so" "$to/lib/"
+  cp -r "$native/models" "$to/"
+else
+  cp -r "$native"/{lib,bin,models} "$to/"
+  chmod +x "$to"/bin/*
+fi
 cp README.md LICENSE licenses/GPL-3.0.txt assets/viddy-icon.svg \
   packaging/linux/{viddy.desktop,viddy-video.xml,install.sh} "$to/"
 # The icons, laid out as an icon theme: the app's, and one for each type of file.
@@ -38,6 +50,6 @@ for d in assets/icons/file-icons/png/*/; do
     cp "$f" "$theme/${size}x$size/mimetypes/viddy-${ext%%-*}.png"
   done
 done
-chmod +x "$to/viddy" "$to/install.sh" "$to"/bin/*
+chmod +x "$to/viddy" "$to/install.sh"
 tar -C dist -czf "dist/$name.tar.gz" "$name"
 ls -l "dist/$name.tar.gz"

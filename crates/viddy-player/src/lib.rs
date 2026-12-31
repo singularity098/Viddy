@@ -312,11 +312,8 @@ pub fn prepare() {
 /// What this machine can do. Looks for a GPU: takes a moment.
 #[cfg(not(target_os = "android"))]
 pub fn find_caps() -> (Caps, Option<String>) {
-    let gpu = if viddy_core::tools::bundle_dir().is_some() {
-        mpv::rife_gpu()
-    } else {
-        None
-    };
+    let gpu = mpv::rife_gpu()
+        .filter(|_| !viddy_core::tools::from_system() || viddy_core::export::rife_works());
     let caps = Caps {
         filters: true,
         rife: gpu.is_some(),

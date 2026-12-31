@@ -28,6 +28,8 @@ export global Prefs {
     // Its version, or what its update says.
     in property <string> ytdlp;
     in property <bool> ytdlp-busy;
+    // Viddy fetches newer ones itself (otherwise the system does).
+    in property <bool> ytdlp-updates: true;
     callback update-ytdlp;
     // Adds a video folder (typed, or the browser's).
     callback add-video-dir(string);
@@ -266,7 +268,7 @@ export component SettingsPanel inherits Rectangle {
                         SettingRow {
                             label: "yt-dlp";
                             detail: Prefs.ytdlp;
-                            BigButton { y: (parent.height - self.height) / 2; text: "Update"; enabled: !Prefs.ytdlp-busy; tip: "Sites change often: update when one stops working"; clicked => { root.interacted(); Prefs.update-ytdlp(); } }
+                            if Prefs.ytdlp-updates: BigButton { y: (parent.height - self.height) / 2; text: "Update"; enabled: !Prefs.ytdlp-busy; tip: "Sites change often: update when one stops working"; clicked => { root.interacted(); Prefs.update-ytdlp(); } }
                         }
                     }
 

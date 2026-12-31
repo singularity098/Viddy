@@ -1,0 +1,34 @@
+// What is shown instead of Viddy's window when it can't start: from a menu,
+// nobody sees what a program prints.
+
+import { Theme } from "theme.slint";
+import { BigButton } from "widgets.slint";
+
+export component Problem inherits Window {
+    in property <string> text;
+    callback close;
+
+    title: "Viddy";
+    background: Theme.surface;
+    default-font-family: "Jost";
+    preferred-width: 440px;
+    VerticalLayout {
+        padding: 24px;
+        spacing: 16px;
+        Text {
+            text: "Viddy can't start";
+            font-size: Theme.font * 1.4;
+            color: Theme.text;
+        }
+        Text {
+            text: root.text;
+            font-size: Theme.font;
+            color: Theme.text;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            alignment: end;
+            BigButton { text: "Close"; primary: true; clicked => { root.close(); } }
+        }
+    }
+}

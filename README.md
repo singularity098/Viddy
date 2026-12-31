@@ -28,9 +28,20 @@ Files are named `Viddy-<version>-<platform>-<architecture>`:
         application/vnd.rn-realmedia \
         $(grep -o 'video/[^;]*' ~/.local/share/applications/viddy.desktop)
 
+- **Linux, light** (`…-linux-x86_64-light.tar.gz`): the same Viddy at a fifth of
+  the size, with your system's mpv, FFmpeg and yt-dlp, which are updated with
+  the system. For distributions that keep their packages new. On Arch,
+  CachyOS and the like:
+
+      sudo pacman -S --needed mpv ffmpeg yt-dlp quickjs-ng
+
+  Then unpack it and run it or `./install.sh`, as above. RIFE is inside, as no
+  distribution has it. What else works is up to those packages: Viddy wants
+  mpv 0.42 or newer, and an FFmpeg with frei0r (for RIFE) and libplacebo (for
+  exporting Dolby Vision profile 5).
 - **Android** 8 or newer (`…-android-arm64.apk`).
 
-mpv, FFmpeg and yt-dlp are inside both packages.
+mpv, FFmpeg and yt-dlp are inside the other two.
 
 ## What it does
 
@@ -135,7 +146,8 @@ Leave Viddy while a video plays, and it goes on in a small window
 
 yt-dlp finds them, on some thousand sites; YouTube also needs a JavaScript
 engine, so QuickJS comes along. Sites change often: when one stops working,
-*Settings › yt-dlp › Update* fetches the newest.
+*Settings › yt-dlp › Update* fetches the newest. (The light version has no such
+button: its yt-dlp is the system's, and comes with the system's updates.)
 
 **Seeking works** while streaming: Viddy asks yt-dlp only for the addresses of
 the streams, and the player reads those itself, from any point. Live streams
@@ -207,6 +219,7 @@ The desktop and Android versions do the same, except:
 | ArtCNN | yes | no | it is made of compute shaders, which can't draw pictures in the OpenGL ES of phones; FSRCNNX and Anime4K do much the same |
 | Discs | yes | no | phones have no disc drives |
 | Exporting Dolby Vision profile 5 | with Vulkan | no | the FFmpeg there can't convert its colours |
+| A light version | yes | no | Android has no mpv, FFmpeg or yt-dlp of its own, and apps can't use each other's |
 | Icons for file types | yes | no | an Android app can only offer to open files, not give them icons |
 | The icon in the theme's colours | window, taskbar, and the menu if installed for you alone | launcher; it changes once Viddy is out of sight | |
 | Controls while playing | below the video, hidden in fullscreen | hidden until a tap | a phone's screen is small |
@@ -245,7 +258,8 @@ Desktop, on Ubuntu (see `.github/workflows/release.yml` for the packages needed)
     cargo run --release -p viddy
 
 Without the first step the system's libmpv, FFmpeg and yt-dlp are used, and
-there is no RIFE.
+there is no RIFE. `packaging/package-linux.sh` makes the packages, the light one
+if the name it is given ends in `-light`.
 
 Android, with the SDK, the NDK, `cargo-ndk`, Gradle, and make (one small part of
 FFmpeg is built as well, `android/build-avfilter.sh`):

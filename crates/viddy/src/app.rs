@@ -724,6 +724,9 @@ impl App {
             let v = viddy_core::tools::ytdlp_version();
             with_app(move |a| {
                 a.ytdlp = match v {
+                    Some(v) if viddy_core::tools::from_system() => {
+                        format!("Version {v}, your system's: it is updated with your system")
+                    }
                     Some(v) => format!("Version {v}"),
                     None => "Not found: online videos need it".into(),
                 };
@@ -1128,6 +1131,7 @@ impl App {
         p.set_theme(ui.global::<Theme>().get_index());
         p.set_download_dir(ss(tilde(&s.save_dir(&s.download_dir))));
         p.set_ytdlp(ss(&self.ytdlp));
+        p.set_ytdlp_updates(!viddy_core::tools::from_system());
         let gpu = match self.session.gpu() {
             Some(g) => format!("\nRIFE on: {g}"),
             None => String::new(),

@@ -1016,8 +1016,12 @@ impl Session {
                     Interpolation::Rife if !self.caps.rife => {
                         detail = if cfg!(target_os = "android") {
                             "On the desktop only, so far.".into()
-                        } else {
+                        } else if viddy_core::tools::bundle_dir().is_none() {
                             "Needs a graphics card with Vulkan, and Viddy's package.".into()
+                        } else if viddy_core::tools::from_system() {
+                            "Needs a graphics card with Vulkan, and an FFmpeg with frei0r.".into()
+                        } else {
+                            "Needs a graphics card with Vulkan.".into()
                         };
                         enabled = false;
                     }

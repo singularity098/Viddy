@@ -49,11 +49,26 @@ fi
 
 clear_app
 mkdir -p "$app" "$prefix/bin" "$share/mime/packages" "$share/applications" "$share/icons"
-cp -r "$here/viddy" "$here/lib" "$here/bin" "$here/models" "$here/LICENSE" "$here/GPL-3.0.txt" "$here/README.md" "$app/"
+cp -r "$here/viddy" "$here/lib" "$here/models" "$here/LICENSE" "$here/GPL-3.0.txt" "$here/README.md" "$app/"
+# (The light package has no programs of its own.)
+if [ -d "$here/bin" ]; then cp -r "$here/bin" "$app/"; fi
 ln -sf "$app/viddy" "$prefix/bin/viddy"
 cp "$here/viddy-video.xml" "$share/mime/packages/"
 cp -r "$here/icons/." "$share/icons/"
 # (With its whole path: ~/.local/bin is not in every menu's PATH.)
 sed "s|^Exec=viddy|Exec=\"$app/viddy\"|" "$here/viddy.desktop" > "$share/applications/viddy.desktop"
 refresh
+if [ ! -d "$here/bin" ]; then
+  missing=""
+  # (ldconfig is not in every user's PATH.)
+  PATH="$PATH:/usr/sbin:/sbin" ldconfig -p 2>/dev/null | grep -q 'libmpv\.so\.2' || missing="$missing mpv"
+  for p in ffmpeg yt-dlp; do
+    command -v "$p" >/dev/null || missing="$missing $p"
+  done
+  command -v qjs >/dev/null || command -v deno >/dev/null || missing="$missing quickjs-ng"
+  if [ -n "$missing" ]; then
+    echo "This is the light Viddy, which uses your system's programs. Still to be installed:$missing"
+    if command -v pacman >/dev/null; then echo "  sudo pacman -S --needed$missing"; fi
+  fi
+fi
 echo "Installed into $prefix. Start it from the menu, or with: $prefix/bin/viddy"
