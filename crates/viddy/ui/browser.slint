@@ -1,0 +1,425 @@
+// The file browser: the left sidebar. Opening a file plays it.
+import { Fling } from "fling.slint";
+import { Theme } from "theme.slint";
+import { IconButton, TextField, MenuItem, Chip } from "widgets.slint";
+import { Icon, Icons } from "icons.slint";
+import { FileItem, Crumb, VideoDir } from "types.slint";
+import { ListView } from "scrollview.slint";
+
+export global Browser {
+    in property <[FileItem]> items;
+    in property <string> path;
+    in property <string> title;
+    // Each level of the path, clickable ("~" for the home folder).
+    in property <[Crumb]> crumbs;
+    in property <bool> can-back;
+    in property <bool> can-forward;
+    in property <bool> can-up;
+    in property <bool> show-all;
+    // A single click opens an entry (else a double-click does).
+    in property <bool> single-click;
+    // "12 folders · 40 files" or an error.
+    in property <string> status;
+    in property <bool> status-error;
+    in-out property <int> selected: -1;
+    in-out property <string> filter;
+    // The search below the folder: its words, whether it is still looking,
+    // and whether the list shows its results (not the folder).
+    in-out property <string> search;
+    in property <bool> searching;
+    in property <bool> in-results;
+    // Bumped by Rust when the folder changes, to scroll back to the top.
+    in property <int> folder-serial;
+    callback activate(int);
+    callback export(int);
+    callback back;
+    callback forward;
+    callback up;
+    callback refresh;
+    callback home;
+    callback go(string);
+    callback set-filter(string);
+    callback set-search(string);
+    callback toggle-show-all;
+    // The video folders (set in Settings).
+    in property <[VideoDir]> dirs;
+}
+
+component FileRow inherits Rectangle {
+    in property <FileItem> item;
+    in property <bool> picked;
+    callback select;
+    callback activate;
+    callback menu(length, length);
+    height: 38px;
+    border-radius: 8px;
+    background: root.picked ? #ffffff1c : touch.has-hover ? #ffffff0d : transparent;
+
+    property <bool> dim: root.item.kind == 4;
+    if root.item.playing: Rectangle {
+        x: 0;
+        y: 8px;
+        width: 3px;
+        height: parent.height - 16px;
+        border-radius: 1.5px;
+        background: Theme.paint;
+    }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 16px;
+        spacing: 10px;
+        Icon {
+            y: (parent.height - self.height) / 2;
+            width: 20px;
+            height: 20px;
+            line: root.item.kind == 0 ? Icons.folder-line : root.item.kind == 1 ? Icons.film-line
+                : root.item.kind == 2 ? Icons.note-line : root.item.kind == 3 ? Icons.subs-line : Icons.file-line;
+            solid: root.item.kind == 2 ? Icons.note-solid : "";
+            weight: 1.6;
+            tint: root.item.playing ? Theme.paint : root.item.kind == 0 ? Theme.paint-a
+                : root.item.kind == 1 ? Theme.paint-b : root.dim ? Theme.text-faint : Theme.text-dim;
+        }
+        // The name and its extension, side by side with no gap.
+        HorizontalLayout {
+            spacing: 0;
+            horizontal-stretch: 1;
+            Text {
+                text: root.item.stem;
+                color: root.item.playing ? Theme.paint-a : root.dim ? Theme.text-dim : Theme.text;
+                font-size: Theme.font-small + 1px;
+                font-weight: root.item.playing ? Theme.regular : Theme.light;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+                max-width: self.preferred-width;
+            }
+            if root.item.ext != "": Text {
+                text: root.item.ext;
+                color: Theme.text-faint;
+                font-size: Theme.font-small + 1px;
+                vertical-alignment: center;
+                horizontal-stretch: 0;
+            }
+            Rectangle { horizontal-stretch: 1; min-width: 0; }
+        }
+        if root.item.detail != "": Text {
+            text: root.item.detail;
+            color: Theme.text-faint;
+            font-size: Theme.font-small;
+            font-weight: Theme.regular;
+            vertical-alignment: center;
+            horizontal-stretch: 0;
+            overflow: elide;
+            max-width: min(self.preferred-width, root.width * 0.45);
+        }
+    }
+    touch := TouchArea {
+        clicked => {
+            root.select();
+            if Theme.finger || Browser.single-click { root.activate(); }
+        }
+        double-clicked => {
+            if !(Theme.finger || Browser.single-click) { root.activate(); }
+        }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.right {
+                root.select();
+                root.menu(self.mouse-x, self.mouse-y);
+            }
+        }
+    }
+}
+
+export component BrowserPanel inherits Rectangle {
+    callback close;
+    callback interacted;
+    // The player's keys work here too.
+    callback other-key(KeyEvent) -> EventResult;
+    background: Theme.popup;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    // Clicks on the panel's empty parts stay in the panel (they would
+    // otherwise reach the dimmed area behind it, which closes it).
+    TouchArea {
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down { root.interacted(); }
+        }
+    }
+
+    property <string> path: Browser.path;
+    changed path => { path-field.text = Browser.path; root.editing-path = false; }
+    // The path bar shows clickable levels; clicking beside them edits it.
+    property <bool> editing-path;
+    property <bool> path-focused: path-field.has-focus;
+    changed path-focused => {
+        if !self.path-focused { root.editing-path = false; path-field.text = Browser.path; }
+    }
+    property <int> serial: Browser.folder-serial;
+    // Another folder: to its top, or to the entry to show.
+    changed serial => {
+        list.viewport-y = -max(0, min(Browser.selected - 2, Browser.items.length - floor(list.visible-height / 38px))) * 38px;
+    }
+    property <length> menu-x;
+    property <length> menu-y;
+
+    public function focus-list() { keys.focus(); }
+    public function focus-search() { search-field.focus-input(); search-field.select-all(); }
+
+    function move(d: int) {
+        if Browser.items.length == 0 { return; }
+        Browser.selected = max(0, min(Browser.items.length - 1, Browser.selected + d));
+        // Keep the selection in view.
+        if Browser.selected * 38px < -list.viewport-y {
+            list.viewport-y = -Browser.selected * 38px;
+        }
+        if (Browser.selected + 1) * 38px > -list.viewport-y + list.visible-height {
+            list.viewport-y = -((Browser.selected + 1) * 38px - list.visible-height);
+        }
+    }
+    function to-list() {
+        if Browser.selected < 0 && Browser.items.length > 0 { Browser.selected = 0; }
+        keys.focus();
+    }
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.UpArrow { root.move(-1); return accept; }
+            if e.text == Key.DownArrow { root.move(1); return accept; }
+            if e.text == Key.PageUp { root.move(-10); return accept; }
+            if e.text == Key.PageDown { root.move(10); return accept; }
+            if e.text == Key.Home { root.move(-Browser.items.length); return accept; }
+            if e.text == Key.End { root.move(Browser.items.length); return accept; }
+            if e.text == Key.Return && Browser.selected >= 0 { Browser.activate(Browser.selected); return accept; }
+            if e.text == Key.Backspace { Browser.up(); return accept; }
+            if e.modifiers.alt && e.text == Key.LeftArrow { Browser.back(); return accept; }
+            if e.modifiers.alt && e.text == Key.RightArrow { Browser.forward(); return accept; }
+            if e.text == Key.F5 { Browser.refresh(); return accept; }
+            if e.modifiers.control && (e.text == "f" || e.text == "F") { root.focus-search(); return accept; }
+            if e.text == Key.Escape { root.close(); return accept; }
+            root.other-key(e)
+        }
+
+        VerticalLayout {
+            padding: 12px;
+            padding-top: 10px;
+            spacing: 8px;
+
+            HorizontalLayout {
+                spacing: 8px;
+                Icon {
+                    y: (parent.height - self.height) / 2;
+                    width: 22px;
+                    height: 22px;
+                    line: Icons.folder-line;
+                    weight: 1.6;
+                    tint: Theme.paint;
+                }
+                Text {
+                    text: Browser.title;
+                    font-size: Theme.font-large;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                IconButton {
+                    icon: Icons.chevron-left;
+                    tip: "Close the file browser (Esc)";
+                    clicked => { root.close(); }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 2px;
+                IconButton { icon: Icons.back-line; enabled: Browser.can-back; tip: "Back (Alt+Left)"; clicked => { root.interacted(); Browser.back(); } }
+                IconButton { icon: Icons.forward-line; enabled: Browser.can-forward; tip: "Forward (Alt+Right)"; clicked => { root.interacted(); Browser.forward(); } }
+                IconButton { icon: Icons.up-line; enabled: Browser.can-up; tip: "Up one level (Backspace)"; clicked => { root.interacted(); Browser.up(); } }
+                IconButton { icon: Icons.refresh-line; tip: "Refresh (F5)"; clicked => { root.interacted(); Browser.refresh(); } }
+                IconButton { icon: Icons.home-line; tip: "Home: the main video folder (set in Settings)"; clicked => { root.interacted(); Browser.home(); } }
+                Rectangle { horizontal-stretch: 1; }
+                IconButton {
+                    icon: Icons.eye-line;
+                    icon-solid: Browser.show-all ? Icons.eye-solid : "";
+                    active: Browser.show-all;
+                    tip: Browser.show-all ? "Showing every file: show only folders, video and music" : "Show every file, not only folders, video and music";
+                    clicked => { root.interacted(); Browser.toggle-show-all(); }
+                }
+            }
+
+            // The video folders, one tap apart; they scroll sideways (with
+            // the mouse wheel over them too).
+            if Browser.dirs.length > 1: TouchArea {
+                height: 32px;
+                scroll-event(e) => {
+                    let d = e.delta-y != 0 ? e.delta-y : e.delta-x;
+                    pills.viewport-x = max(min(0px, pills.width - pills.viewport-width), min(0px, pills.viewport-x + d));
+                    return accept;
+                }
+                pills := Flickable {
+                    viewport-width: max(self.width, pill-row.preferred-width);
+                    pill-row := HorizontalLayout {
+                        alignment: start;
+                        spacing: 6px;
+                        for d in Browser.dirs: Chip {
+                            height: 32px;
+                            border-radius: 16px;
+                            text: d.label;
+                            icon: d.home ? Icons.home-line : "";
+                            tip: d.path;
+                            selected: d.current;
+                            clicked => { root.interacted(); Browser.go(d.path); keys.focus(); }
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                height: 38px;
+                path-field := TextField {
+                    visible: root.editing-path;
+                    placeholder: "Path";
+                    clearable: false;
+                    accepted(t) => { root.interacted(); Browser.go(t); root.editing-path = false; keys.focus(); }
+                    escape => { self.text = Browser.path; root.editing-path = false; keys.focus(); }
+                }
+                if !root.editing-path: Rectangle {
+                    border-radius: 10px;
+                    background: Theme.surface-2;
+                    border-width: 1px;
+                    border-color: crumb-touch.has-hover ? Theme.border-hover : Theme.border-strong;
+                    clip: true;
+                    // Beside the levels: edit the path as text.
+                    crumb-touch := TouchArea {
+                        mouse-cursor: MouseCursor.text;
+                        clicked => {
+                            root.interacted();
+                            root.editing-path = true;
+                            path-field.focus-input();
+                            path-field.select-all();
+                        }
+                    }
+                    Flickable {
+                        x: 6px;
+                        width: parent.width - 12px;
+                        viewport-width: max(self.width, crumb-row.preferred-width);
+                        // The deepest levels stay in view (again in the
+                        // next folder, once dragged aside).
+                        property <length> deepest: min(0px, self.width - crumb-row.preferred-width);
+                        viewport-x: self.deepest;
+                        changed deepest => { self.viewport-x = self.deepest; }
+                        crumb-row := HorizontalLayout {
+                            spacing: 0;
+                            alignment: start;
+                            for c[i] in Browser.crumbs: HorizontalLayout {
+                                spacing: 0;
+                                if c.sep: Text {
+                                    text: "/";
+                                    color: Theme.text-faint;
+                                    font-size: Theme.font-small + 1px;
+                                    vertical-alignment: center;
+                                }
+                                Rectangle {
+                                    width: label.preferred-width + 10px;
+                                    border-radius: 6px;
+                                    background: t.pressed ? Theme.pressed : t.has-hover ? #ffffff14 : transparent;
+                                    label := Text {
+                                        text: c.label;
+                                        color: i == Browser.crumbs.length - 1 ? Theme.text : t.has-hover ? Theme.paint-a : Theme.text-dim;
+                                        font-size: Theme.font-small + 1px;
+                                        font-weight: i == Browser.crumbs.length - 1 ? Theme.regular : Theme.light;
+                                        vertical-alignment: center;
+                                        horizontal-alignment: center;
+                                    }
+                                    t := TouchArea {
+                                        mouse-cursor: MouseCursor.pointer;
+                                        clicked => { root.interacted(); Browser.go(c.path); keys.focus(); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            TextField {
+                icon: Icons.filter-line;
+                placeholder: "Filter";
+                text <=> Browser.filter;
+                edited(t) => { root.interacted(); Browser.set-filter(t); }
+                escape => {
+                    if self.text != "" { self.text = ""; Browser.set-filter(""); } else { keys.focus(); }
+                }
+                accepted => { root.to-list(); }
+                down => { root.to-list(); }
+            }
+            // Looks through every folder below this one as you type; the
+            // filter then narrows what it found.
+            search-field := TextField {
+                icon: Icons.search-line;
+                placeholder: "Search below this folder (Ctrl+F)";
+                text <=> Browser.search;
+                edited(t) => { root.interacted(); Browser.set-search(t); }
+                escape => {
+                    if self.text != "" { self.text = ""; Browser.set-search(""); } else { keys.focus(); }
+                }
+                accepted => { root.to-list(); }
+                down => { root.to-list(); }
+            }
+
+            Rectangle {
+                vertical-stretch: 1;
+                Fling {
+                    offset <=> list.viewport-y;
+                    range: list.viewport-height - list.visible-height;
+                    list := ListView {
+                        for item[i] in Browser.items: FileRow {
+                            item: item;
+                            picked: i == Browser.selected;
+                            select => { root.interacted(); Browser.selected = i; keys.focus(); }
+                            activate => { Browser.activate(i); }
+                            menu(x, y) => {
+                                root.menu-x = list.absolute-position.x - root.absolute-position.x + list.viewport-x + x;
+                                root.menu-y = list.absolute-position.y - root.absolute-position.y + list.viewport-y + i * 38px + y;
+                                file-menu.show();
+                            }
+                        }
+                    }
+                }
+                if Browser.items.length == 0: Text {
+                    text: Browser.in-results ? (Browser.searching ? "Searching…" : "Nothing found below this folder")
+                        : Browser.filter != "" ? "Nothing matches \"" + Browser.filter + "\"" : Browser.status-error ? "" : "Nothing to play here";
+                    color: Theme.text-faint;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            Text {
+                text: Browser.status;
+                color: Browser.status-error ? Theme.danger.brighter(30%) : Theme.text-faint;
+                font-size: Theme.font-small;
+                font-weight: Theme.regular;
+                overflow: elide;
+            }
+        }
+    }
+
+    file-menu := PopupWindow {
+        x: min(root.menu-x, root.width - 210px);
+        y: root.menu-y;
+        width: 200px;
+        Rectangle {
+            background: Theme.popup;
+            border-radius: 10px;
+            border-width: 1px;
+            border-color: Theme.border-strong;
+            drop-shadow-blur: 16px;
+            drop-shadow-color: #000000a0;
+            VerticalLayout {
+                padding: 6px;
+                MenuItem { text: "Open"; clicked => { file-menu.close(); Browser.activate(Browser.selected); } }
+                MenuItem { text: "Open and export…"; clicked => { file-menu.close(); Browser.export(Browser.selected); } }
+            }
+        }
+    }
+}

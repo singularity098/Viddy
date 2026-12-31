@@ -1,0 +1,60 @@
+// Data handed to the UI from Rust.
+
+// One row of the file browser.
+export struct FileItem {
+    // The name without its extension, and the extension (drawn dimmer).
+    stem: string,
+    ext: string,
+    // 0 folder, 1 video, 2 sound, 3 subtitles, 4 any other file.
+    kind: int,
+    // Right-aligned detail (a file's size, the folder of a result).
+    detail: string,
+    playing: bool,
+}
+
+// One level of the folder shown, in the browser's path bar.
+export struct Crumb {
+    label: string,
+    path: string,
+    // Drawn after a "/".
+    sep: bool,
+}
+
+// One of the video folders.
+export struct VideoDir {
+    label: string,
+    path: string,
+    home: bool,
+    // The file browser is in this folder now.
+    current: bool,
+}
+
+// A slider of the enhancements.
+export struct Effect {
+    id: string,
+    label: string,
+    // 0..1 along the slider, where its rest is, and how it reads.
+    value: float,
+    rest: float,
+    text: string,
+    // Not where it rests.
+    on: bool,
+}
+
+// A choice with a word on what it is.
+export struct Choice {
+    label: string,
+    detail: string,
+    enabled: bool,
+}
+
+// A download or an export under way (or just over).
+export struct JobRow {
+    id: int,
+    title: string,
+    text: string,
+    // 0..1; below 0 when not known.
+    fraction: float,
+    // 0 under way, 1 done, 2 failed.
+    state: int,
+}

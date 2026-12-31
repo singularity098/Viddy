@@ -1,0 +1,265 @@
+//! Viddy's settings, kept as JSON in the user's config folder (`VIDDY_HOME`,
+//! or `set_home`, overrides where).
+
+use crate::enhance::Enhancements;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// Where the file browser starts, and the other folders it offers.
+    pub video_dirs: Vec<PathBuf>,
+    /// Which of them is home.
+    pub home: usize,
+    /// List every file, not only what plays.
+    pub show_all_files: bool,
+    /// A single click opens a file in the browser (else a double-click).
+    pub single_click: bool,
+    /// The browser comes in when the mouse rests on the left edge.
+    pub hover_opens_browser: bool,
+    pub browser_width: f32,
+    /// 0..1.
+    pub volume: f32,
+    pub muted: bool,
+    pub theme: String,
+    pub fullscreen: bool,
+    pub window_width: u32,
+    pub window_height: u32,
+    pub maximized: bool,
+    pub window_x: Option<i32>,
+    pub window_y: Option<i32>,
+    pub zoom: f32,
+    /// Run as a native Wayland window rather than through XWayland.
+    pub native_wayland: bool,
+    /// Opening a file with Viddy plays it in the window already open.
+    pub single_instance: bool,
+    /// Go on where a video was left.
+    pub resume: bool,
+    pub repeat: bool,
+    /// Close Viddy when the video ends.
+    pub close_at_end: bool,
+    pub hardware_decoding: bool,
+    pub subtitle_size: f32,
+    pub enhancements: Enhancements,
+    pub download_dir: Option<PathBuf>,
+    pub export_dir: Option<PathBuf>,
+    /// (Whether to take Firefox's cookies is not kept on purpose: it is
+    /// asked for each address.)
+    pub recent_urls: Vec<String>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        let video = directories::UserDirs::new().map(|u| {
+            let named = u.video_dir().map(PathBuf::from);
+            named
+                .or_else(|| Some(u.home_dir().join("Videos")))
+                .filter(|d| d.is_dir())
+                .unwrap_or_else(|| u.home_dir().into())
+        });
+        Settings {
+            video_dirs: video.into_iter().collect(),
+            home: 0,
+            show_all_files: false,
+            single_click: true,
+            hover_opens_browser: true,
+            browser_width: 480.0,
+            volume: 0.8,
+            muted: false,
+            theme: "Iris".into(),
+            fullscreen: false,
+            window_width: 1280,
+            window_height: 800,
+            maximized: false,
+            window_x: None,
+            window_y: None,
+            zoom: 1.0,
+            native_wayland: false,
+            single_instance: true,
+            resume: true,
+            repeat: false,
+            close_at_end: false,
+            hardware_decoding: true,
+            subtitle_size: 1.0,
+            enhancements: Enhancements::default(),
+            download_dir: None,
+            export_dir: None,
+            recent_urls: Vec::new(),
+        }
+    }
+}
+
+static HOME: OnceLock<PathBuf> = OnceLock::new();
+
+/// Keeps everything below this folder (Android's app folder).
+pub fn set_home(dir: &Path) {
+    let _ = HOME.set(dir.to_path_buf());
+}
+
+fn dir(name: &str, or: fn(&directories::ProjectDirs) -> &Path) -> PathBuf {
+    if let Some(h) = HOME
+        .get()
+        .cloned()
+        .or_else(|| std::env::var_os("VIDDY_HOME").map(PathBuf::from))
+    {
+        return h.join(name);
+    }
+    directories::ProjectDirs::from("", "", "viddy")
+        .map(|d| or(&d).to_path_buf())
+        .unwrap_or_else(|| std::env::temp_dir().join("viddy").join(name))
+}
+
+pub fn config_dir() -> PathBuf {
+    dir("config", |d| d.config_dir())
+}
+pub fn data_dir() -> PathBuf {
+    dir("data", |d| d.data_dir())
+}
+/// Made if it isn't there.
+pub fn cache_dir() -> PathBuf {
+    let d = dir("cache", |d| d.cache_dir());
+    let _ = std::fs::create_dir_all(&d);
+    d
+}
+
+impl Settings {
+    pub fn path() -> PathBuf {
+        config_dir().join("settings.json")
+    }
+
+    pub fn load() -> Settings {
+        let mut s: Settings = match std::fs::read_to_string(Settings::path()) {
+            Ok(t) => serde_json::from_str(&t).unwrap_or_else(|e| {
+                log::warn!("the settings can't be read ({e}): starting anew");
+                Settings::default()
+            }),
+            Err(_) => Settings::default(),
+        };
+        s.volume = if s.volume.is_finite() {
+            s.volume.clamp(0.0, 1.0)
+        } else {
+            0.8
+        };
+        s.home = s.home.min(s.video_dirs.len().saturating_sub(1));
+        s.window_width = s.window_width.clamp(300, 16_384);
+        s.window_height = s.window_height.clamp(200, 16_384);
+        s
+    }
+
+    pub fn save(&self) -> std::io::Result<()> {
+        write_whole(&Settings::path(), &serde_json::to_vec_pretty(self)?)
+    }
+
+    pub fn home_dir(&self) -> PathBuf {
+        self.video_dirs
+            .get(self.home)
+            .filter(|d| d.is_dir())
+            .cloned()
+            .or_else(|| directories::UserDirs::new().map(|u| u.home_dir().into()))
+            .unwrap_or_else(|| "/".into())
+    }
+
+    /// Where downloads (or exports) go when nothing else was chosen.
+    pub fn save_dir(&self, chosen: &Option<PathBuf>) -> PathBuf {
+        chosen
+            .clone()
+            .filter(|d| d.is_dir())
+            .unwrap_or_else(|| self.home_dir())
+    }
+
+    pub fn remember_url(&mut self, url: &str) {
+        self.recent_urls.retain(|u| u != url);
+        self.recent_urls.insert(0, url.to_string());
+        self.recent_urls.truncate(12);
+    }
+}
+
+/// Written beside and moved into place, so a crash leaves the old one.
+fn write_whole(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    if let Some(d) = path.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, data)?;
+    std::fs::rename(&tmp, path)
+}
+
+/// Where each video was left: the last few hundred, newest first.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Resume(Vec<(String, f64)>);
+
+impl Resume {
+    fn path() -> PathBuf {
+        data_dir().join("resume.json")
+    }
+    pub fn load() -> Resume {
+        std::fs::read_to_string(Resume::path())
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default()
+    }
+    pub fn save(&self) -> std::io::Result<()> {
+        write_whole(&Resume::path(), &serde_json::to_vec(self)?)
+    }
+    /// Notes the place, or forgets it near either end.
+    pub fn note(&mut self, id: &str, at: f64, duration: f64) {
+        self.0.retain(|(i, _)| i != id);
+        if duration > 120.0 && at > 20.0 && at < duration * 0.96 {
+            self.0.insert(0, (id.to_string(), at));
+            self.0.truncate(400);
+        }
+    }
+    pub fn at(&self, id: &str) -> Option<f64> {
+        self.0.iter().find(|(i, _)| i == id).map(|(_, t)| *t)
+    }
+}
+
+/// "1.25×".
+pub fn speed_label(v: f64) -> String {
+    let s = format!("{v:.2}");
+    format!("{}×", s.trim_end_matches('0').trim_end_matches('.'))
+}
+
+/// "+2", "−3", "±0".
+pub fn pitch_label(v: i32) -> String {
+    match v {
+        0 => "±0".into(),
+        v if v > 0 => format!("+{v}"),
+        v => format!("−{}", -v),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_and_broken_settings_load() {
+        let s: Settings = serde_json::from_str(r#"{"volume":0.5,"gone":1}"#).unwrap();
+        assert_eq!(s.volume, 0.5);
+        assert_eq!(s.theme, "Iris");
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back, s);
+    }
+
+    #[test]
+    fn resumes_only_in_the_middle() {
+        let mut r = Resume::default();
+        r.note("a", 300.0, 1000.0);
+        assert_eq!(r.at("a"), Some(300.0));
+        r.note("a", 990.0, 1000.0);
+        assert_eq!(r.at("a"), None);
+        r.note("clip", 30.0, 60.0);
+        assert_eq!(r.at("clip"), None);
+    }
+
+    #[test]
+    fn labels() {
+        assert_eq!(speed_label(1.0), "1×");
+        assert_eq!(speed_label(1.25), "1.25×");
+        assert_eq!(speed_label(0.5), "0.5×");
+        assert_eq!(pitch_label(-3), "−3");
+    }
+}

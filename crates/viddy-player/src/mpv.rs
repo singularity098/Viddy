@@ -1,0 +1,213 @@
+//! The little of libmpv's C interface that is used, loaded while running:
+//! from the package, or the system's.
+
+#![allow(non_camel_case_types)]
+
+use anyhow::{Context, Result};
+use std::ffi::{c_char, c_int, c_ulong, c_void, CStr, CString};
+#[cfg(not(target_os = "android"))]
+use std::path::Path;
+use std::sync::OnceLock;
+
+pub type Handle = *mut c_void;
+pub type RenderCtx = *mut c_void;
+
+pub const FORMAT_STRING: c_int = 1;
+#[cfg(target_os = "android")]
+pub const FORMAT_INT64: c_int = 4;
+
+pub const EVENT_SHUTDOWN: c_int = 1;
+pub const EVENT_LOG_MESSAGE: c_int = 2;
+pub const EVENT_COMMAND_REPLY: c_int = 5;
+pub const EVENT_SET_PROPERTY_REPLY: c_int = 4;
+pub const EVENT_END_FILE: c_int = 7;
+pub const EVENT_FILE_LOADED: c_int = 8;
+pub const EVENT_PROPERTY_CHANGE: c_int = 22;
+
+#[repr(C)]
+pub struct Event {
+    pub id: c_int,
+    pub error: c_int,
+    pub userdata: u64,
+    pub data: *mut c_void,
+}
+#[repr(C)]
+pub struct EventProperty {
+    pub name: *const c_char,
+    pub format: c_int,
+    pub data: *mut c_void,
+}
+#[repr(C)]
+pub struct EventEndFile {
+    pub reason: c_int,
+    pub error: c_int,
+}
+#[repr(C)]
+pub struct EventLog {
+    pub prefix: *const c_char,
+    pub level: *const c_char,
+    pub text: *const c_char,
+    pub log_level: c_int,
+}
+
+#[repr(C)]
+pub struct RenderParam {
+    pub kind: c_int,
+    pub data: *mut c_void,
+}
+pub const PARAM_API_TYPE: c_int = 1;
+pub const PARAM_GL_INIT: c_int = 2;
+pub const PARAM_GL_FBO: c_int = 3;
+pub const PARAM_FLIP_Y: c_int = 4;
+pub const PARAM_BLOCK: c_int = 12;
+pub const PARAM_DRM: c_int = 16;
+#[repr(C)]
+pub struct GlInit {
+    pub get_proc_address: extern "C" fn(*mut c_void, *const c_char) -> *mut c_void,
+    pub ctx: *mut c_void,
+}
+#[repr(C)]
+pub struct GlFbo {
+    pub fbo: c_int,
+    pub w: c_int,
+    pub h: c_int,
+    pub internal_format: c_int,
+}
+#[repr(C)]
+pub struct DrmParams {
+    pub fd: c_int,
+    pub crtc_id: c_int,
+    pub connector_id: c_int,
+    pub request: *mut *mut c_void,
+    pub render_fd: c_int,
+}
+
+type Callback = Option<extern "C" fn(*mut c_void)>;
+
+macro_rules! api {
+    ($($name:ident: fn($($a:ty),*) $(-> $r:ty)?;)*) => {
+        #[allow(dead_code)]
+        pub struct Api { $(pub $name: unsafe extern "C" fn($($a),*) $(-> $r)?,)* }
+        impl Api {
+            unsafe fn from(lib: &libloading::Library) -> Result<Api> {
+                Ok(Api { $($name: *lib
+                    .get(concat!("mpv_", stringify!($name), "\0").as_bytes())
+                    .with_context(|| concat!("libmpv has no mpv_", stringify!($name)))?,)* })
+            }
+        }
+    };
+}
+
+api! {
+    client_api_version: fn() -> c_ulong;
+    create: fn() -> Handle;
+    initialize: fn(Handle) -> c_int;
+    terminate_destroy: fn(Handle);
+    set_option_string: fn(Handle, *const c_char, *const c_char) -> c_int;
+    set_property_async: fn(Handle, u64, *const c_char, c_int, *mut c_void) -> c_int;
+    set_property: fn(Handle, *const c_char, c_int, *mut c_void) -> c_int;
+    command_async: fn(Handle, u64, *const *const c_char) -> c_int;
+    observe_property: fn(Handle, u64, *const c_char, c_int) -> c_int;
+    wait_event: fn(Handle, f64) -> *mut Event;
+    set_wakeup_callback: fn(Handle, Callback, *mut c_void);
+    request_log_messages: fn(Handle, *const c_char) -> c_int;
+    error_string: fn(c_int) -> *const c_char;
+    render_context_create: fn(*mut RenderCtx, Handle, *mut RenderParam) -> c_int;
+    render_context_set_update_callback: fn(RenderCtx, Callback, *mut c_void);
+    render_context_update: fn(RenderCtx) -> u64;
+    render_context_render: fn(RenderCtx, *mut RenderParam) -> c_int;
+    render_context_report_swap: fn(RenderCtx);
+    render_context_free: fn(RenderCtx);
+}
+
+impl Api {
+    pub fn error(&self, code: c_int) -> String {
+        unsafe { text((self.error_string)(code)) }
+    }
+}
+
+pub unsafe fn text(p: *const c_char) -> String {
+    if p.is_null() {
+        return String::new();
+    }
+    CStr::from_ptr(p).to_string_lossy().into_owned()
+}
+
+/// (A NUL can't be in a C string: it ends there.)
+pub fn c(s: &str) -> CString {
+    CString::new(s.split('\0').next().unwrap_or("")).unwrap()
+}
+
+#[cfg(unix)]
+unsafe fn open(path: impl AsRef<std::ffi::OsStr>, global: bool) -> Result<libloading::Library> {
+    use libloading::os::unix::{Library, RTLD_GLOBAL, RTLD_LAZY, RTLD_LOCAL};
+    let scope = if global { RTLD_GLOBAL } else { RTLD_LOCAL };
+    Ok(Library::open(Some(path), RTLD_LAZY | scope)?.into())
+}
+
+fn load() -> Result<Api> {
+    unsafe {
+        let mut lib = None;
+        #[cfg(not(target_os = "android"))]
+        if let Some(b) = viddy_core::tools::bundle_dir() {
+            let dir = b.join("lib");
+            match load_bundled(&dir) {
+                Ok(l) => lib = Some(l),
+                Err(e) => log::warn!("the libmpv in {} can't be used: {e:#}", dir.display()),
+            }
+        }
+        let lib = match lib {
+            Some(l) => l,
+            None => open("libmpv.so.2", false)
+                .or_else(|_| open("libmpv.so", false))
+                .context("libmpv was not found: install mpv, or use Viddy's package")?,
+        };
+        let api = Api::from(&lib)?;
+        let v = (api.client_api_version)();
+        log::info!("libmpv {}.{}", v >> 16, v & 0xffff);
+        std::mem::forget(lib);
+        Ok(api)
+    }
+}
+
+/// The package's libmpv. What only some systems have (`fallback`) is taken
+/// from the system where possible, else from the package.
+#[cfg(not(target_os = "android"))]
+unsafe fn load_bundled(dir: &Path) -> Result<libloading::Library> {
+    let fallback = dir.join("fallback");
+    let order = std::fs::read_to_string(fallback.join("order")).unwrap_or_default();
+    for name in order.lines().filter(|l| !l.is_empty()) {
+        // Kept loaded: libmpv finds it by its name.
+        match open(name, true).or_else(|_| open(fallback.join(name), true)) {
+            Ok(l) => std::mem::forget(l),
+            Err(e) => log::debug!("{name}: {e:#}"),
+        }
+    }
+    open(dir.join("libmpv.so.2"), false)
+}
+
+pub fn api() -> Result<&'static Api> {
+    static API: OnceLock<std::result::Result<Api, String>> = OnceLock::new();
+    API.get_or_init(|| load().map_err(|e| format!("{e:#}")))
+        .as_ref()
+        .map_err(|e| anyhow::anyhow!("{e}"))
+}
+
+/// The name of the GPU the RIFE filter would use, if it is there and there
+/// is one.
+#[cfg(not(target_os = "android"))]
+pub fn rife_gpu() -> Option<String> {
+    let path = viddy_core::tools::bundle_dir()?.join("lib/viddy_rife.so");
+    unsafe {
+        let lib = open(&path, false)
+            .map_err(|e| log::warn!("RIFE: {e:#}"))
+            .ok()?;
+        let f: libloading::Symbol<unsafe extern "C" fn() -> *const c_char> =
+            lib.get(b"viddy_rife_gpu\0").ok()?;
+        let name = f();
+        let name = (!name.is_null()).then(|| text(name));
+        // (A Vulkan driver does not like being unloaded.)
+        std::mem::forget(lib);
+        name
+    }
+}

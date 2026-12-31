@@ -1,0 +1,666 @@
+// Viddy's main window.
+//
+// Layout: a slim title bar on top (gone in fullscreen), the video in the
+// middle, the bottom bar with the transport. The file browser slides in
+// from the left edge and the settings from the right: rest the mouse on the
+// edge, or tap the edge's tab. A panel brought in by hovering goes again
+// when the mouse leaves it, unless something in it was used; then it stays
+// until a click outside it or its close button.
+//
+// In fullscreen the video has the whole screen; the bar lies over it and
+// goes when the mouse rests.
+import "../../../assets/fonts/Jost-Light.ttf";
+import "../../../assets/fonts/Jost-Regular.ttf";
+import { Theme, ThemeLook } from "theme.slint";
+import { IconButton, MenuItem, Tips } from "widgets.slint";
+import { Icon, Icons, IconArt } from "icons.slint";
+import { TooltipLayer } from "tooltip.slint";
+import { FileItem, Crumb, VideoDir, Effect, Choice, JobRow } from "types.slint";
+import { Browser, BrowserPanel } from "browser.slint";
+import { Now, Subs, Enhance, Panels, Jobs, VideoArea, BottomBar, SubtitlesPanel, EnhancePanel, AdjustPanel, JobCards } from "player.slint";
+import { Prefs, SettingsPanel } from "settings.slint";
+import { About, AboutDialog } from "about.slint";
+import { Address, Export, AddressDialog, ExportDialog } from "dialogs.slint";
+
+export { Theme, About, IconArt, Browser, Now, Subs, Enhance, Panels, Jobs, Prefs, Address, Export, FileItem, Crumb, VideoDir, Effect, Choice, JobRow }
+
+// A window edge that brings in a sidebar: follows the finger and snaps
+// open or closed, opens on a tap, and shows a tab while the mouse is over it.
+component EdgeStrip inherits Rectangle {
+    in property <bool> right-side;
+    in property <length> panel-width;
+    in property <string> icon;
+    callback drag(float);
+    callback release(bool);
+    callback tap;
+    callback hover;
+    out property <bool> hovered: self.visible && (strip.has-hover || tab-touch.has-hover);
+    property <float> amount: 0;
+
+    // A moment's rest, so the pointer passing the edge does not open it.
+    Timer {
+        interval: 60ms;
+        running: root.hovered && !strip.pressed && !tab-touch.pressed;
+        triggered => { root.hover(); }
+    }
+    tab := Rectangle {
+        visible: strip.has-hover || tab-touch.has-hover;
+        width: 40px;
+        height: 110px;
+        x: root.right-side ? root.width - self.width : 0;
+        y: (root.height - self.height) / 2;
+        border-radius: 10px;
+        background: tab-touch.pressed ? Theme.paint : #00000080;
+        border-width: 1px;
+        border-color: tab-touch.pressed ? transparent : Theme.border-hover;
+        Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            line: root.icon;
+            weight: 1.8;
+            tint: tab-touch.pressed ? Theme.on-paint : Theme.text;
+        }
+        tab-touch := TouchArea { clicked => { root.tap(); } }
+    }
+    strip := TouchArea {
+        width: root.width;
+        x: 0;
+        moved => {
+            root.amount = max(0, min(1, (root.right-side ? self.pressed-x - self.mouse-x : self.mouse-x - self.pressed-x) / root.panel-width));
+            root.drag(root.amount);
+        }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+                if abs(self.mouse-x - self.pressed-x) < 4px && e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
+                    root.tap();
+                } else {
+                    root.release(root.amount > 0.33);
+                }
+                root.amount = 0;
+            }
+        }
+    }
+}
+
+component ResizeHandle inherits TouchArea {
+    in property <string> direction;
+    callback start(string);
+    mouse-cursor: root.direction == "n" || root.direction == "s" ? ns-resize
+        : root.direction == "e" || root.direction == "w" ? ew-resize
+        : root.direction == "nw" || root.direction == "se" ? nwse-resize
+        : nesw-resize;
+    pointer-event(e) => {
+        if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+            root.start(root.direction);
+        }
+    }
+}
+
+component TopBar inherits Rectangle {
+    in property <bool> maximized;
+    // Shown over a fullscreen window: no moving, minimising or maximising.
+    in property <bool> fullscreen;
+    in property <string> subtitle;
+    callback start-drag;
+    callback toggle-maximize;
+    callback minimize;
+    callback close-window;
+    callback toggle-fullscreen;
+    callback open-settings;
+    callback open-browser;
+    background: #00000066;
+    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
+    // Dragging the bar's empty parts moves the window; double-clicking
+    // maximises or restores it. The window manager is handed the drag only
+    // once the pointer moves: taken at the press, it would swallow the
+    // second click of a double-click.
+    TouchArea {
+        property <bool> armed;
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left {
+                if e.kind == PointerEventKind.down { self.armed = true; }
+                if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel { self.armed = false; }
+            }
+        }
+        moved => {
+            if self.armed && self.pressed && (abs(self.mouse-x - self.pressed-x) > 3px || abs(self.mouse-y - self.pressed-y) > 3px) {
+                self.armed = false;
+                root.start-drag();
+            }
+        }
+        double-clicked => { self.armed = false; root.toggle-maximize(); }
+    }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 6px;
+        spacing: 4px;
+        IconButton {
+            y: (parent.height - self.height) / 2;
+            size: 34px;
+            icon: Icons.menu-line;
+            tip: "File browser";
+            clicked => { root.open-browser(); }
+        }
+        open-button := IconButton {
+            y: (parent.height - self.height) / 2;
+            size: 34px;
+            icon-size: 18px;
+            icon: Icons.open-line;
+            weight: 1.6;
+            tip: "Open…";
+            clicked => { open-menu.show(); }
+        }
+        Image {
+            y: (parent.height - self.height) / 2;
+            width: 24px;
+            height: 24px;
+            source: @image-url("../../../assets/viddy-icon.svg");
+            accessible-role: none;
+        }
+        Text {
+            text: "Viddy";
+            font-size: Theme.font + 1px;
+            font-weight: Theme.regular;
+            letter-spacing: 1px;
+            color: Theme.text;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.subtitle;
+            font-size: Theme.font-small;
+            color: Theme.text-faint;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: Icons.gear-line; weight: 1.6; tip: "Settings"; clicked => { root.open-settings(); } }
+        IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: root.fullscreen ? Icons.fullscreen-exit-line : Icons.fullscreen-line; tip: root.fullscreen ? "Leave fullscreen (F11)" : "Fullscreen (F11)"; clicked => { root.toggle-fullscreen(); } }
+        if !root.fullscreen: IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: Icons.minimize-line; tip: "Minimise"; clicked => { root.minimize(); } }
+        if !root.fullscreen: IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: root.maximized ? Icons.restore-line : Icons.maximize-line; weight: 1.6; tip: root.maximized ? "Restore" : "Maximise"; clicked => { root.toggle-maximize(); } }
+        IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: Icons.close; hot: corner.has-hover; held: corner.pressed; tip: "Quit"; clicked => { root.close-window(); } }
+    }
+    // Maximised, the close button reaches into the screen's corner: the
+    // pointer thrown to the top-right pixel lands on it.
+    corner := TouchArea {
+        x: parent.width - self.width;
+        y: 0;
+        width: 40px;
+        height: parent.height;
+        enabled: root.maximized || root.fullscreen;
+        clicked => { root.close-window(); }
+    }
+    open-menu := PopupWindow {
+        x: 44px;
+        y: root.height + 2px;
+        width: 250px;
+        Rectangle {
+            background: Theme.popup;
+            border-radius: 10px;
+            border-width: 1px;
+            border-color: Theme.border-strong;
+            drop-shadow-blur: 16px;
+            drop-shadow-color: #000000a0;
+            VerticalLayout {
+                padding: 6px;
+                MenuItem { text: "Open a file…  (Ctrl+O)"; clicked => { open-menu.close(); Now.open-file(); } }
+                MenuItem { text: "Open an address…  (Ctrl+U)"; clicked => { open-menu.close(); Now.open-address(); } }
+            }
+        }
+    }
+}
+
+export component MainWindow inherits Window {
+    title: Now.open ? Now.title + " – Viddy" : "Viddy";
+    no-frame: true;
+    icon: @image-url("../../../assets/icons/app-icon/png/256/viddy.png");
+    background: Theme.bg;
+    // Zoomed in, the window may be smaller (in the zoomed pixels), so it
+    // still fits on the screen.
+    min-width: 760px / max(1, root.zoom);
+    min-height: 480px / max(1, root.zoom);
+    preferred-width: 1280px;
+    preferred-height: 800px;
+    default-font-size: Theme.font;
+    default-font-family: "Jost";
+    default-font-weight: Theme.light;
+
+    in property <bool> fullscreen;
+    in property <bool> window-maximized;
+    // How much bigger than the system's size everything is drawn (from Rust).
+    in property <float> zoom: 1;
+    in property <bool> hover-opens: true;
+    in property <[string]> theme-names: Theme.names;
+    in-out property <string> toast;
+    in property <bool> toast-error;
+
+    // Where the video is, for the player to draw as large.
+    out property <length> video-width: video.width;
+    out property <length> video-height: video.height;
+
+    callback start-drag;
+    callback start-resize(string);
+    callback minimize-window;
+    callback toggle-maximize;
+    callback close-window;
+    callback toggle-fullscreen;
+    // Ctrl+plus (1), Ctrl+minus (-1), Ctrl+0 (0); and the system's scale
+    // changed (the zoom goes on top of it). Both from Rust.
+    callback zoom-by(int);
+    callback rescaled;
+    callback seek-by(int);
+    callback volume-by(float);
+
+    property <length> strip-width: 22px;
+    property <bool> docked: !root.fullscreen;
+    property <length> top-inset: root.docked ? 44px : 0;
+    property <length> bottom-height: 96px;
+    property <length> mid-height: root.height - root.top-inset - root.bottom-height;
+    property <bool> framed: root.docked && !root.window-maximized;
+    property <length> edge-inset: root.framed ? 5px : 0;
+
+    // Sidebars: 0 closed, 1 open.
+    in-out property <float> left-pos: 0;
+    in-out property <float> right-pos: 0;
+    property <bool> left-dragging;
+    property <bool> right-dragging;
+    property <bool> left-by-hover;
+    property <bool> right-by-hover;
+    // The title bar over a fullscreen window: 0 hidden, 1 shown. Brought in
+    // by resting the mouse on the top edge; goes again when the mouse
+    // leaves it, unless it was clicked (then a click elsewhere hides it).
+    property <float> top-pos: 0;
+    property <bool> top-by-hover;
+    property <length> top-bar-height: 44px;
+    property <bool> top-pops: root.fullscreen;
+    // The browser's width, set by dragging its edge (from Rust at start,
+    // which keeps it in the settings).
+    in-out property <length> browser-width: 480px;
+    callback browser-resized(length);
+    property <bool> left-resizing;
+    property <length> left-width: max(260px, min(root.browser-width, root.width * 0.9));
+    property <length> right-width: min(580px, root.width * 0.92);
+    property <length> side-top: root.top-inset;
+    property <length> side-height: root.mid-height;
+
+    // In fullscreen the bar goes when the mouse has rested on a video that
+    // plays.
+    property <bool> resting;
+    property <bool> bar-shown: root.docked || !root.resting || Now.state != 1 || !Now.has-video || Panels.shown > 0 || root.left-pos > 0 || root.right-pos > 0;
+    property <length> pointer-y;
+    property <int> rest-ticks;
+    Timer {
+        interval: 500ms;
+        running: root.fullscreen && !root.resting;
+        triggered => {
+            root.rest-ticks = root.rest-ticks + 1;
+            if root.rest-ticks >= 5 && root.pointer-y < root.height - root.bottom-height { root.resting = true; }
+        }
+    }
+    function awake() {
+        root.rest-ticks = 0;
+        root.resting = false;
+    }
+
+    public function open-left() {
+        root.left-pos = 1; root.right-pos = 0; root.left-by-hover = false; root.right-by-hover = false;
+        browser-panel.focus-list();
+    }
+    public function close-left() { root.left-pos = 0; root.left-by-hover = false; keys.focus(); }
+    public function open-right() { root.right-pos = 1; root.left-pos = 0; root.left-by-hover = false; root.right-by-hover = false; keys.focus(); }
+    public function close-right() { root.right-pos = 0; root.right-by-hover = false; keys.focus(); }
+    public function focus-main() { keys.focus(); }
+    public function show-top() { root.top-pos = 1; root.top-by-hover = false; }
+    public function hide-top() { root.top-pos = 0; root.top-by-hover = false; }
+
+    function over-left(x: length, y: length) -> bool { x < root.left-width && y >= root.top-inset && y < root.top-inset + root.mid-height }
+    function over-right(x: length, y: length) -> bool { x >= root.width - root.right-width && y >= root.top-inset && y < root.top-inset + root.mid-height }
+
+    // Every pointer move and press, seen before any element (from Rust).
+    public function pointer-moved(x: length, y: length) {
+        root.pointer-y = y;
+        root.awake();
+        if root.top-by-hover && root.top-pos > 0 && y > root.top-bar-height + 6px { root.hide-top(); }
+        if root.left-by-hover && root.left-pos > 0 && !root.left-dragging && !root.left-resizing && !root.over-left(x, y) { root.close-left(); }
+        if root.right-by-hover && root.right-pos > 0 && !root.right-dragging && !root.over-right(x, y) { root.close-right(); }
+    }
+    public function pointer-pressed(x: length, y: length) {
+        if root.top-pos > 0 {
+            if y < root.top-bar-height { root.top-by-hover = false; } else if !root.top-by-hover { root.hide-top(); }
+        }
+        if root.left-by-hover && root.over-left(x, y) { root.left-by-hover = false; }
+        if root.right-by-hover && root.over-right(x, y) { root.right-by-hover = false; }
+    }
+
+    changed left-pos => { Tips.hide(); }
+    changed top-pops => { root.hide-top(); root.resting = false; }
+    changed right-pos => { Tips.hide(); }
+
+    forward-focus: keys;
+    function handle-key(e: KeyEvent) -> EventResult {
+        if e.modifiers.control {
+            if e.text == "o" || e.text == "O" { Now.open-file(); return accept; }
+            if e.text == "u" || e.text == "U" { Now.open-address(); return accept; }
+            if e.text == "e" || e.text == "E" { Now.export(); return accept; }
+            if e.text == "f" || e.text == "F" { root.open-left(); browser-panel.focus-search(); return accept; }
+            if e.text == "," { root.open-right(); return accept; }
+            if e.text == "q" || e.text == "Q" { root.close-window(); return accept; }
+            return reject;
+        }
+        if e.text == Key.F11 || e.text == "f" { root.toggle-fullscreen(); return accept; }
+        if e.text == Key.Escape {
+            if root.left-pos > 0 { root.close-left(); return accept; }
+            if root.right-pos > 0 { root.close-right(); return accept; }
+            if Panels.shown > 0 { Panels.shown = 0; return accept; }
+            if root.fullscreen { root.toggle-fullscreen(); return accept; }
+            return accept;
+        }
+        if e.text == " " || e.text == "k" { Now.play-pause(); return accept; }
+        if e.text == Key.LeftArrow && !e.modifiers.alt { root.seek-by(e.modifiers.shift ? -30 : -5); return accept; }
+        if e.text == Key.RightArrow && !e.modifiers.alt { root.seek-by(e.modifiers.shift ? 30 : 5); return accept; }
+        if e.text == Key.Home { Now.seek(0); return accept; }
+        if e.text == Key.UpArrow { root.volume-by(0.05); return accept; }
+        if e.text == Key.DownArrow { root.volume-by(-0.05); return accept; }
+        if e.text == "." { Now.step(1); return accept; }
+        if e.text == "," { Now.step(-1); return accept; }
+        if e.text == "n" { Now.next(); return accept; }
+        if e.text == "p" { Now.previous(); return accept; }
+        if e.text == "r" { Now.toggle-repeat(); return accept; }
+        if e.text == "l" { Now.cycle-ab(); return accept; }
+        if e.text == "m" { Now.toggle-mute(); return accept; }
+        if e.text == "s" { Panels.toggle(1); return accept; }
+        if e.text == "e" { Panels.toggle(2); return accept; }
+        if e.text == "a" { Panels.toggle(3); return accept; }
+        if e.text == "<" { Now.set-speed(Now.speed - 0.25); return accept; }
+        if e.text == ">" { Now.set-speed(Now.speed + 0.25); return accept; }
+        if e.text == "{" { Now.set-pitch(Now.pitch - 1); return accept; }
+        if e.text == "}" { Now.set-pitch(Now.pitch + 1); return accept; }
+        if e.text == "b" || e.text == Key.Tab { root.open-left(); return accept; }
+        return reject;
+    }
+    keys := FocusScope {
+        key-pressed(e) => { root.handle-key(e) }
+    }
+
+    // (Not the window's own background: that is lost where the player has
+    // drawn a frame in between.)
+    Rectangle { x: 0; y: 0; width: root.width; height: root.height; background: Theme.bg; }
+
+    // ------------------------------------------------------------ the video
+    property <length> menu-x;
+    property <length> menu-y;
+    video := VideoArea {
+        x: 0;
+        y: root.top-inset;
+        width: root.width;
+        height: root.fullscreen ? root.height : root.mid-height;
+        hide-pointer: root.fullscreen && !root.bar-shown;
+        clicked => {
+            keys.focus();
+            // A click beside an open panel puts it away.
+            if Panels.shown > 0 { Panels.shown = 0; } else if Now.open { Now.play-pause(); }
+        }
+        // (Its first click has paused or played: that is undone.)
+        double-clicked => { if Now.open { Now.play-pause(); } root.toggle-fullscreen(); }
+        menu(x, y) => { root.menu-x = x; root.menu-y = y + root.top-inset; video-menu.show(); }
+        scrolled(d) => { root.volume-by(d); }
+    }
+    video-menu := PopupWindow {
+        x: min(root.menu-x, root.width - self.width - 6px);
+        y: min(root.menu-y, root.height - self.height - 6px);
+        width: 250px;
+        height: 12px + 12 * 36px;
+        Rectangle {
+            background: Theme.popup;
+            border-radius: 10px;
+            border-width: 1px;
+            border-color: Theme.border-strong;
+            drop-shadow-blur: 16px;
+            drop-shadow-color: #000000a0;
+            VerticalLayout {
+                padding: 6px;
+                MenuItem { text: Now.state == 1 ? "Pause" : "Play"; clicked => { video-menu.close(); Now.play-pause(); } }
+                MenuItem { text: "Open a file…"; clicked => { video-menu.close(); Now.open-file(); } }
+                MenuItem { text: "Open an address…"; clicked => { video-menu.close(); Now.open-address(); } }
+                MenuItem { text: "Files…"; clicked => { video-menu.close(); root.open-left(); } }
+                MenuItem { text: "Subtitles & sound…"; clicked => { video-menu.close(); Panels.shown = 1; } }
+                MenuItem { text: "Video enhancements…"; clicked => { video-menu.close(); Panels.shown = 2; } }
+                MenuItem { text: "Speed & pitch…"; clicked => { video-menu.close(); Panels.shown = 3; } }
+                MenuItem { text: "Export…"; clicked => { video-menu.close(); Now.export(); } }
+                MenuItem { text: "Repeat"; checkable: true; checked: Now.repeat; clicked => { video-menu.close(); Now.toggle-repeat(); } }
+                MenuItem { text: "Close at the end"; checkable: true; checked: Now.close-at-end; clicked => { video-menu.close(); Now.toggle-close-at-end(); } }
+                MenuItem { text: "Fullscreen"; checkable: true; checked: root.fullscreen; clicked => { video-menu.close(); root.toggle-fullscreen(); } }
+                MenuItem { text: "Settings…"; clicked => { video-menu.close(); root.open-right(); } }
+            }
+        }
+    }
+
+    bar := BottomBar {
+        x: 0;
+        y: root.bar-shown ? root.height - self.height : root.height;
+        width: root.width;
+        height: root.bottom-height;
+        background: root.fullscreen ? Theme.bg.with-alpha(0.88) : #0000009c;
+        animate y { duration: Theme.slide; easing: ease-out; }
+    }
+
+    if root.docked: TopBar {
+        y: 0;
+        height: root.top-inset;
+        maximized: root.window-maximized;
+        subtitle: Now.open ? Now.title : "";
+        start-drag => { root.start-drag(); }
+        toggle-maximize => { root.toggle-maximize(); }
+        minimize => { root.minimize-window(); }
+        close-window => { root.close-window(); }
+        toggle-fullscreen => { root.toggle-fullscreen(); }
+        open-settings => { root.open-right(); }
+        open-browser => { root.open-left(); }
+    }
+
+    // --------------------------------------------------- panels over the bar
+    property <length> room: root.height - root.bottom-height - root.top-inset;
+    if Panels.shown == 1: SubtitlesPanel { x: root.width - self.width - 12px; y: root.height - root.bottom-height - self.height - 10px; room: root.room; }
+    if Panels.shown == 2: EnhancePanel { x: root.width - self.width - 12px; y: root.height - root.bottom-height - self.height - 10px; room: root.room; tab <=> root.enhance-tab; }
+    if Panels.shown == 3: AdjustPanel { x: root.width - self.width - 12px; y: root.height - root.bottom-height - self.height - 10px; room: root.room; }
+    in-out property <int> enhance-tab;
+
+    if Jobs.rows.length > 0: JobCards {
+        x: 12px;
+        width: 360px;
+        height: self.preferred-height;
+        y: root.height - root.bottom-height - self.height - 12px;
+    }
+
+    // ------------------------------------------------------------- sidebars
+    if root.left-pos > 0 || root.right-pos > 0: Rectangle {
+        x: 0;
+        y: root.side-top;
+        width: root.width;
+        height: root.side-height;
+        background: Colors.rgba(0, 0, 0, 0.55 * max(root.left-pos, root.right-pos));
+        TouchArea {
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.up {
+                    root.close-left();
+                    root.close-right();
+                }
+            }
+        }
+    }
+    browser-panel := BrowserPanel {
+        y: root.side-top;
+        width: root.left-width;
+        height: root.side-height;
+        x: (root.left-pos - 1) * root.left-width;
+        visible: root.left-pos > 0;
+        animate x { duration: root.left-dragging ? 0ms : Theme.slide; easing: ease-out; }
+        close => { root.close-left(); }
+        other-key(e) => { root.handle-key(e) }
+        interacted => { root.left-by-hover = false; }
+    }
+    SettingsPanel {
+        y: root.side-top;
+        width: root.right-width;
+        height: root.side-height;
+        x: root.width - root.right-pos * root.right-width;
+        visible: root.right-pos > 0;
+        animate x { duration: root.right-dragging ? 0ms : Theme.slide; easing: ease-out; }
+        theme-names: root.theme-names;
+        close => { root.close-right(); }
+        interacted => { root.right-by-hover = false; }
+    }
+
+    left-strip := EdgeStrip {
+        visible: root.left-pos == 0 || root.left-dragging;
+        x: root.edge-inset;
+        y: root.top-inset;
+        width: root.strip-width - root.edge-inset;
+        height: root.mid-height;
+        icon: Icons.folder-line;
+        panel-width: root.left-width;
+        drag(a) => { root.left-dragging = true; root.right-pos = 0; root.left-pos = a; }
+        release(open) => {
+            root.left-dragging = false;
+            if open { root.open-left(); } else { root.close-left(); }
+        }
+        tap => { root.open-left(); }
+        hover => {
+            if root.hover-opens && root.left-pos == 0 && root.right-pos == 0 {
+                root.open-left();
+                root.left-by-hover = true;
+            }
+        }
+    }
+    // The browser's right edge: dragged, the browser grows or shrinks.
+    if root.left-pos > 0: TouchArea {
+        x: browser-panel.x + browser-panel.width - 3px;
+        y: root.side-top;
+        width: 9px;
+        height: root.side-height;
+        mouse-cursor: ew-resize;
+        moved => {
+            if self.pressed {
+                root.left-resizing = true;
+                root.left-by-hover = false;
+                root.browser-width = max(260px, min(root.width * 0.9, root.left-width + self.mouse-x - self.pressed-x));
+            }
+        }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.up && root.left-resizing {
+                root.left-resizing = false;
+                root.browser-resized(root.browser-width);
+            }
+        }
+    }
+
+    right-strip := EdgeStrip {
+        visible: root.right-pos == 0 || root.right-dragging;
+        x: root.width - root.strip-width;
+        y: root.top-inset;
+        width: root.strip-width - root.edge-inset;
+        height: root.mid-height;
+        right-side: true;
+        icon: Icons.gear-line;
+        panel-width: root.right-width;
+        drag(a) => { root.right-dragging = true; root.left-pos = 0; root.right-pos = a; }
+        release(open) => {
+            root.right-dragging = false;
+            if open { root.open-right(); } else { root.close-right(); }
+        }
+        tap => { root.open-right(); }
+        hover => {
+            if root.hover-opens && root.left-pos == 0 && root.right-pos == 0 {
+                root.open-right();
+                root.right-by-hover = true;
+            }
+        }
+    }
+
+    // ------------------------------------- the title bar over fullscreen
+    if root.top-pops && root.top-pos == 0: TouchArea {
+        x: root.strip-width;
+        y: 0;
+        width: root.width - 2 * root.strip-width;
+        height: 6px;
+        // A moment's rest, so the pointer passing the edge does not open it.
+        Timer {
+            interval: 60ms;
+            running: parent.has-hover && !parent.pressed;
+            triggered => {
+                root.show-top();
+                root.top-by-hover = true;
+            }
+        }
+        clicked => { root.show-top(); }
+    }
+    if root.top-pops: TopBar {
+        y: (root.top-pos - 1) * root.top-bar-height;
+        height: root.top-bar-height;
+        visible: root.top-pos > 0 || self.y > -root.top-bar-height;
+        animate y { duration: Theme.slide; easing: ease-out; }
+        background: Theme.bg.with-alpha(0.92);
+        fullscreen: true;
+        subtitle: Now.open ? Now.title : "";
+        toggle-fullscreen => { root.toggle-fullscreen(); }
+        close-window => { root.close-window(); }
+        open-settings => { root.hide-top(); root.open-right(); }
+        open-browser => { root.hide-top(); root.open-left(); }
+    }
+
+    // ---------------------------------------------------------- the toast
+    if root.toast != "": Rectangle {
+        x: (root.width - self.width) / 2;
+        y: root.height - root.bottom-height - self.height - 16px;
+        width: min(root.width - 40px, toast-text.preferred-width + 40px);
+        height: 44px;
+        border-radius: 22px;
+        background: Theme.popup;
+        border-width: 1px;
+        border-color: root.toast-error ? Theme.danger : Theme.border-strong;
+        drop-shadow-blur: 16px;
+        drop-shadow-color: #000000a0;
+        toast-text := Text {
+            text: root.toast;
+            color: root.toast-error ? Theme.danger.brighter(40%) : Theme.text;
+            font-size: Theme.font-small + 1px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        TouchArea { clicked => { root.toast = ""; } }
+    }
+
+    // ------------------------------------------------- window border handles
+    if root.framed: Rectangle {
+        property <length> b: root.edge-inset;
+        property <length> c: 14px;
+        ResizeHandle { direction: "n"; x: parent.c; y: 0; width: root.width - 2 * parent.c; height: parent.b; start(d) => { root.start-resize(d); } }
+        ResizeHandle { direction: "s"; x: parent.c; y: root.height - parent.b; width: root.width - 2 * parent.c; height: parent.b; start(d) => { root.start-resize(d); } }
+        ResizeHandle { direction: "w"; x: 0; y: parent.c; width: parent.b; height: root.height - 2 * parent.c; start(d) => { root.start-resize(d); } }
+        ResizeHandle { direction: "e"; x: root.width - parent.b; y: parent.c; width: parent.b; height: root.height - 2 * parent.c; start(d) => { root.start-resize(d); } }
+        ResizeHandle { direction: "nw"; x: 0; y: 0; width: parent.c; height: parent.c; start(d) => { root.start-resize(d); } }
+        ResizeHandle { direction: "ne"; x: root.width - parent.c; y: 0; width: parent.c; height: parent.c; start(d) => { root.start-resize(d); } }
+        ResizeHandle { direction: "sw"; x: 0; y: root.height - parent.c; width: parent.c; height: parent.c; start(d) => { root.start-resize(d); } }
+        ResizeHandle { direction: "se"; x: root.width - parent.c; y: root.height - parent.c; width: parent.c; height: parent.c; start(d) => { root.start-resize(d); } }
+    }
+
+    if Address.shown: AddressDialog { x: 0; y: 0; width: root.width; height: root.height; }
+    if Export.shown: ExportDialog { x: 0; y: 0; width: root.width; height: root.height; }
+    if About.shown: AboutDialog { x: 0; y: 0; width: root.width; height: root.height; closed => { keys.focus(); } }
+    property <bool> dialog: Address.shown || Export.shown;
+    changed dialog => { if !self.dialog { keys.focus(); } }
+
+    TooltipLayer { x: 0; y: 0; width: root.width; height: root.height; }
+
+    if Theme.scanlines: Image {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        source: @image-url("../../../assets/scanlines.png");
+        horizontal-tiling: repeat;
+        vertical-tiling: repeat;
+        accessible-role: none;
+    }
+}

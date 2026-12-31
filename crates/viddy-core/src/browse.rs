@@ -1,0 +1,254 @@
+//! The file browser: listing folders, their order, the path's levels, and
+//! looking for files below a folder.
+
+use crate::formats::{self, Kind};
+use crate::process::Cancel;
+use std::cmp::Ordering;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Entry {
+    pub path: PathBuf,
+    pub name: String,
+    pub kind: Kind,
+    pub size: u64,
+}
+
+/// The folder's entries, folders first, in the order people count in. Hidden
+/// files, and those Viddy can't play, only when `all`.
+pub fn list(dir: &Path, all: bool) -> std::io::Result<Vec<Entry>> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(dir)?.flatten() {
+        if let Some(e) = entry(&e.path(), all) {
+            out.push(e);
+        }
+    }
+    sort(&mut out);
+    Ok(out)
+}
+
+fn entry(path: &Path, all: bool) -> Option<Entry> {
+    let name = path.file_name()?.to_string_lossy().into_owned();
+    if name.starts_with('.') && !all {
+        return None;
+    }
+    // (Follows links; one that leads nowhere is left out.)
+    let meta = path.metadata().ok()?;
+    let kind = if meta.is_dir() {
+        Kind::Folder
+    } else {
+        formats::kind(path)
+    };
+    if !all && matches!(kind, Kind::Other | Kind::Subtitle) {
+        return None;
+    }
+    Some(Entry {
+        path: path.to_path_buf(),
+        name,
+        kind,
+        size: if meta.is_dir() { 0 } else { meta.len() },
+    })
+}
+
+fn sort(v: &mut [Entry]) {
+    v.sort_by(|a, b| {
+        (a.kind != Kind::Folder)
+            .cmp(&(b.kind != Kind::Folder))
+            .then_with(|| natural(&a.name, &b.name))
+    });
+}
+
+/// "Part 2" before "Part 10", whatever the case.
+pub fn natural(a: &str, b: &str) -> Ordering {
+    let (mut a, mut b) = (a.chars().peekable(), b.chars().peekable());
+    loop {
+        match (a.peek().copied(), b.peek().copied()) {
+            (None, None) => return Ordering::Equal,
+            (None, _) => return Ordering::Less,
+            (_, None) => return Ordering::Greater,
+            (Some(x), Some(y)) if x.is_ascii_digit() && y.is_ascii_digit() => {
+                let number = |i: &mut std::iter::Peekable<std::str::Chars>| {
+                    let mut s = String::new();
+                    while let Some(c) = i.next_if(char::is_ascii_digit) {
+                        s.push(c);
+                    }
+                    s.trim_start_matches('0').to_string()
+                };
+                let (m, n) = (number(&mut a), number(&mut b));
+                let o = m.len().cmp(&n.len()).then_with(|| m.cmp(&n));
+                if o != Ordering::Equal {
+                    return o;
+                }
+            }
+            (Some(x), Some(y)) => {
+                let o = x.to_lowercase().cmp(y.to_lowercase());
+                if o != Ordering::Equal {
+                    return o;
+                }
+                a.next();
+                b.next();
+            }
+        }
+    }
+}
+
+/// The playable file before (-1) or after (1) this one in its folder.
+pub fn neighbour(path: &Path, step: i32) -> Option<PathBuf> {
+    let files: Vec<PathBuf> = list(path.parent()?, false)
+        .ok()?
+        .into_iter()
+        .filter(|e| e.kind != Kind::Folder)
+        .map(|e| e.path)
+        .collect();
+    let i = files.iter().position(|p| p == path)?;
+    files.get(i.checked_add_signed(step as isize)?).cloned()
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Crumb {
+    pub label: String,
+    pub path: PathBuf,
+}
+
+/// The path's levels, the home folder as "~".
+pub fn crumbs(path: &Path, home: Option<&Path>) -> Vec<Crumb> {
+    let mut out = Vec::new();
+    let mut at = PathBuf::new();
+    let mut rest = path;
+    if let Some((home, below)) = home.and_then(|h| Some((h, path.strip_prefix(h).ok()?))) {
+        at = home.to_path_buf();
+        out.push(Crumb {
+            label: "~".into(),
+            path: at.clone(),
+        });
+        rest = below;
+    }
+    for c in rest.components() {
+        at.push(c);
+        out.push(Crumb {
+            label: c.as_os_str().to_string_lossy().into_owned(),
+            path: at.clone(),
+        });
+    }
+    out
+}
+
+/// What people type in a path field: "~/x", "file:///x", "x".
+pub fn typed_path(s: &str, home: Option<&Path>) -> PathBuf {
+    let s = s.trim();
+    if let Some(p) = s.strip_prefix("file://") {
+        return PathBuf::from(percent_decode(p));
+    }
+    match (s.strip_prefix('~'), home) {
+        (Some(""), Some(h)) => h.to_path_buf(),
+        (Some(r), Some(h)) if r.starts_with('/') => h.join(r.trim_start_matches('/')),
+        _ => PathBuf::from(s),
+    }
+}
+
+pub fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = (b[i] == b'%')
+            .then(|| s.get(i + 1..i + 3))
+            .flatten()
+            .and_then(|h| u8::from_str_radix(h, 16).ok());
+        match hex {
+            Some(v) => {
+                out.push(v);
+                i += 3;
+            }
+            None => {
+                out.push(b[i]);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Everything playable below `dir` whose name has all of the words, handed
+/// over as it is found; at most `max`.
+pub fn search(dir: &Path, words: &str, max: usize, cancel: &Cancel, mut found: impl FnMut(Entry)) {
+    let words: Vec<String> = words.split_whitespace().map(str::to_lowercase).collect();
+    if words.is_empty() {
+        return;
+    }
+    let mut left = max;
+    // Nearest folders first. Folders that are links are not followed (they
+    // may lead back up).
+    let mut queue = std::collections::VecDeque::from([dir.to_path_buf()]);
+    while let Some(d) = queue.pop_front() {
+        let Ok(entries) = list(&d, false) else {
+            continue;
+        };
+        for e in entries {
+            if cancel.is_cancelled() || left == 0 {
+                return;
+            }
+            let name = e.name.to_lowercase();
+            if e.kind == Kind::Folder && !e.path.is_symlink() {
+                queue.push_back(e.path.clone());
+            }
+            if words.iter().all(|w| name.contains(w)) {
+                left -= 1;
+                found(e);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn counts_as_people_do() {
+        let mut v = vec!["Part 10", "part 2", "Part 1", "a", "Part 02b"];
+        v.sort_by(|a, b| natural(a, b));
+        assert_eq!(v, ["a", "Part 1", "part 2", "Part 02b", "Part 10"]);
+    }
+
+    #[test]
+    fn lists_searches_and_steps() {
+        let t = tempfile::tempdir().unwrap();
+        let d = t.path();
+        std::fs::create_dir_all(d.join("Shows/S1")).unwrap();
+        for f in [
+            "2.mkv",
+            "10.mp4",
+            "x.txt",
+            ".h.mkv",
+            "Shows/S1/Ep 1 Pilot.mkv",
+        ] {
+            std::fs::write(d.join(f), "x").unwrap();
+        }
+        let names =
+            |all| -> Vec<String> { list(d, all).unwrap().into_iter().map(|e| e.name).collect() };
+        assert_eq!(names(false), ["Shows", "2.mkv", "10.mp4"]);
+        assert_eq!(names(true).len(), 5);
+        assert_eq!(neighbour(&d.join("2.mkv"), 1), Some(d.join("10.mp4")));
+        assert_eq!(neighbour(&d.join("2.mkv"), -1), None);
+        let mut hits = Vec::new();
+        search(d, "pilot EP", 9, &Cancel::default(), |e| hits.push(e.name));
+        assert_eq!(hits, ["Ep 1 Pilot.mkv"]);
+    }
+
+    #[test]
+    fn paths() {
+        let home = Path::new("/home/me");
+        let labels = |p: &str| -> Vec<String> {
+            crumbs(Path::new(p), Some(home))
+                .into_iter()
+                .map(|c| c.label)
+                .collect()
+        };
+        assert_eq!(labels("/home/me/Videos/a"), ["~", "Videos", "a"]);
+        assert_eq!(labels("/mnt/x"), ["/", "mnt", "x"]);
+        assert_eq!(typed_path("~/V", Some(home)), PathBuf::from("/home/me/V"));
+        assert_eq!(typed_path("file:///a%20b", None), PathBuf::from("/a b"));
+        assert_eq!(percent_decode("100%é"), "100%é");
+    }
+}

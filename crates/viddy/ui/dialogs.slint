@@ -1,0 +1,307 @@
+// The dialogs: opening an address (what is there, then stream or save it)
+// and exporting.
+import { Theme } from "theme.slint";
+import { BigButton, IconButton, Chip, SettingRow, Dropdown, Toggle, TextField, MenuItem, SectionTitle } from "widgets.slint";
+import { Icon, Icons, Spinner } from "icons.slint";
+import { ScrollView } from "scrollview.slint";
+
+export global Address {
+    in-out property <bool> shown;
+    in-out property <string> url;
+    // For this address only: never remembered.
+    in-out property <bool> cookies;
+    in property <[string]> recent;
+    in property <bool> busy;
+    in property <string> error;
+    // What was found: its title, and "Author · 12:34 · found by yt-dlp".
+    in property <string> title;
+    in property <string> detail;
+    // A playlist's videos (then there are no formats).
+    in property <[string]> entries;
+    in property <[string]> videos;
+    in-out property <int> video;
+    in property <[string]> sounds;
+    in-out property <int> sound;
+    // The chosen video has its own sound.
+    in property <bool> sound-within;
+    in property <[string]> containers;
+    in-out property <int> container;
+    in property <bool> has-subtitles;
+    in-out property <bool> subtitles: true;
+    in property <string> folder;
+    in property <bool> found;
+    callback scan;
+    callback pick-entry(int);
+    callback pick-video(int);
+    callback cancel;
+    callback stream;
+    callback save;
+    callback choose-folder;
+}
+
+export global Export {
+    in-out property <bool> shown;
+    in-out property <string> name;
+    in property <string> ext;
+    in property <string> folder;
+    callback choose-folder;
+    // Re-encode (else only the container changes).
+    in-out property <bool> encode: true;
+    in property <[string]> containers;
+    in-out property <int> container;
+    in property <bool> sound-only;
+    in property <[string]> codecs;
+    in-out property <int> codec;
+    in property <[string]> qualities;
+    in-out property <int> quality: 1;
+    in property <[string]> heights;
+    in-out property <int> height;
+    in-out property <bool> hardware: true;
+    // A and B are set: export only what is between them.
+    in property <bool> has-range;
+    in-out property <bool> range;
+    in property <string> range-text;
+    // "Film grain 40, RIFE 2×, speed 1.25×", or that there are none.
+    in property <string> enhancements;
+    // Why it can't be done like this.
+    in property <string> problem;
+    callback changed;
+    callback start;
+}
+
+component Modal inherits Rectangle {
+    in property <length> card-width: 640px;
+    in property <length> card-height: 480px;
+    in property <string> heading;
+    in property <string> icon;
+    // Else something in it does.
+    in property <bool> takes-focus: true;
+    out property <length> inner-width: card.width - 32px;
+    callback close;
+    callback accept-key;
+    background: #000000a0;
+    TouchArea { clicked => { root.close(); } }
+    public function refocus() { modal-keys.focus(); }
+    modal-keys := FocusScope {
+        init => { if root.takes-focus { self.focus(); } }
+        key-pressed(e) => {
+            if e.text == Key.Escape { root.close(); return accept; }
+            if e.text == Key.Return { root.accept-key(); return accept; }
+            // The player's keys do not work through the dialog.
+            if e.text == Key.Tab || e.text == Key.Backtab { return reject; }
+            accept
+        }
+    }
+    card := Rectangle {
+        width: min(root.card-width, root.width - 32px);
+        height: min(root.card-height, root.height - 32px);
+        background: Theme.popup;
+        border-radius: 14px;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: #000000c0;
+        // Clicks on the card stay on it.
+        TouchArea { }
+        VerticalLayout {
+            padding: 16px;
+            padding-top: 10px;
+            spacing: 10px;
+            HorizontalLayout {
+                spacing: 10px;
+                height: 44px;
+                Icon { y: (parent.height - self.height) / 2; width: 22px; height: 22px; line: root.icon; weight: 1.6; tint: Theme.paint; }
+                Text { text: root.heading; font-size: Theme.font-large; color: Theme.text; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                IconButton { y: (parent.height - self.height) / 2; icon: Icons.close; tip: "Close (Esc)"; clicked => { root.close(); } }
+            }
+            Rectangle { height: 1px; background: Theme.border; }
+            @children
+        }
+    }
+}
+
+component FolderButton inherits HorizontalLayout {
+    in property <string> folder;
+    callback clicked;
+    BigButton { max-width: 330px; text: root.folder; icon-line: Icons.folder-line; tip: "Choose another folder"; clicked => { root.clicked(); } }
+}
+
+export component AddressDialog inherits Modal {
+    heading: "Open an address";
+    takes-focus: false;
+    icon: Icons.globe-line;
+    card-width: 720px;
+    card-height: Address.found ? (Address.entries.length > 0 ? 620px : 566px) : 370px;
+    close => { Address.cancel(); }
+    accept-key => { if Address.found && Address.entries.length == 0 { Address.stream(); } }
+    HorizontalLayout {
+        spacing: 8px;
+        height: 44px;
+        field := TextField {
+            height: 44px;
+            horizontal-stretch: 1;
+            icon: Icons.globe-line;
+            placeholder: "https://…  a page with a video, a playlist, a stream";
+            text <=> Address.url;
+            init => { self.focus-input(); self.select-all(); }
+            accepted => { root.refocus(); Address.scan(); }
+            escape => { Address.cancel(); }
+        }
+        BigButton { text: "Look it up"; primary: !Address.found; enabled: !Address.busy && Address.url != ""; clicked => { root.refocus(); Address.scan(); } }
+    }
+    SettingRow {
+        height: 48px;
+        label: "Use the cookies of Firefox";
+        detail: "For videos you have to be logged in for. Only for this address: it is off again the next time.";
+        Toggle { checked: Address.cookies; toggled(v) => { Address.cookies = v; } }
+    }
+    if Address.busy: HorizontalLayout {
+        alignment: center;
+        spacing: 12px;
+        height: 50px;
+        Spinner { y: (parent.height - self.height) / 2; tint: Theme.paint-b; }
+        Text { text: "Looking what is there…"; color: Theme.text-dim; vertical-alignment: center; }
+    }
+    if Address.error != "" && !Address.busy: Text {
+        text: Address.error;
+        color: Theme.danger.brighter(40%);
+        wrap: word-wrap;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        min-height: 50px;
+    }
+    if !Address.found && !Address.busy && Address.error == "" && Address.recent.length > 0: Dropdown {
+        height: 40px;
+        items: Address.recent;
+        current: -1;
+        placeholder: "Recent addresses";
+        list-width: root.inner-width;
+        picked(i) => { Address.url = Address.recent[i]; Address.scan(); }
+    }
+    if Address.found: VerticalLayout {
+        height: 46px;
+        alignment: center;
+        Text { text: Address.title; color: Theme.text; font-size: Theme.font + 1px; font-weight: Theme.regular; overflow: elide; }
+        Text { text: Address.detail; color: Theme.text-dim; font-size: Theme.font-small; overflow: elide; }
+    }
+    if Address.found && Address.entries.length > 0: Rectangle {
+        vertical-stretch: 1;
+        border-radius: Theme.radius;
+        background: Theme.surface-2;
+        border-width: 1px;
+        border-color: Theme.border;
+        clip: true;
+        ScrollView {
+            viewport-width: self.visible-width;
+            VerticalLayout {
+                padding: 6px;
+                alignment: start;
+                for e[i] in Address.entries: MenuItem { width: root.inner-width - 24px; text: e; clicked => { Address.pick-entry(i); } }
+            }
+        }
+    }
+    if Address.found && Address.entries.length == 0: VerticalLayout {
+        vertical-stretch: 1;
+        alignment: start;
+        spacing: 8px;
+        SettingRow {
+            label: "Video";
+            Dropdown { y: (parent.height - self.height) / 2; width: 440px; height: 40px; items: Address.videos; current: Address.video; placeholder: "Only sound here"; picked(i) => { Address.pick-video(i); } }
+        }
+        SettingRow {
+            label: "Sound";
+            Dropdown { y: (parent.height - self.height) / 2; width: 440px; height: 40px; items: Address.sounds; current: Address.sound-within ? -1 : Address.sound; enabled: !Address.sound-within; placeholder: Address.sound-within ? "Part of the video" : "None"; picked(i) => { Address.sound = i; } }
+        }
+        SettingRow {
+            label: "Save as";
+            HorizontalLayout {
+                spacing: 8px;
+                Dropdown { y: (parent.height - self.height) / 2; width: 160px; height: 40px; items: Address.containers; current: Address.container; picked(i) => { Address.container = i; } }
+                FolderButton { width: 272px; folder: Address.folder; clicked => { Address.choose-folder(); } }
+            }
+        }
+        if Address.has-subtitles: SettingRow {
+            label: "Subtitles";
+            detail: "Offered while streaming, and put in the file when saving.";
+            Toggle { checked: Address.subtitles; toggled(v) => { Address.subtitles = v; } }
+        }
+    }
+    if !Address.found || Address.entries.length > 0: Rectangle { vertical-stretch: Address.entries.length > 0 ? 0 : 1; }
+    if Address.found && Address.entries.length == 0: HorizontalLayout {
+        alignment: end;
+        spacing: 8px;
+        BigButton { text: "Save to disk"; icon-line: Icons.export-line; clicked => { Address.save(); } }
+        BigButton { text: "Stream"; icon-solid: Icons.play-solid; primary: true; tip: "Plays at once; nothing is written to disk"; clicked => { Address.stream(); } }
+    }
+}
+
+export component ExportDialog inherits Modal {
+    heading: "Export";
+    icon: Icons.export-line;
+    card-width: 720px;
+    card-height: 158px + body.preferred-height;
+    close => { Export.shown = false; }
+    accept-key => { if Export.problem == "" { Export.start(); } }
+    scroll := ScrollView {
+        viewport-width: self.visible-width;
+        viewport-height: body.preferred-height;
+        body := VerticalLayout {
+            width: parent.visible-width;
+            spacing: 6px;
+            alignment: start;
+            HorizontalLayout {
+                spacing: 8px;
+                Chip { horizontal-stretch: 1; text: "Re-encode, with the enhancements"; selected: Export.encode; clicked => { Export.encode = true; Export.changed(); } }
+                Chip { horizontal-stretch: 1; text: "Change the container only"; selected: !Export.encode; clicked => { Export.encode = false; Export.changed(); } }
+            }
+            Text {
+                text: Export.encode ? "Makes a new video as it looks and sounds now." : "Everything is copied as it is: quick, and nothing is lost. For making an MKV into an MP4 others can play, say.";
+                color: Theme.text-dim;
+                font-size: Theme.font-small;
+                wrap: word-wrap;
+            }
+            SettingRow {
+                label: "Container";
+                Dropdown { y: (parent.height - self.height) / 2; width: 300px; height: 40px; items: Export.containers; current: Export.container; picked(i) => { Export.container = i; Export.changed(); } }
+            }
+            if Export.encode && !Export.sound-only: SettingRow {
+                label: "Codec";
+                Dropdown { y: (parent.height - self.height) / 2; width: 300px; height: 40px; items: Export.codecs; current: Export.codec; picked(i) => { Export.codec = i; Export.changed(); } }
+            }
+            if Export.encode && !Export.sound-only: SettingRow {
+                label: "Quality";
+                Dropdown { y: (parent.height - self.height) / 2; width: 300px; height: 40px; items: Export.qualities; current: Export.quality; picked(i) => { Export.quality = i; } }
+            }
+            if Export.encode && !Export.sound-only: SettingRow {
+                label: "Size";
+                detail: "Bigger than the video, the AI upscaling (if on) does the enlarging.";
+                Dropdown { y: (parent.height - self.height) / 2; width: 300px; height: 40px; items: Export.heights; current: Export.height; picked(i) => { Export.height = i; } }
+            }
+            if Export.encode && !Export.sound-only: SettingRow {
+                label: "Encode on the graphics card";
+                detail: "Much quicker, where it can; a little larger for the same quality.";
+                Toggle { checked: Export.hardware; toggled(v) => { Export.hardware = v; } }
+            }
+            if Export.has-range: SettingRow {
+                label: "Only from A to B";
+                detail: Export.range-text;
+                Toggle { checked: Export.range; toggled(v) => { Export.range = v; } }
+            }
+            if Export.encode: SettingRow { label: "Enhancements"; detail: Export.enhancements; }
+            SettingRow {
+                label: "File";
+                HorizontalLayout {
+                    spacing: 8px;
+                    VerticalLayout { alignment: center; TextField { width: 270px; clearable: false; text <=> Export.name; escape => { root.refocus(); } accepted => { root.refocus(); } } }
+                    Text { text: "." + Export.ext; color: Theme.text-dim; vertical-alignment: center; }
+                    FolderButton { width: 170px; folder: Export.folder; clicked => { Export.choose-folder(); } }
+                }
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 12px;
+        Text { horizontal-stretch: 1; text: Export.problem; color: Theme.danger.brighter(40%); font-size: Theme.font-small; vertical-alignment: center; wrap: word-wrap; }
+        BigButton { text: "Export"; icon-line: Icons.export-line; primary: true; enabled: Export.problem == "" && Export.name != ""; clicked => { Export.start(); } }
+    }
+}

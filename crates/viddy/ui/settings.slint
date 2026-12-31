@@ -1,0 +1,322 @@
+// The right sidebar: every setting. Changes apply at once and are saved.
+import { Fling } from "fling.slint";
+import { Theme } from "theme.slint";
+import { About } from "about.slint";
+import { BigButton, Toggle, Chip, SectionTitle, SettingRow, Stepper, IconButton, TextField } from "widgets.slint";
+import { Icon, Icons } from "icons.slint";
+import { VideoDir } from "types.slint";
+import { ScrollView } from "scrollview.slint";
+
+export global Prefs {
+    // The video folders; one is home.
+    in property <[VideoDir]> video-dirs;
+    // The folder the file browser shows now.
+    in property <string> browser-dir;
+    in property <bool> show-all;
+    in property <bool> single-click;
+    in property <bool> hover-opens;
+    in property <bool> resume;
+    in property <bool> close-at-end;
+    in property <bool> hardware;
+    in property <bool> fullscreen;
+    in property <bool> native-wayland;
+    in property <bool> single-instance;
+    in property <string> zoom;
+    in property <int> theme;
+    in property <string> download-dir;
+    // Its version, or what its update says.
+    in property <string> ytdlp;
+    in property <bool> ytdlp-busy;
+    callback update-ytdlp;
+    // Adds a video folder (typed, or the browser's).
+    callback add-video-dir(string);
+    callback use-browser-dir;
+    callback remove-video-dir(int);
+    callback set-home-dir(int);
+    // Moves folder `i` up (-1) or down (1) the list.
+    callback move-video-dir(int, int);
+    // Toggles by id (the names of the properties above).
+    callback set-flag(string, bool);
+    callback step-zoom(int);
+    callback set-theme(int);
+    // Opens the system's folder picker: "video", "download".
+    callback choose-dir(string);
+}
+
+component Card inherits Rectangle {
+    border-radius: Theme.radius;
+    background: Theme.surface-2;
+    border-width: 1px;
+    border-color: Theme.border;
+    VerticalLayout {
+        padding: Theme.pad;
+        padding-top: 6px;
+        padding-bottom: 6px;
+        spacing: 2px;
+        @children
+    }
+}
+
+export component SettingsPanel inherits Rectangle {
+    in property <[string]> theme-names;
+    callback close;
+    callback interacted;
+    background: Theme.popup;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    // Clicks on the panel's empty parts stay in the panel (they would
+    // otherwise reach the dimmed area behind it, which closes it).
+    TouchArea {
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down { root.interacted(); }
+        }
+    }
+
+    VerticalLayout {
+        padding: 12px;
+        padding-top: 10px;
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 8px;
+            IconButton {
+                icon: Icons.chevron-right;
+                tip: "Close settings (Esc)";
+                clicked => { root.close(); }
+            }
+            Icon {
+                y: (parent.height - self.height) / 2;
+                width: 22px;
+                height: 22px;
+                line: Icons.gear-line;
+                weight: 1.5;
+                tint: Theme.paint;
+            }
+            Text {
+                text: "Settings";
+                font-size: Theme.font-large;
+                color: Theme.text;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+        }
+        Fling {
+            vertical-stretch: 1;
+            offset <=> scroll.viewport-y;
+            range: scroll.viewport-height - scroll.visible-height;
+            scroll := ScrollView {
+                viewport-height: col.preferred-height;
+                viewport-width: self.visible-width;
+                col := VerticalLayout {
+                    width: parent.visible-width;
+                    spacing: 10px;
+                    padding-bottom: 20px;
+                    padding-right: 4px;
+
+                    SectionTitle { text: "VIDEO FOLDERS"; }
+                    Card {
+                        Text {
+                            text: "Folders the file browser switches between, above its path, in this order (the arrows move them). The one with the house is where it starts (its home button).";
+                            color: Theme.text-dim;
+                            font-size: Theme.font-small;
+                            wrap: word-wrap;
+                        }
+                        Rectangle { height: 4px; }
+                        for d[i] in Prefs.video-dirs: HorizontalLayout {
+                            spacing: 6px;
+                            min-height: 44px;
+                            IconButton {
+                                y: (parent.height - self.height) / 2;
+                                icon: Icons.home-line;
+                                active: d.home;
+                                tip: d.home ? "The browser starts here" : "Start the browser here";
+                                clicked => { root.interacted(); Prefs.set-home-dir(i); }
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                Text {
+                                    text: d.label;
+                                    color: Theme.text;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: d.path;
+                                    color: Theme.text-faint;
+                                    font-size: Theme.font-small;
+                                    overflow: elide;
+                                }
+                            }
+                            if Prefs.video-dirs.length > 1: VerticalLayout {
+                                alignment: center;
+                                IconButton {
+                                    size: 22px;
+                                    icon-size: 14px;
+                                    icon: Icons.chevron-up;
+                                    enabled: i > 0;
+                                    tip: "Move up the list";
+                                    clicked => { root.interacted(); Prefs.move-video-dir(i, -1); }
+                                }
+                                IconButton {
+                                    size: 22px;
+                                    icon-size: 14px;
+                                    icon: Icons.chevron-down;
+                                    enabled: i < Prefs.video-dirs.length - 1;
+                                    tip: "Move down the list";
+                                    clicked => { root.interacted(); Prefs.move-video-dir(i, 1); }
+                                }
+                            }
+                            IconButton {
+                                y: (parent.height - self.height) / 2;
+                                icon: Icons.close;
+                                tip: "Remove from the list (the folder stays on disk)";
+                                clicked => { root.interacted(); Prefs.remove-video-dir(i); }
+                            }
+                        }
+                        if Prefs.video-dirs.length == 0: Text {
+                            text: "None yet: the browser starts in your home folder.";
+                            color: Theme.text-faint;
+                            font-size: Theme.font-small;
+                        }
+                        Rectangle { height: 6px; }
+                        dir-field := TextField {
+                            placeholder: "Add a folder: /path/to/videos";
+                            clearable: false;
+                            accepted(t) => { root.interacted(); Prefs.add-video-dir(t); self.text = ""; }
+                        }
+                        Rectangle { height: 6px; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            BigButton {
+                                text: "Add…";
+                                icon-line: Icons.folder-line;
+                                tip: "Pick a folder in the system's folder picker";
+                                clicked => { root.interacted(); Prefs.choose-dir("video"); }
+                            }
+                            BigButton {
+                                text: "Add the browser's folder";
+                                tip: Prefs.browser-dir;
+                                clicked => { root.interacted(); Prefs.use-browser-dir(); }
+                            }
+                            BigButton {
+                                text: "Add";
+                                clicked => { root.interacted(); Prefs.add-video-dir(dir-field.text); dir-field.text = ""; }
+                            }
+                        }
+                        Rectangle { height: 6px; }
+                    }
+
+                    SectionTitle { text: "PLAYBACK"; }
+                    Card {
+                        SettingRow {
+                            label: "Go on where you left off";
+                            detail: "A video opened again starts where it was stopped.";
+                            Toggle { checked: Prefs.resume; toggled(v) => { root.interacted(); Prefs.set-flag("resume", v); } }
+                        }
+                        SettingRow {
+                            label: "Close at the end";
+                            detail: "Viddy closes when a video has played to its end.";
+                            Toggle { checked: Prefs.close-at-end; toggled(v) => { root.interacted(); Prefs.set-flag("close-at-end", v); } }
+                        }
+                        SettingRow {
+                            label: "Decode on the graphics card";
+                            detail: "Where it can. Turn it off if a video shows garbled.";
+                            Toggle { checked: Prefs.hardware; toggled(v) => { root.interacted(); Prefs.set-flag("hardware", v); } }
+                        }
+                    }
+
+                    SectionTitle { text: "ONLINE VIDEOS"; }
+                    Card {
+                        SettingRow {
+                            label: "Downloads";
+                            detail: Prefs.download-dir;
+                            BigButton { y: (parent.height - self.height) / 2; text: "Choose…"; icon-line: Icons.folder-line; clicked => { root.interacted(); Prefs.choose-dir("download"); } }
+                        }
+                        SettingRow {
+                            label: "yt-dlp";
+                            detail: Prefs.ytdlp;
+                            BigButton { y: (parent.height - self.height) / 2; text: "Update"; enabled: !Prefs.ytdlp-busy; tip: "Sites change often: update when one stops working"; clicked => { root.interacted(); Prefs.update-ytdlp(); } }
+                        }
+                    }
+
+                    SectionTitle { text: "FILE BROWSER"; }
+                    Card {
+                        SettingRow {
+                            label: "Show every file";
+                            detail: "Not only folders, video and music.";
+                            Toggle { checked: Prefs.show-all; toggled(v) => { root.interacted(); Prefs.set-flag("show-all", v); } }
+                        }
+                        SettingRow {
+                            label: "Open with a single click";
+                            detail: "A click opens a folder or plays a file; otherwise a double-click does.";
+                            Toggle { checked: Prefs.single-click; toggled(v) => { root.interacted(); Prefs.set-flag("single-click", v); } }
+                        }
+                        SettingRow {
+                            label: "Panels open on hover";
+                            detail: "Resting the mouse on the left or right edge brings in its panel.";
+                            Toggle { checked: Prefs.hover-opens; toggled(v) => { root.interacted(); Prefs.set-flag("hover-opens", v); } }
+                        }
+                    }
+
+                    SectionTitle { text: "DISPLAY"; }
+                    Card {
+                        Rectangle { height: 6px; }
+                        Text {
+                            text: "Theme";
+                            color: Theme.text;
+                        }
+                        Rectangle { height: 4px; }
+                        // Chips wrap onto rows of four.
+                        for row in [0, 1, 2]: HorizontalLayout {
+                            spacing: 8px;
+                            padding-bottom: 8px;
+                            alignment: start;
+                            for i in [0, 1, 2, 3]: Rectangle {
+                                visible: row * 4 + i < root.theme-names.length;
+                                width: (col.width - Theme.pad * 2 - 4px - 24px) / 4;
+                                height: self.visible ? 38px : 0;
+                                if row * 4 + i < root.theme-names.length: Chip {
+                                    width: parent.width;
+                                    text: root.theme-names[row * 4 + i];
+                                    selected: Prefs.theme == row * 4 + i;
+                                    clicked => { root.interacted(); Prefs.set-theme(row * 4 + i); }
+                                }
+                            }
+                        }
+                        SettingRow {
+                            label: "Fullscreen";
+                            detail: "F11 or F switches too.";
+                            Toggle { checked: Prefs.fullscreen; toggled(v) => { root.interacted(); Prefs.set-flag("fullscreen", v); } }
+                        }
+                        SettingRow {
+                            label: "Allow only one instance";
+                            detail: "Opening a file with Viddy plays it in the window already open instead of opening another.";
+                            Toggle { checked: Prefs.single-instance; toggled(v) => { root.interacted(); Prefs.set-flag("single-instance", v); } }
+                        }
+                        SettingRow {
+                            label: "Native Wayland window";
+                            detail: "Off, Viddy runs through XWayland on Wayland desktops, where dropping files on the window and its icon work. Takes effect at the next start.";
+                            Toggle { checked: Prefs.native-wayland; toggled(v) => { root.interacted(); Prefs.set-flag("native-wayland", v); } }
+                        }
+                        SettingRow {
+                            label: "Zoom";
+                            detail: "Text and controls. Ctrl+plus and Ctrl+minus change it too; Ctrl+0 goes back to 100 %.";
+                            Stepper { text: Prefs.zoom; step(d) => { root.interacted(); Prefs.step-zoom(d); } }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        alignment: start;
+                        padding-top: 10px;
+                        BigButton {
+                            text: "About Viddy";
+                            icon-line: Icons.info-line;
+                            clicked => { root.interacted(); About.shown = true; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

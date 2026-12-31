@@ -1,0 +1,1042 @@
+//! What sits between a user interface and the player: what is open, the
+//! settings, the subtitles found, the enhancements, and the downloads and
+//! exports under way. The desktop and Android apps (and a VR one) show what
+//! is here and pass on what the user does; they decide nothing themselves.
+
+use crate::{Event, Options, Player};
+use anyhow::{bail, Context, Result};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::Arc;
+use std::time::Instant;
+use viddy_core::enhance::{
+    self, Caps, Enhancements, Interpolation, Upscaler, INTERPOLATION_HEIGHTS,
+};
+use viddy_core::export::{self, Container, Encode, Job, Source, VideoCodec};
+use viddy_core::online::{self, Cookies, Media, Save, Subtitle};
+use viddy_core::probe::{Probe, Stream};
+use viddy_core::process::Cancel;
+use viddy_core::settings::{Resume, Settings};
+use viddy_core::{browse, formats, subs, time};
+
+pub type Wake = Arc<dyn Fn() + Send + Sync>;
+
+/// Something for the interface to do.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Notice {
+    /// Say it for a moment (true: something went wrong).
+    Toast(String, bool),
+    /// The video has ended and the user wants Viddy closed then.
+    Close,
+}
+
+#[derive(Debug, Clone, Default)]
+struct Current {
+    source: Source,
+    /// What its place is remembered by.
+    id: String,
+    title: String,
+    path: Option<PathBuf>,
+    online_subs: Vec<Subtitle>,
+}
+
+/// A subtitle to choose.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SubItem {
+    Track(i64),
+    File(PathBuf),
+    Online(Subtitle),
+}
+
+/// Something with a word on what it is; not everything works everywhere.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Choice {
+    pub label: &'static str,
+    pub detail: String,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JobState {
+    Running,
+    Done,
+    Failed,
+}
+
+/// A download or an export.
+#[derive(Debug, Clone)]
+pub struct JobInfo {
+    pub id: i32,
+    pub title: String,
+    pub text: String,
+    /// 0..1, below 0 when not known.
+    pub fraction: f32,
+    pub state: JobState,
+    pub file: Option<PathBuf>,
+    /// Where an export goes.
+    target: PathBuf,
+    cancel: Cancel,
+}
+
+/// The address being opened.
+#[derive(Debug, Clone, Default)]
+pub struct Address {
+    pub url: String,
+    pub cookies: Cookies,
+    pub busy: bool,
+    pub error: String,
+    pub media: Option<Media>,
+    cancel: Cancel,
+    /// Older lookups' answers are dropped.
+    number: u32,
+}
+
+enum JobNews {
+    Address(u32, Result<Media, String>),
+    Progress(i32, f32, String),
+    Done(i32, Result<(PathBuf, Option<String>), String>),
+    Caps(Caps, Option<String>),
+}
+
+/// What the export dialog holds.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExportChoices {
+    /// Re-encode, with the enhancements; else only the container changes.
+    pub encode: bool,
+    /// Into `Container::ALL`, `VideoCodec::ALL`, `QUALITIES`, `HEIGHTS`.
+    pub container: usize,
+    pub codec: usize,
+    pub quality: usize,
+    pub height: usize,
+    pub hardware: bool,
+    /// Only from A to B.
+    pub range: bool,
+    pub name: String,
+    pub dir: PathBuf,
+}
+
+impl ExportChoices {
+    pub fn container(&self) -> Container {
+        Container::ALL[self.container.min(Container::ALL.len() - 1)]
+    }
+    pub fn codec(&self) -> VideoCodec {
+        VideoCodec::ALL[self.codec.min(VideoCodec::ALL.len() - 1)]
+    }
+}
+
+pub struct Session {
+    pub player: Player,
+    pub settings: Settings,
+    /// As the setting, for this run only.
+    pub close_this_time: bool,
+    resume: Resume,
+    dirty: Option<Instant>,
+    current: Option<Current>,
+    speed: f64,
+    pitch: i32,
+    sub_delay: f64,
+    audio_delay: f64,
+    caps: Caps,
+    gpu: Option<String>,
+    caps_known: bool,
+    address: Address,
+    jobs: Vec<JobInfo>,
+    next_job: i32,
+    workers: Vec<std::thread::JoinHandle<()>>,
+    news_tx: Sender<JobNews>,
+    news_rx: Receiver<JobNews>,
+    wake: Wake,
+}
+
+impl Address {
+    /// "Someone · 12:34 · found by yt-dlp".
+    pub fn detail(&self) -> String {
+        let Some(m) = &self.media else {
+            return String::new();
+        };
+        let mut parts = vec![m.author.clone()];
+        if m.live {
+            parts.push("live: can't be sought in".into());
+        } else if m.duration > 0.0 {
+            parts.push(time::clock(m.duration));
+        }
+        if !m.entries.is_empty() {
+            parts.push(format!("a playlist of {}: choose one", m.entries.len()));
+        }
+        parts.push(format!("found by {}", m.via));
+        parts.retain(|p| !p.is_empty());
+        parts.join(" · ")
+    }
+
+    /// The video to start with: the largest up to full HD.
+    pub fn first_video(&self) -> Option<usize> {
+        let v = self.media.as_ref()?.videos();
+        (!v.is_empty()).then(|| {
+            v.iter()
+                .position(|f| f.height <= 1080)
+                .unwrap_or(v.len() - 1)
+        })
+    }
+}
+
+impl Session {
+    /// `mpv`: extra options for the player (Android's outputs).
+    pub fn new(wake: Wake, mpv: Vec<(String, String)>, caps: Caps) -> Result<Session> {
+        let settings = Settings::load();
+        let player_wake = wake.clone();
+        let player = Player::new(Options {
+            wake: Box::new(move || player_wake()),
+            mpv,
+            caps,
+            shader_dir: viddy_core::settings::cache_dir().join("shaders"),
+            hardware_decoding: settings.hardware_decoding,
+        })?;
+        let (news_tx, news_rx) = channel();
+        let mut s = Session {
+            player,
+            settings,
+            close_this_time: false,
+            resume: Resume::load(),
+            dirty: None,
+            current: None,
+            speed: 1.0,
+            pitch: 0,
+            sub_delay: 0.0,
+            audio_delay: 0.0,
+            caps,
+            gpu: None,
+            caps_known: true,
+            address: Address::default(),
+            jobs: Vec::new(),
+            next_job: 1,
+            workers: Vec::new(),
+            news_tx,
+            news_rx,
+            wake,
+        };
+        s.player.set_volume(s.settings.volume, s.settings.muted);
+        s.player.set_repeat(s.settings.repeat);
+        s.player.set_sub_scale(s.settings.subtitle_size);
+        s.player.set_enhancements(&s.settings.enhancements.clone());
+        Ok(s)
+    }
+
+    /// Looks for a GPU for RIFE, in the background.
+    #[cfg(not(target_os = "android"))]
+    pub fn find_caps(&mut self) {
+        self.caps_known = false;
+        let (tx, wake) = (self.news_tx.clone(), self.wake.clone());
+        std::thread::spawn(move || {
+            let (caps, gpu) = crate::find_caps();
+            let _ = tx.send(JobNews::Caps(caps, gpu));
+            wake();
+        });
+    }
+
+    // ------------------------------------------------------------ settings
+
+    /// The settings were changed: they are saved a moment later.
+    pub fn changed(&mut self) {
+        self.dirty.get_or_insert_with(Instant::now);
+    }
+
+    /// To be called now and then.
+    pub fn save_if_due(&mut self) {
+        if self.dirty.is_some_and(|t| t.elapsed().as_secs_f32() > 1.0) {
+            self.save();
+        }
+    }
+
+    pub fn save(&mut self) {
+        self.dirty = None;
+        if let Err(e) = self.settings.save() {
+            log::warn!("the settings can't be saved: {e}");
+        }
+    }
+
+    /// Before the app goes (or may be stopped at any time, on Android).
+    pub fn leave(&mut self) {
+        self.note_place();
+        self.save();
+    }
+
+    fn note_place(&mut self) {
+        if let Some(c) = &self.current {
+            let s = self.player.state();
+            if s.loaded {
+                let at = if s.ended { s.duration } else { s.position };
+                self.resume.note(&c.id, at, s.duration);
+                if let Err(e) = self.resume.save() {
+                    log::warn!("the place in the video can't be saved: {e}");
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------- opening
+
+    /// The file that is open (None: nothing, or something online).
+    pub fn file(&self) -> Option<&Path> {
+        self.current.as_ref()?.path.as_deref()
+    }
+    pub fn title(&self) -> String {
+        match &self.current {
+            Some(c) if !c.title.is_empty() => c.title.clone(),
+            _ => self.player.state().title.clone(),
+        }
+    }
+
+    fn start(&mut self, c: Current) {
+        self.note_place();
+        let at = if self.settings.resume {
+            self.resume.at(&c.id).unwrap_or(0.0)
+        } else {
+            0.0
+        };
+        (self.sub_delay, self.audio_delay) = (0.0, 0.0);
+        self.player.open(&c.source, &c.title, at, false);
+        self.current = Some(c);
+    }
+
+    pub fn open_path(&mut self, path: &Path) -> Result<()> {
+        if formats::kind(path) == formats::Kind::Subtitle {
+            anyhow::ensure!(
+                self.current.is_some(),
+                "open a video for these subtitles first"
+            );
+            self.add_subtitle_file(path);
+            return Ok(());
+        }
+        anyhow::ensure!(path.exists(), "{} is not there", path.display());
+        let title = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        self.start(Current {
+            source: Source::file(path),
+            id: path.to_string_lossy().into_owned(),
+            title,
+            path: Some(path.to_path_buf()),
+            online_subs: Vec::new(),
+        });
+        Ok(())
+    }
+
+    /// Streams what was found at an address. `v` and `a` as in
+    /// `Media::source`.
+    pub fn open_media(&mut self, m: &Media, v: Option<usize>, a: Option<usize>) -> Result<()> {
+        let source = m.source(v, a)?;
+        self.start(Current {
+            source,
+            id: m.page.clone(),
+            title: m.title.clone(),
+            path: None,
+            online_subs: m.subtitles.clone(),
+        });
+        Ok(())
+    }
+
+    /// The next file in the folder (1), or the one before (-1).
+    pub fn step_file(&mut self, d: i32) -> Result<()> {
+        let path = self
+            .current
+            .as_ref()
+            .and_then(|c| c.path.clone())
+            .context("only files have a next one")?;
+        // Back, well into a video, is its start.
+        if d < 0 && self.player.state().position > 10.0 {
+            self.player.seek(0.0);
+            return Ok(());
+        }
+        match browse::neighbour(&path, d) {
+            Some(p) => self.open_path(&p),
+            None => bail!(if d > 0 {
+                "This is the last one in the folder"
+            } else {
+                "This is the first one in the folder"
+            }),
+        }
+    }
+
+    pub fn stop(&mut self) {
+        self.note_place();
+        self.player.stop();
+        self.current = None;
+    }
+
+    // ------------------------------------------------------------- playing
+
+    pub fn seek_fraction(&mut self, f: f32, dragging: bool) {
+        let to = self.player.state().duration * f as f64;
+        if dragging {
+            self.player.seek_roughly(to);
+        } else {
+            self.player.seek(to);
+        }
+    }
+
+    pub fn set_volume(&mut self, v: f32) {
+        self.settings.volume = v.clamp(0.0, 1.0);
+        self.settings.muted = false;
+        self.player.set_volume(self.settings.volume, false);
+        self.changed();
+    }
+
+    pub fn toggle_mute(&mut self) {
+        self.settings.muted = !self.settings.muted;
+        self.player
+            .set_volume(self.settings.volume, self.settings.muted);
+        self.changed();
+    }
+
+    pub fn toggle_repeat(&mut self) {
+        self.settings.repeat = !self.settings.repeat;
+        self.player.set_repeat(self.settings.repeat);
+        self.changed();
+    }
+
+    pub fn speed(&self) -> f64 {
+        self.speed
+    }
+    pub fn set_speed(&mut self, v: f64) {
+        self.speed = v.clamp(0.25, 4.0);
+        self.player.set_speed(self.speed);
+    }
+    pub fn pitch(&self) -> i32 {
+        self.pitch
+    }
+    pub fn set_pitch(&mut self, v: i32) {
+        self.pitch = v.clamp(-12, 12);
+        self.player.set_pitch(self.pitch);
+    }
+
+    // ------------------------------------------------- subtitles and sound
+
+    /// Every subtitle there is to choose: in the video, beside it, online.
+    pub fn subtitles(&self) -> Vec<(String, SubItem)> {
+        let state = self.player.state();
+        let mut out: Vec<(String, SubItem)> = Vec::new();
+        let mut added: Vec<&str> = Vec::new();
+        for t in state.of("sub") {
+            added.extend(t.external.as_deref());
+            out.push((t.label(), SubItem::Track(t.id)));
+        }
+        let Some(c) = &self.current else {
+            return out;
+        };
+        for f in c.path.iter().flat_map(|p| subs::find(p)) {
+            if !added.contains(&f.to_string_lossy().as_ref()) {
+                let name = f.file_name().unwrap_or_default().to_string_lossy();
+                out.push((name.into_owned(), SubItem::File(f)));
+            }
+        }
+        for s in &c.online_subs {
+            if !added.contains(&s.url.as_str()) {
+                let auto = if s.auto { " (automatic)" } else { "" };
+                out.push((format!("{}{auto}", s.label), SubItem::Online(s.clone())));
+            }
+        }
+        out
+    }
+
+    /// Which of `subtitles()` shows.
+    pub fn subtitle(&self) -> Option<usize> {
+        self.player.state().of("sub").position(|t| t.selected)
+    }
+
+    pub fn pick_subtitle(&mut self, i: Option<usize>) {
+        match i.and_then(|i| self.subtitles().into_iter().nth(i)) {
+            None => self.player.select("sub", None),
+            Some((_, SubItem::Track(id))) => self.player.select("sub", Some(id)),
+            Some((_, SubItem::File(f))) => self.add_subtitle_file(&f),
+            Some((label, SubItem::Online(s))) => self.player.add_subtitle(&s.url, &label, &s.lang),
+        }
+    }
+
+    pub fn add_subtitle_file(&mut self, path: &Path) {
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        self.player.add_subtitle(&path.to_string_lossy(), &name, "");
+    }
+
+    pub fn sounds(&self) -> Vec<String> {
+        self.player.state().of("audio").map(|t| t.label()).collect()
+    }
+    pub fn sound(&self) -> Option<usize> {
+        self.player.state().of("audio").position(|t| t.selected)
+    }
+    pub fn pick_sound(&mut self, i: usize) {
+        let id = self.player.state().of("audio").nth(i).map(|t| t.id);
+        self.player.select("audio", id);
+    }
+
+    pub fn sub_delay(&self) -> f64 {
+        self.sub_delay
+    }
+    pub fn audio_delay(&self) -> f64 {
+        self.audio_delay
+    }
+    /// By tenths of a second.
+    pub fn step_sub_delay(&mut self, d: i32) {
+        self.sub_delay = ((self.sub_delay * 10.0).round() + d as f64) / 10.0;
+        self.player.set_sub_delay(self.sub_delay);
+    }
+    pub fn step_audio_delay(&mut self, d: i32) {
+        self.audio_delay = ((self.audio_delay * 20.0).round() + d as f64) / 20.0;
+        self.player.set_audio_delay(self.audio_delay);
+    }
+    pub fn step_sub_size(&mut self, d: i32) {
+        let v = (self.settings.subtitle_size * 10.0).round() + d as f32;
+        self.settings.subtitle_size = (v / 10.0).clamp(0.3, 4.0);
+        self.player.set_sub_scale(self.settings.subtitle_size);
+        self.changed();
+    }
+
+    // -------------------------------------------------------- enhancements
+
+    pub fn enhance(&mut self, f: impl FnOnce(&mut Enhancements)) {
+        f(&mut self.settings.enhancements);
+        let e = self.settings.enhancements;
+        self.player.set_enhancements(&e);
+        self.changed();
+    }
+
+    pub fn upscalers(&self) -> Vec<Choice> {
+        Upscaler::ALL
+            .iter()
+            .map(|u| Choice {
+                label: u.label(),
+                detail: u.detail().into(),
+                enabled: true,
+            })
+            .collect()
+    }
+
+    pub fn interpolations(&self) -> Vec<Choice> {
+        Interpolation::ALL
+            .iter()
+            .map(|i| {
+                let (mut detail, mut enabled) = (i.detail().to_string(), true);
+                match i {
+                    Interpolation::Rife if !self.caps_known => {
+                        detail = "Looking for a GPU…".into();
+                        enabled = false;
+                    }
+                    Interpolation::Rife if !self.caps.rife => {
+                        detail = if cfg!(target_os = "android") {
+                            "On the desktop only, so far.".into()
+                        } else {
+                            "Needs a graphics card with Vulkan, and Viddy's package.".into()
+                        };
+                        enabled = false;
+                    }
+                    Interpolation::Motion if !self.caps.filters => {
+                        detail =
+                            "Follows the motion, in exports only: too slow while playing.".into()
+                    }
+                    _ => {}
+                }
+                Choice {
+                    label: i.label(),
+                    detail,
+                    enabled,
+                }
+            })
+            .collect()
+    }
+
+    /// What the AI does now, in words.
+    pub fn enhance_status(&self) -> String {
+        let e = &self.settings.enhancements;
+        let s = self.player.state();
+        let mut out = Vec::new();
+        let works = self.interpolations()[e.interpolation as usize].enabled;
+        match e.interpolation {
+            _ if !e.enabled => return "The enhancements are switched off above.".into(),
+            Interpolation::Motion | Interpolation::Rife if works && s.shape.fps > 0.0 => {
+                let to = s.shape.fps * e.factor as f64;
+                out.push(format!(
+                    "{} → {} frames a second",
+                    fps_label(s.shape.fps),
+                    fps_label(to)
+                ));
+                if let (Interpolation::Rife, Some(g)) = (e.interpolation, &self.gpu) {
+                    out.push(format!("on {g}"));
+                }
+                out.push("If it stutters, choose a smaller picture".into());
+            }
+            _ => {}
+        }
+        if e.upscaler != Upscaler::Off {
+            out.push("Upscaling works when the video is shown larger than it is".into());
+        }
+        out.join(". ")
+    }
+
+    pub fn gpu(&self) -> Option<&str> {
+        self.gpu.as_deref()
+    }
+
+    pub fn interpolation_height_index(&self) -> usize {
+        INTERPOLATION_HEIGHTS
+            .iter()
+            .position(|h| *h == self.settings.enhancements.interpolation_height)
+            .unwrap_or(1)
+    }
+
+    // ---------------------------------------------------------- an address
+
+    pub fn address(&self) -> &Address {
+        &self.address
+    }
+
+    /// Looks what is behind an address; the answer comes into `address()`.
+    pub fn look_up(&mut self, url: &str, cookies: Cookies) {
+        self.forget_address();
+        let number = self.address.number;
+        let cancel = Cancel::default();
+        self.address = Address {
+            url: url.trim().to_string(),
+            cookies: cookies.clone(),
+            busy: true,
+            cancel: cancel.clone(),
+            number,
+            ..Address::default()
+        };
+        let (tx, wake) = (self.news_tx.clone(), self.wake.clone());
+        let url = self.address.url.clone();
+        std::thread::spawn(move || {
+            let r = online::scan(&url, &cookies, &cancel).map_err(|e| format!("{e:#}"));
+            let _ = tx.send(JobNews::Address(number, r));
+            wake();
+        });
+    }
+
+    pub fn forget_address(&mut self) {
+        self.address.cancel.cancel();
+        self.address = Address {
+            number: self.address.number + 1,
+            ..Address::default()
+        };
+    }
+
+    /// Plays what was found, without writing it to disk.
+    pub fn stream_address(
+        &mut self,
+        v: Option<usize>,
+        a: Option<usize>,
+        subtitles: bool,
+    ) -> Result<()> {
+        let mut m = self
+            .address
+            .media
+            .clone()
+            .context("Look the address up first")?;
+        if !subtitles {
+            m.subtitles.clear();
+        }
+        self.open_media(&m, v, a)?;
+        self.forget_address();
+        Ok(())
+    }
+
+    /// Saves what was found to disk, as `online::SAVE_AS[container]`.
+    pub fn save_address(
+        &mut self,
+        v: Option<usize>,
+        a: Option<usize>,
+        container: usize,
+        subtitles: bool,
+    ) -> Result<()> {
+        let media = self
+            .address
+            .media
+            .clone()
+            .context("Look the address up first")?;
+        if v.is_none() && a.is_none() {
+            bail!("Choose a video or a sound format");
+        }
+        let save = Save {
+            media,
+            video: v,
+            audio: a,
+            container,
+            subtitles,
+            dir: self.settings.save_dir(&self.settings.download_dir),
+            cookies: self.address.cookies.clone(),
+        };
+        self.forget_address();
+        self.run_job(
+            save.media.title.clone(),
+            PathBuf::new(),
+            move |cancel, progress| {
+                let file = online::save(&save, cancel, |p| progress(p.fraction, p.text))?;
+                Ok((file, None))
+            },
+        );
+        Ok(())
+    }
+
+    // ---------------------------------------------------------------- jobs
+
+    pub fn jobs(&self) -> &[JobInfo] {
+        &self.jobs
+    }
+
+    /// Stops one under way, or puts one away that is over.
+    pub fn close_job(&mut self, id: i32) {
+        if let Some(j) = self.jobs.iter().find(|j| j.id == id) {
+            j.cancel.cancel();
+        }
+        self.jobs.retain(|j| j.id != id);
+    }
+
+    /// Stops all of them and waits until they have tidied up.
+    pub fn stop_jobs(&mut self) {
+        for j in &self.jobs {
+            j.cancel.cancel();
+        }
+        for w in self.workers.drain(..) {
+            let _ = w.join();
+        }
+        self.jobs.clear();
+    }
+
+    pub fn job_file(&self, id: i32) -> Option<PathBuf> {
+        self.jobs.iter().find(|j| j.id == id)?.file.clone()
+    }
+
+    pub fn busy(&self) -> bool {
+        self.jobs.iter().any(|j| j.state == JobState::Running)
+    }
+
+    fn run_job(
+        &mut self,
+        title: String,
+        target: PathBuf,
+        work: impl FnOnce(&Cancel, &mut dyn FnMut(f32, String)) -> Result<(PathBuf, Option<String>)>
+            + Send
+            + 'static,
+    ) {
+        let id = self.next_job;
+        self.next_job += 1;
+        let cancel = Cancel::default();
+        self.jobs.push(JobInfo {
+            id,
+            title,
+            text: "Starting…".into(),
+            fraction: -1.0,
+            state: JobState::Running,
+            file: None,
+            target,
+            cancel: cancel.clone(),
+        });
+        let (tx, wake) = (self.news_tx.clone(), self.wake.clone());
+        self.workers.retain(|w| !w.is_finished());
+        self.workers.push(std::thread::spawn(move || {
+            let mut last: Option<Instant> = None;
+            let r = work(&cancel, &mut |f, text| {
+                if last.is_none_or(|t| t.elapsed().as_millis() > 150) {
+                    last = Some(Instant::now());
+                    let _ = tx.send(JobNews::Progress(id, f, text));
+                    wake();
+                }
+            });
+            let _ = tx.send(JobNews::Done(id, r.map_err(|e| format!("{e:#}"))));
+            wake();
+        }));
+    }
+
+    // -------------------------------------------------------------- export
+
+    pub fn export_choices(&self) -> ExportChoices {
+        let sound = !self.player.state().has_video();
+        ExportChoices {
+            encode: true,
+            container: if sound { 4 } else { 0 },
+            codec: 0,
+            quality: 1,
+            height: 0,
+            hardware: true,
+            range: self.ab_range().is_some(),
+            name: self.title(),
+            // Where the last one went, else beside the video.
+            dir: match (&self.settings.export_dir, self.file()) {
+                (None, Some(f)) if f.parent().is_some_and(|d| d.is_dir()) => {
+                    f.parent().unwrap().to_path_buf()
+                }
+                _ => self.settings.save_dir(&self.settings.export_dir),
+            },
+        }
+    }
+
+    pub fn ab_range(&self) -> Option<(f64, f64)> {
+        let (a, b) = self.player.state().ab;
+        a.zip(b)
+    }
+
+    /// "Film grain 40 · RIFE 2× · speed 1.25×".
+    pub fn export_summary(&self) -> String {
+        let mut parts = Vec::new();
+        let e = self.settings.enhancements.summary();
+        if !e.is_empty() {
+            parts.push(e);
+        }
+        if self.speed != 1.0 {
+            parts.push(format!(
+                "speed {}",
+                viddy_core::settings::speed_label(self.speed)
+            ));
+        }
+        if self.pitch != 0 {
+            parts.push(format!(
+                "pitch {}",
+                viddy_core::settings::pitch_label(self.pitch)
+            ));
+        }
+        if parts.is_empty() {
+            "None are on: the picture stays as it is.".into()
+        } else {
+            parts.join(" · ")
+        }
+    }
+
+    /// Why it can't be exported like this.
+    pub fn export_problem(&self, c: &ExportChoices) -> Option<String> {
+        let Some(cur) = &self.current else {
+            return Some("Nothing is open".into());
+        };
+        if cur.source.url.starts_with("edl://") {
+            return Some(
+                "This stream comes in pieces: save it to disk, then export the file".into(),
+            );
+        }
+        let to = c.container();
+        if !c.encode {
+            return export::remux_problem(&self.probe(), to);
+        }
+        let codec = c.codec();
+        match to {
+            Container::Webm if !matches!(codec, VideoCodec::Av1 | VideoCodec::Vp9) => {
+                Some("WebM holds AV1 or VP9 video: choose one of them".into())
+            }
+            Container::Mov if codec == VideoCodec::Vp9 => {
+                Some("MOV does not hold VP9 video: choose another".into())
+            }
+            _ => None,
+        }
+    }
+
+    /// What the player knows of the streams.
+    fn probe(&self) -> Probe {
+        let s = self.player.state();
+        Probe {
+            duration: s.duration,
+            streams: s
+                .tracks
+                .iter()
+                .filter(|t| t.external.is_none() || t.kind != "sub")
+                .map(|t| Stream {
+                    kind: if t.kind == "sub" { "subtitle" } else { &t.kind }.to_string(),
+                    codec: t.codec.clone(),
+                    cover: t.art,
+                    ..Stream::default()
+                })
+                .collect(),
+            ..Probe::default()
+        }
+    }
+
+    pub fn start_export(&mut self, c: &ExportChoices) -> Result<()> {
+        if let Some(p) = self.export_problem(c) {
+            bail!(p);
+        }
+        anyhow::ensure!(!c.name.trim().is_empty(), "the file needs a name");
+        let cur = self.current.as_ref().context("Nothing is open")?;
+        // (Nor the name of one still being made.)
+        let (name, ext) = (c.name.trim(), c.container().ext());
+        let mut output = export::free_name(&c.dir, name, ext);
+        for n in 2.. {
+            let taken = |j: &JobInfo| j.state == JobState::Running && j.target == output;
+            if !self.jobs.iter().any(taken) {
+                break;
+            }
+            output = export::free_name(&c.dir, &format!("{name} ({n})"), ext);
+        }
+        let mut enhancements = self.settings.enhancements;
+        // (Where RIFE can't run it is left out, as in playing.)
+        if enhancements.interpolation == Interpolation::Rife && !self.caps.rife {
+            enhancements.interpolation = Interpolation::Off;
+        }
+        let job = Job {
+            source: cur.source.clone(),
+            output: output.clone(),
+            container: c.container(),
+            encode: c.encode.then(|| Encode {
+                codec: c.codec(),
+                quality: c.quality,
+                hardware: c.hardware,
+                height: export::HEIGHTS[c.height.min(export::HEIGHTS.len() - 1)],
+                enhancements,
+                speed: self.speed,
+                pitch: self.pitch,
+                caps: self.caps,
+            }),
+            range: self.ab_range().filter(|_| c.range),
+        };
+        if self.settings.export_dir.as_ref() != Some(&c.dir) {
+            self.settings.export_dir = Some(c.dir.clone());
+            self.changed();
+        }
+        let title = output
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        self.run_job(title, output.clone(), move |cancel, progress| {
+            let note = export::run(&job, cancel, |p| {
+                let mut text = match p.fraction {
+                    f if f >= 0.0 => format!("{:.0} %", f * 100.0),
+                    _ => "Exporting…".into(),
+                };
+                if p.speed > 0.0 {
+                    text += &format!(" · {:.2}× · {} left", p.speed, time::clock(p.left as f64));
+                }
+                progress(p.fraction, text)
+            })?;
+            Ok((output, note))
+        });
+        Ok(())
+    }
+
+    // -------------------------------------------------------------- events
+
+    /// Takes in what happened: to be called after every `wake`.
+    pub fn poll(&mut self) -> Vec<Notice> {
+        let mut out = Vec::new();
+        for e in self.player.poll() {
+            match e {
+                Event::Loaded => self.loaded(),
+                Event::Ended => {
+                    self.note_place();
+                    // (Not while something is being exported or saved.)
+                    let wanted = self.settings.close_at_end || self.close_this_time;
+                    if wanted && !self.settings.repeat && !self.busy() {
+                        out.push(Notice::Close);
+                    }
+                }
+                Event::Failed(why) => {
+                    let what = self.title();
+                    self.current = None;
+                    out.push(Notice::Toast(
+                        format!("{what} can't be played: {why}"),
+                        true,
+                    ));
+                }
+                Event::Trouble(why) => out.push(Notice::Toast(why, true)),
+            }
+        }
+        while let Ok(n) = self.news_rx.try_recv() {
+            match n {
+                JobNews::Caps(caps, gpu) => {
+                    self.caps = caps;
+                    self.gpu = gpu;
+                    self.caps_known = true;
+                    self.player.set_caps(caps);
+                }
+                JobNews::Address(n, r) if n == self.address.number => {
+                    self.address.busy = false;
+                    match r {
+                        Ok(m) => {
+                            self.settings.remember_url(&self.address.url.clone());
+                            self.changed();
+                            self.address.media = Some(m);
+                        }
+                        Err(e) => self.address.error = e,
+                    }
+                }
+                JobNews::Address(..) => {}
+                JobNews::Progress(id, f, text) => {
+                    if let Some(j) = self.jobs.iter_mut().find(|j| j.id == id) {
+                        (j.fraction, j.text) = (f, text);
+                    }
+                }
+                JobNews::Done(id, r) => {
+                    if let Some(j) = self.jobs.iter_mut().find(|j| j.id == id) {
+                        match r {
+                            Ok((file, note)) => {
+                                j.text = note.unwrap_or_else(|| {
+                                    let dir = file.parent().and_then(Path::file_name);
+                                    format!(
+                                        "Saved in {}",
+                                        dir.unwrap_or_default().to_string_lossy()
+                                    )
+                                });
+                                j.file = Some(file);
+                                j.state = JobState::Done;
+                                j.fraction = 1.0;
+                            }
+                            Err(e) => {
+                                j.text = e;
+                                j.state = JobState::Failed;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn loaded(&mut self) {
+        // The subtitles beside the file, unless it brings its own.
+        let beside = self
+            .current
+            .as_ref()
+            .and_then(|c| c.path.as_deref())
+            .and_then(|p| subs::find(p).into_iter().next());
+        if let Some(f) = beside {
+            if self.subtitle().is_none() {
+                self.add_subtitle_file(&f);
+            }
+        }
+    }
+
+    /// "1080p · H.264 · 23.976 fps · vaapi", or the sound's codec.
+    pub fn info(&self) -> String {
+        let s = self.player.state();
+        let mut parts = Vec::new();
+        if s.has_video() && s.shape.height > 0 {
+            parts.push(format!("{}×{}", s.shape.width, s.shape.height));
+            parts.push(s.video_codec.clone());
+            if s.shape.fps > 0.0 {
+                parts.push(format!("{} fps", fps_label(s.shape.fps)));
+            }
+            if !matches!(s.hwdec.as_str(), "" | "no") {
+                parts.push(s.hwdec.trim_end_matches("-copy").to_uppercase());
+            }
+        } else if !s.audio_codec.is_empty() {
+            parts.push(s.audio_codec.to_uppercase());
+        }
+        parts.retain(|p| !p.is_empty());
+        parts.join(" · ")
+    }
+}
+
+/// "25", "23.976".
+fn fps_label(v: f64) -> String {
+    let t = format!("{v:.3}");
+    t.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+/// The sliders' places along their ways, 0..1.
+pub fn slider_at(index: usize, v: f32) -> f32 {
+    let (_, _, lo, hi) = enhance::SLIDERS[index];
+    (v - lo) / (hi - lo)
+}
+pub fn slider_value(index: usize, at: f32) -> f32 {
+    let (_, _, lo, hi) = enhance::SLIDERS[index];
+    lo + at.clamp(0.0, 1.0) * (hi - lo)
+}

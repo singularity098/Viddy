@@ -1,0 +1,20 @@
+[package]
+name = "viddy-player"
+description = "Viddy's player: libmpv, drawing into any OpenGL texture or an Android surface"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+env_logger.workspace = true
+
+[dependencies]
+viddy-core.workspace = true
+anyhow.workspace = true
+log.workspace = true
+serde_json.workspace = true
+libloading = "0.8"
+libc = "0.2"
+glow = "0.16"

@@ -1,0 +1,40 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/viddy-core",
+    "crates/viddy-player",
+    "crates/viddy",
+    #A
+    "crates/uniffi-bindgen",
+]
+default-members = ["crates/viddy", "crates/viddy-core", "crates/viddy-player"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/singularity098/Viddy"
+
+[workspace.dependencies]
+viddy-core = { path = "crates/viddy-core" }
+viddy-player = { path = "crates/viddy-player" }
+anyhow = "1"
+log = "0.4"
+env_logger = "0.11"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+directories = "6"
+tempfile = "3"
+
+[profile.dev]
+opt-level = 1
+
+# Slint's generated code: quick to build matters more here.
+[profile.dev.package.viddy]
+opt-level = 0
+debug = "line-tables-only"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true

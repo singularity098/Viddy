@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Viddy
+GenericName=Video Player
+Comment=Plays videos and makes them look better
+Exec=viddy %U
+Icon=viddy
+StartupWMClass=viddy
+Terminal=false
+Categories=AudioVideo;Video;Player;
+Keywords=video;movie;film;player;upscale;interpolate;stream;youtube;convert;
+MimeType=

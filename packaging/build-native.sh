@@ -1,0 +1,165 @@
+#!/usr/bin/env bash
+# Builds and gathers the native libraries and tools the Linux package carries,
+# so it does not depend on what the system has installed:
+#
+#   packaging/build-native.sh [OUT]          (default build/native/linux)
+#
+#   lib/            libmpv, FFmpeg's libraries, libass and what it needs
+#   lib/fallback/   libraries most desktops have (VA-API, PulseAudio...),
+#                   used only where the system lacks them; `order` lists them
+#   lib/viddy_rife.so, models/rife   the RIFE motion interpolation filter
+#   bin/            ffmpeg, ffprobe, yt-dlp, and qjs (QuickJS, which yt-dlp
+#                   needs for YouTube)
+#
+# OUT must not exist yet: nothing is ever deleted here. What is built on the
+# way is kept in build/native-work, so another run is quick.
+#
+# FFmpeg is BtbN's build (GPL, shared), pinned below with its checksum.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(dirname "$HERE")"
+OUT="${1:-$ROOT/build/native/linux}"
+WORK="${WORK:-$ROOT/build/native-work}"
+if [ -e "$OUT" ]; then
+  echo "$OUT exists already: move it away first, or name another folder" >&2
+  exit 1
+fi
+mkdir -p "$WORK"
+WORK="$(cd "$WORK" && pwd)"
+
+FFMPEG_TAG=autobuild-2026-12-30-12-43
+FFMPEG_NAME=ffmpeg-n8.1.4-54-gc9f829d653-linux64-gpl-shared-8.1
+FFMPEG_SHA=5f7588b1031db32f98703dfe3dadbcbe274f9e793eac88408ecaeb7dddc80a55
+MPV_TAG=v0.42.0
+PLACEBO_TAG=v7.387.0
+RIFE_COMMIT=a7532fc3f9f8f008cd6eecd6f2ffe2a9698e0cf7
+QUICKJS_TAG=v0.19.0
+NVCODEC_TAG=n13.1.15.0
+
+fetch() { # url file
+  curl -fsSL --retry 4 --retry-all-errors -o "$2.part" "$1" && mv "$2.part" "$2"
+}
+clone() { # url ref dir
+  [ -f "$3/.git/viddy-ready" ] && return
+  git init -q "$3"
+  git -C "$3" fetch -q --depth 1 "$1" "$2"
+  git -C "$3" checkout -q -f FETCH_HEAD
+  git -C "$3" remote add origin "$1" 2> /dev/null || true
+  git -C "$3" submodule update -q --init --recursive --depth 1
+  touch "$3/.git/viddy-ready"
+}
+
+# ------------------------------------------------------------------ FFmpeg
+FF="$WORK/$FFMPEG_NAME"
+if [ ! -f "$FF/ready" ]; then
+  fetch "https://github.com/BtbN/FFmpeg-Builds/releases/download/$FFMPEG_TAG/$FFMPEG_NAME.tar.xz" "$WORK/ffmpeg.tar.xz"
+  echo "$FFMPEG_SHA  $WORK/ffmpeg.tar.xz" | sha256sum -c -
+  tar -xJf "$WORK/ffmpeg.tar.xz" -C "$WORK"
+  sed -i "s|^prefix=.*|prefix=$FF|" "$FF"/lib/pkgconfig/*.pc
+  touch "$FF/ready"
+fi
+
+# --------------------------------------------------- libplacebo, then libmpv
+export PKG_CONFIG_PATH="$FF/lib/pkgconfig:$WORK/prefix/lib/pkgconfig"
+build_mpv() {
+  clone https://github.com/haasn/libplacebo "$PLACEBO_TAG" "$WORK/libplacebo"
+  if [ ! -f "$WORK/prefix/lib/pkgconfig/libplacebo.pc" ]; then
+    meson setup "$WORK/libplacebo/build" "$WORK/libplacebo" --prefix "$WORK/prefix" --libdir lib \
+      --buildtype release -Ddefault_library=static -Dvulkan=disabled -Dopengl=enabled \
+      -Dglslang=disabled -Dshaderc=disabled -Dlcms=disabled -Dlibdovi=disabled \
+      -Dunwind=disabled -Dxxhash=disabled -Ddemos=false -Dtests=false
+    ninja -C "$WORK/libplacebo/build" install
+  fi
+  clone https://github.com/FFmpeg/nv-codec-headers "$NVCODEC_TAG" "$WORK/nv-codec-headers"
+  make -s -C "$WORK/nv-codec-headers" PREFIX="$WORK/prefix" install
+  clone https://github.com/mpv-player/mpv "$MPV_TAG" "$WORK/mpv"
+  # VA-API on a DRM node only needs libva-drm, not mpv's whole DRM output
+  # (which needs libraries older distributions do not have).
+  sed -i "s/require(libva.found() and features\['drm'\])/require(libva.found())/" "$WORK/mpv/meson.build"
+  if [ ! -f "$WORK/prefix/lib/libmpv.so.2" ]; then
+    meson setup "$WORK/mpv/build" "$WORK/mpv" --prefix "$WORK/prefix" --libdir lib \
+      --buildtype release -Dauto_features=disabled \
+      -Dlibmpv=true -Dcplayer=false -Dlua=disabled -Dgpl=true -Dbuild-date=false \
+      -Dgl=enabled -Dplain-gl=enabled -Degl=enabled -Ddrm=auto \
+      -Dvaapi=enabled -Dvaapi-drm=enabled -Dcuda-hwaccel=enabled -Dcuda-interop=enabled \
+      -Dalsa=enabled -Dpulse=enabled -Diconv=enabled -Dzlib=enabled \
+      -Dc_link_args="-Wl,--exclude-libs,ALL"
+    ninja -C "$WORK/mpv/build" install
+  fi
+}
+
+# -------------------------------------------------------------------- RIFE
+build_rife() {
+  clone https://github.com/nihui/rife-ncnn-vulkan "$RIFE_COMMIT" "$WORK/rife"
+  # Its paths are cut off at 256 bytes.
+  sed -i 's/path\[256\]/path[4096]/' "$WORK/rife/src/rife.cpp"
+  # (From there: its shader step writes files where it is run.)
+  mkdir -p "$WORK/rife-build"
+  (cd "$WORK/rife-build" && cmake -S "$ROOT/native/rife" -B . -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    -DRIFE_SRC="$WORK/rife/src" -DCMAKE_POLICY_VERSION_MINIMUM=3.5)
+  ninja -C "$WORK/rife-build" viddy_rife
+}
+
+# ------------------------------------------------------------------- tools
+get_tools() {
+  [ -f "$WORK/yt-dlp" ] ||
+    fetch https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux "$WORK/yt-dlp"
+  clone https://github.com/quickjs-ng/quickjs "$QUICKJS_TAG" "$WORK/quickjs"
+  cmake -S "$WORK/quickjs" -B "$WORK/quickjs-build" -G Ninja -DCMAKE_BUILD_TYPE=Release
+  ninja -C "$WORK/quickjs-build" qjs_exe
+}
+
+echo "== libmpv"; build_mpv
+echo "== RIFE"; build_rife
+echo "== tools"; get_tools
+
+# ------------------------------------------------------------------ gather
+mkdir -p "$OUT"/{lib/fallback,bin,models}
+OUT="$(cd "$OUT" && pwd)"
+cp -L "$WORK/prefix/lib/libmpv.so.2" "$OUT/lib/"
+for l in avcodec avdevice avfilter avformat avutil swresample swscale; do
+  # Under its soname (libavcodec.so.62), the shortest versioned name.
+  so="$(ls "$FF"/lib/lib$l.so.* | awk '{ print length, $0 }' | sort -n | head -1 | cut -d' ' -f2-)"
+  cp -L "$so" "$OUT/lib/"
+done
+cp "$WORK/rife-build/viddy_rife.so" "$OUT/lib/"
+cp -r "$WORK/rife/models/rife-v4.6" "$OUT/models/rife"
+cp "$WORK/rife/LICENSE" "$OUT/models/rife/LICENSE"
+cp "$FF"/bin/{ffmpeg,ffprobe} "$OUT/bin/"
+cp "$WORK/yt-dlp" "$OUT/bin/yt-dlp"
+cp "$WORK/quickjs-build/qjs" "$OUT/bin/qjs"
+chmod +x "$OUT"/bin/*
+
+# What libmpv needs besides: part of every desktop (left to the system),
+# better the system's own (fallback), or ours.
+system='^(ld-linux.*|libc|libm|libmvec|libdl|libpthread|librt|libgcc_s|libstdc\+\+|libresolv|libz|libGL|libEGL|libGLX|libGLdispatch|libOpenGL|libX11|libxcb|libXau|libXdmcp|libfontconfig|libfreetype|libexpat|libuuid|libvulkan|libpng16|libbrotli.*)\.so'
+fallback='^(libva|libva-drm|libdrm|libasound|libpulse|libpulsecommon.*|libdbus-1|libsystemd|libsndfile|libasyncns|libapparmor|libgcrypt|libgpg-error|liblz4|liblzma|libzstd|libcap|libFLAC|libogg|libvorbis|libvorbisenc|libopus|libmpg123|libmp3lame|libbsd|libmd|libX11-xcb)[.-]'
+: > "$OUT/lib/fallback/order"
+gather() { # library
+  local name path
+  LD_LIBRARY_PATH="$OUT/lib" ldd "$1" | awk '$2 == "=>" && $3 ~ /^\// { print $1, $3 }' |
+    while read -r name path; do
+      [[ "$name" =~ $system ]] && continue
+      if [[ "$name" =~ $fallback ]]; then
+        [ -f "$OUT/lib/fallback/$name" ] && continue
+        cp -L "$path" "$OUT/lib/fallback/$name"
+        gather "$path"
+        # After what it needs itself, so they can be loaded in this order.
+        echo "$name" >> "$OUT/lib/fallback/order"
+      else
+        [ -f "$OUT/lib/$name" ] && continue
+        cp -L "$path" "$OUT/lib/$name"
+        gather "$path"
+      fi
+    done
+}
+gather "$OUT/lib/libmpv.so.2"
+for so in "$OUT"/lib/*.so*; do
+  strip --strip-unneeded "$so"
+  patchelf --set-rpath '$ORIGIN' "$so"
+done
+strip "$OUT/bin/qjs"
+ls -la "$OUT/lib" "$OUT/lib/fallback" "$OUT/bin"
+cat "$OUT/lib/fallback/order"
+du -sh "$OUT"

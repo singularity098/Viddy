@@ -1,0 +1,21 @@
+[package]
+name = "viddy-core"
+description = "What Viddy knows without a window or a player: files, settings, enhancements, online videos, exports"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+directories.workspace = true
+ureq = "~3.5"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile.workspace = true

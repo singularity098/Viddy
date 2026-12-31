@@ -1,0 +1,723 @@
+//! The video enhancements: what they are, and how each is done, both while
+//! playing (mpv properties, GPU shaders and filters) and in an export (FFmpeg
+//! filters), so that an export looks like what was on screen.
+//!
+//! Standard effects are cheap. The AI ones are not: upscaling with a neural
+//! network runs as GPU shaders at the screen's size; RIFE motion
+//! interpolation runs as an FFmpeg filter (`native/rife`).
+
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Upscaler {
+    #[default]
+    Off,
+    /// AMD FidelityFX Super Resolution 1: not a network, very light.
+    Fsr1,
+    /// ArtCNN, small and large: networks for film and drawn video alike.
+    ArtCnn,
+    ArtCnnHq,
+    /// FSRCNNX: a network for film and TV.
+    Fsrcnnx,
+    /// Anime4K: a network for drawn video.
+    Anime4k,
+}
+
+impl Upscaler {
+    pub const ALL: [Upscaler; 6] = [
+        Upscaler::Off,
+        Upscaler::Fsr1,
+        Upscaler::ArtCnn,
+        Upscaler::ArtCnnHq,
+        Upscaler::Fsrcnnx,
+        Upscaler::Anime4k,
+    ];
+    pub fn label(self) -> &'static str {
+        match self {
+            Upscaler::Off => "Off",
+            Upscaler::Fsr1 => "AMD FSR 1",
+            Upscaler::ArtCnn => "ArtCNN",
+            Upscaler::ArtCnnHq => "ArtCNN HQ",
+            Upscaler::Fsrcnnx => "FSRCNNX",
+            Upscaler::Anime4k => "Anime4K",
+        }
+    }
+    pub fn detail(self) -> &'static str {
+        match self {
+            Upscaler::Off => "The player's own scaling.",
+            Upscaler::Fsr1 => {
+                "Edge-aware upscaling and sharpening. The lightest: runs on anything."
+            }
+            Upscaler::ArtCnn => "A neural network for film and animation alike.",
+            Upscaler::ArtCnnHq => "The larger ArtCNN: more detail, for a fast GPU.",
+            Upscaler::Fsrcnnx => "A neural network trained on photographs: film and TV.",
+            Upscaler::Anime4k => "A neural network for anime and other drawn video.",
+        }
+    }
+    fn shader(self) -> Option<&'static str> {
+        match self {
+            Upscaler::Off => None,
+            Upscaler::Fsr1 => Some(include_str!("../shaders/fsr1.glsl")),
+            Upscaler::ArtCnn => Some(include_str!("../shaders/ArtCNN_C4F16.glsl")),
+            Upscaler::ArtCnnHq => Some(include_str!("../shaders/ArtCNN_C4F32.glsl")),
+            Upscaler::Fsrcnnx => Some(include_str!("../shaders/FSRCNNX_x2_8-0-4-1.glsl")),
+            Upscaler::Anime4k => Some(include_str!("../shaders/Anime4K_Upscale_CNN_x2_M.glsl")),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Interpolation {
+    #[default]
+    Off,
+    /// Neighbouring frames blended, in step with the display.
+    Blend,
+    /// FFmpeg's motion estimation, on the processor.
+    Motion,
+    /// RIFE, a neural network, on the GPU.
+    Rife,
+}
+
+impl Interpolation {
+    pub const ALL: [Interpolation; 4] = [
+        Interpolation::Off,
+        Interpolation::Blend,
+        Interpolation::Motion,
+        Interpolation::Rife,
+    ];
+    pub fn label(self) -> &'static str {
+        match self {
+            Interpolation::Off => "Off",
+            Interpolation::Blend => "Blend",
+            Interpolation::Motion => "Motion (CPU)",
+            Interpolation::Rife => "RIFE (AI)",
+        }
+    }
+    pub fn detail(self) -> &'static str {
+        match self {
+            Interpolation::Off => "The video's own frame rate.",
+            Interpolation::Blend => {
+                "Blends neighbouring frames to the screen's rate. Light, a little soft."
+            }
+            Interpolation::Motion => {
+                "Follows the motion on the processor: slow, best kept to small videos."
+            }
+            Interpolation::Rife => "A neural network draws the frames in between, on the GPU.",
+        }
+    }
+}
+
+/// What this device can do; set once at the start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Caps {
+    /// The player can run FFmpeg filters (Android's can't).
+    pub filters: bool,
+    /// The RIFE filter is there, with a GPU for it.
+    pub rife: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Enhancements {
+    /// Off, everything below is kept but not applied (to compare).
+    pub enabled: bool,
+    /// 0..100.
+    pub grain: f32,
+    /// In pixels, 1..4.
+    pub grain_size: f32,
+    pub sharpen: f32,
+    pub deband: f32,
+    /// -100..100.
+    pub hue: f32,
+    pub brightness: f32,
+    pub contrast: f32,
+    pub saturation: f32,
+    pub gamma: f32,
+    /// Percent cut off each side, 0..45.
+    pub crop_left: f32,
+    pub crop_right: f32,
+    pub crop_top: f32,
+    pub crop_bottom: f32,
+
+    pub upscaler: Upscaler,
+    pub interpolation: Interpolation,
+    /// Frames for each one of the video: 2..4.
+    pub factor: u32,
+    /// RIFE looks for motion at half size: faster.
+    pub rife_half: bool,
+    /// The video is made this tall at most before interpolating (0: as it is).
+    pub interpolation_height: u32,
+}
+
+impl Default for Enhancements {
+    fn default() -> Self {
+        Enhancements {
+            enabled: true,
+            grain: 0.0,
+            grain_size: 1.5,
+            sharpen: 0.0,
+            deband: 0.0,
+            hue: 0.0,
+            brightness: 0.0,
+            contrast: 0.0,
+            saturation: 0.0,
+            gamma: 0.0,
+            crop_left: 0.0,
+            crop_right: 0.0,
+            crop_top: 0.0,
+            crop_bottom: 0.0,
+            upscaler: Upscaler::Off,
+            interpolation: Interpolation::Off,
+            factor: 2,
+            rife_half: false,
+            interpolation_height: 1080,
+        }
+    }
+}
+
+/// The sliders of the effects tab: id, name, least, most.
+pub const SLIDERS: &[(&str, &str, f32, f32)] = &[
+    ("grain", "Film grain", 0.0, 100.0),
+    ("grain-size", "Grain size", 1.0, 4.0),
+    ("sharpen", "Sharpening", 0.0, 100.0),
+    ("deband", "Banding removal", 0.0, 100.0),
+    ("brightness", "Brightness", -100.0, 100.0),
+    ("contrast", "Contrast", -100.0, 100.0),
+    ("saturation", "Saturation", -100.0, 100.0),
+    ("gamma", "Gamma", -100.0, 100.0),
+    ("hue", "Hue", -100.0, 100.0),
+    ("crop-left", "Crop left", 0.0, 45.0),
+    ("crop-right", "Crop right", 0.0, 45.0),
+    ("crop-top", "Crop top", 0.0, 45.0),
+    ("crop-bottom", "Crop bottom", 0.0, 45.0),
+];
+
+/// The playing video, as far as the enhancements depend on it.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct VideoShape {
+    pub width: u32,
+    pub height: u32,
+    pub fps: f64,
+}
+
+/// A shader to give the player: a name for its file, and what goes in it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Shader {
+    pub name: String,
+    pub code: String,
+}
+
+/// How the player gets the enhancements.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Playback {
+    /// mpv properties to set.
+    pub props: Vec<(&'static str, String)>,
+    pub shaders: Vec<Shader>,
+    /// mpv's `vf` ("" for none).
+    pub vf: String,
+}
+
+impl Enhancements {
+    pub fn get(&self, id: &str) -> f32 {
+        match id {
+            "grain" => self.grain,
+            "grain-size" => self.grain_size,
+            "sharpen" => self.sharpen,
+            "deband" => self.deband,
+            "hue" => self.hue,
+            "brightness" => self.brightness,
+            "contrast" => self.contrast,
+            "saturation" => self.saturation,
+            "gamma" => self.gamma,
+            "crop-left" => self.crop_left,
+            "crop-right" => self.crop_right,
+            "crop-top" => self.crop_top,
+            "crop-bottom" => self.crop_bottom,
+            _ => 0.0,
+        }
+    }
+
+    pub fn set(&mut self, id: &str, v: f32) {
+        let Some(&(_, _, lo, hi)) = SLIDERS.iter().find(|s| s.0 == id) else {
+            return;
+        };
+        let v = if v.is_finite() { v.clamp(lo, hi) } else { lo };
+        // (Whole steps, but for the grain's size.)
+        let v = if hi > 10.0 {
+            v.round()
+        } else {
+            (v * 10.0).round() / 10.0
+        };
+        *match id {
+            "grain" => &mut self.grain,
+            "grain-size" => &mut self.grain_size,
+            "sharpen" => &mut self.sharpen,
+            "deband" => &mut self.deband,
+            "hue" => &mut self.hue,
+            "brightness" => &mut self.brightness,
+            "contrast" => &mut self.contrast,
+            "saturation" => &mut self.saturation,
+            "gamma" => &mut self.gamma,
+            "crop-left" => &mut self.crop_left,
+            "crop-right" => &mut self.crop_right,
+            "crop-top" => &mut self.crop_top,
+            _ => &mut self.crop_bottom,
+        } = v;
+    }
+
+    /// A slider back where it starts.
+    pub fn reset(&mut self, id: &str) {
+        self.set(id, Enhancements::default().get(id));
+    }
+
+    pub fn reset_effects(&mut self) {
+        for s in SLIDERS {
+            self.reset(s.0);
+        }
+    }
+
+    /// Any of the standard effects is on.
+    pub fn effects_on(&self) -> bool {
+        SLIDERS
+            .iter()
+            .any(|s| s.0 != "grain-size" && self.get(s.0) != 0.0)
+    }
+
+    pub fn ai_on(&self) -> bool {
+        self.upscaler != Upscaler::Off || self.interpolation != Interpolation::Off
+    }
+
+    /// Anything changes the picture.
+    pub fn active(&self) -> bool {
+        self.enabled && (self.effects_on() || self.ai_on())
+    }
+
+    /// What is on, in words: "Film grain 40 · RIFE (AI) 2×"; "" for nothing.
+    pub fn summary(&self) -> String {
+        if !self.enabled {
+            return String::new();
+        }
+        let mut out: Vec<String> = SLIDERS
+            .iter()
+            .filter(|s| s.0 != "grain-size" && self.get(s.0) != 0.0)
+            .map(|s| format!("{} {}", s.1, value_label(s.0, self.get(s.0))))
+            .collect();
+        if self.upscaler != Upscaler::Off {
+            out.push(format!("{} upscaling", self.upscaler.label()));
+        }
+        if self.interpolation != Interpolation::Off {
+            out.push(format!("{} {}×", self.interpolation.label(), self.factor));
+        }
+        out.join(" · ")
+    }
+
+    fn cropped(&self) -> bool {
+        self.crop_left + self.crop_right + self.crop_top + self.crop_bottom > 0.0
+    }
+
+    /// The part of a `w`×`h` picture that is kept: width, height, x, y (all
+    /// even, as video needs).
+    pub fn crop_rect(&self, w: u32, h: u32) -> (u32, u32, u32, u32) {
+        let even = |v: f32| (v.round() as u32) & !1;
+        let part = |of: u32, percent: f32| of as f32 * percent.clamp(0.0, 45.0) / 100.0;
+        let (x, y) = (even(part(w, self.crop_left)), even(part(h, self.crop_top)));
+        let cw = even(w as f32 - x as f32 - part(w, self.crop_right)).max(2);
+        let ch = even(h as f32 - y as f32 - part(h, self.crop_bottom)).max(2);
+        (cw.min(w - x), ch.min(h - y), x, y)
+    }
+
+    fn shaders(&self) -> Vec<Shader> {
+        let mut out = Vec::new();
+        let fill = |code: &str, amount: f32, size: f32| {
+            code.replace("float(AMOUNT)", &format!("{amount:.5}"))
+                .replace("float(SIZE)", &format!("{size:.2}"))
+        };
+        if let Some(code) = self.upscaler.shader() {
+            out.push(Shader {
+                name: format!("up-{:?}.glsl", self.upscaler),
+                code: code.to_string(),
+            });
+        }
+        if self.sharpen > 0.0 {
+            out.push(Shader {
+                name: format!("sharpen-{:.0}.glsl", self.sharpen),
+                code: fill(
+                    include_str!("../shaders/sharpen.glsl"),
+                    self.sharpen * 0.03,
+                    1.0,
+                ),
+            });
+        }
+        if self.grain > 0.0 {
+            out.push(Shader {
+                name: format!("grain-{:.0}-{:.1}.glsl", self.grain, self.grain_size),
+                code: fill(
+                    include_str!("../shaders/grain.glsl"),
+                    // Finer steps at the subtle end.
+                    0.22 * (self.grain / 100.0).powf(1.3),
+                    self.grain_size,
+                ),
+            });
+        }
+        out
+    }
+
+    /// The filters that make the frames in between; none when the frame rate
+    /// is not known, or already high.
+    fn interpolation_filters(&self, v: &VideoShape, caps: Caps) -> Vec<String> {
+        let n = self.factor.clamp(2, 4);
+        let kind = match self.interpolation {
+            Interpolation::Rife if !caps.rife => return Vec::new(),
+            k => k,
+        };
+        if !(1.0..=125.0).contains(&v.fps)
+            || matches!(kind, Interpolation::Off | Interpolation::Blend)
+        {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        let limit = self.interpolation_height;
+        if limit > 0 && v.height > limit {
+            out.push(format!("scale=-2:{limit}:flags=bicubic"));
+        }
+        let fps = v.fps * n as f64;
+        if kind == Interpolation::Rife {
+            out.push(format!("fps={fps:.6}"));
+            out.push(format!(
+                "frei0r=filter_name=viddy_rife:filter_params={n}|{}",
+                if self.rife_half { "y" } else { "n" }
+            ));
+            out.push(format!("setpts=PTS-{}/({fps:.6}*TB)", n - 1));
+        } else {
+            out.push(format!(
+                "minterpolate=fps={fps:.6}:mi_mode=mci:mc_mode=obmc:me_mode=bidir:me=epzs:mb_size=16"
+            ));
+        }
+        out
+    }
+
+    pub fn playback(&self, video: &VideoShape, caps: Caps) -> Playback {
+        let off = Enhancements {
+            interpolation: Interpolation::Off,
+            upscaler: Upscaler::Off,
+            ..Enhancements::default()
+        };
+        let e = if self.enabled { *self } else { off };
+        let vf = if caps.filters {
+            e.interpolation_filters(video, caps).join(",")
+        } else {
+            String::new()
+        };
+        let blend = e.interpolation == Interpolation::Blend;
+        let n = |v: f32| format!("{v:.0}");
+        let mut props = vec![
+            ("brightness", n(e.brightness)),
+            ("contrast", n(e.contrast)),
+            ("saturation", n(e.saturation)),
+            ("gamma", n(e.gamma)),
+            ("hue", n(e.hue)),
+            ("deband", if e.deband > 0.0 { "yes" } else { "no" }.into()),
+            ("deband-iterations", e.deband_iterations().to_string()),
+            ("deband-threshold", n(e.deband_threshold())),
+            ("deband-range", "16".into()),
+            ("deband-grain", "0".into()),
+            // Filters need the frames in memory.
+            (
+                "hwdec",
+                if vf.is_empty() { "auto" } else { "auto-copy" }.into(),
+            ),
+            (
+                "video-sync",
+                if blend { "display-resample" } else { "audio" }.into(),
+            ),
+            ("interpolation", if blend { "yes" } else { "no" }.into()),
+            ("tscale", "linear".into()),
+        ];
+        // The crop is in the pixels of the filtered picture.
+        let mut shape = *video;
+        if !vf.is_empty() && e.interpolation_height > 0 && shape.height > e.interpolation_height {
+            shape.width =
+                (shape.width as f64 * e.interpolation_height as f64 / shape.height as f64 / 2.0)
+                    .round() as u32
+                    * 2;
+            shape.height = e.interpolation_height;
+        }
+        props.push((
+            "video-crop",
+            if e.cropped() && shape.width > 0 && shape.height > 0 {
+                let (w, h, x, y) = e.crop_rect(shape.width, shape.height);
+                format!("{w}x{h}+{x}+{y}")
+            } else {
+                String::new()
+            },
+        ));
+        Playback {
+            props,
+            shaders: e.shaders(),
+            vf: if vf.is_empty() {
+                vf
+            } else {
+                format!("@viddy:lavfi=[{vf}]")
+            },
+        }
+    }
+
+    fn deband_iterations(&self) -> u32 {
+        1 + (self.deband / 34.0) as u32
+    }
+    /// In mpv's units, where 48 is usual.
+    fn deband_threshold(&self) -> f32 {
+        16.0 + self.deband * 0.9
+    }
+
+    /// The same for an export, as FFmpeg filters, to a picture of `size`.
+    /// With `gpu`, libplacebo runs the very shaders of the player, from the
+    /// file named (write `export_shader` there); without, FFmpeg's filters
+    /// come close, but there is no AI upscaling.
+    pub fn export_filters(
+        &self,
+        video: &VideoShape,
+        size: (u32, u32),
+        caps: Caps,
+        gpu: Option<&Path>,
+        ten_bit: bool,
+    ) -> Vec<String> {
+        let e = if self.enabled {
+            *self
+        } else {
+            Enhancements::default()
+        };
+        let mut out = Vec::new();
+        let mut shape = *video;
+        if e.cropped() {
+            let (w, h, x, y) = e.crop_rect(video.width, video.height);
+            out.push(format!("crop={w}:{h}:{x}:{y}"));
+            (shape.width, shape.height) = (w, h);
+        }
+        out.extend(e.interpolation_filters(&shape, caps));
+        if e.interpolation == Interpolation::Blend && (1.0..=125.0).contains(&video.fps) {
+            out.push(format!(
+                "minterpolate=fps={:.6}:mi_mode=blend",
+                video.fps * e.factor.clamp(2, 4) as f64
+            ));
+        }
+        let (w, h) = size;
+        let format = if ten_bit { "yuv420p10le" } else { "yuv420p" };
+        // As mpv understands its -100..100.
+        let brightness = e.brightness / 100.0;
+        let contrast = (e.contrast + 100.0) / 100.0;
+        let saturation = (e.saturation + 100.0) / 100.0;
+        let gamma = (8f32.ln() * e.gamma / 100.0).exp();
+        let hue = e.hue / 100.0 * std::f32::consts::PI;
+        if let Some(shader) = gpu {
+            let mut f = format!(
+                "libplacebo=w={w}:h={h}:reset_sar=1:format={format}:upscaler=ewa_lanczos:\
+                 brightness={brightness:.4}:contrast={contrast:.4}:saturation={saturation:.4}:\
+                 gamma={gamma:.4}:hue={hue:.4}"
+            );
+            if e.deband > 0.0 {
+                f += &format!(
+                    ":deband=1:deband_iterations={}:deband_threshold={:.3}:deband_radius=16:deband_grain=0",
+                    e.deband_iterations(),
+                    e.deband_threshold() / 16.384
+                );
+            }
+            if !e.shaders().is_empty() {
+                f += &format!(":custom_shader_path={}", escape(&shader.to_string_lossy()));
+            }
+            out.push(f);
+            return out;
+        }
+        if e.deband > 0.0 {
+            let t = 0.005 + e.deband * 0.00035;
+            out.push(format!(
+                "deband=1thr={t:.4}:2thr={t:.4}:3thr={t:.4}:range=16"
+            ));
+        }
+        if (w, h) != (shape.width, shape.height) {
+            out.push(format!("scale={w}:{h}:flags=lanczos,setsar=1"));
+        }
+        if e.sharpen > 0.0 {
+            out.push(format!(
+                "unsharp=3:3:{:.3}:3:3:0",
+                (e.sharpen * 0.02).min(1.9)
+            ));
+        }
+        if e.brightness != 0.0 || e.contrast != 0.0 || e.saturation != 0.0 || e.gamma != 0.0 {
+            // (eq's contrast turns around the middle grey, mpv's around black.)
+            out.push(format!(
+                "eq=contrast={contrast:.4}:brightness={:.4}:saturation={saturation:.4}:gamma={:.4}",
+                (brightness + 0.5 * (contrast - 1.0)).clamp(-1.0, 1.0),
+                gamma.clamp(0.1, 10.0)
+            ));
+        }
+        if e.hue != 0.0 {
+            out.push(format!("hue=h={:.2}", hue.to_degrees()));
+        }
+        if e.grain > 0.0 {
+            out.push(format!(
+                "noise=alls={:.0}:allf=t+u",
+                (60.0 * (e.grain / 100.0).powf(1.3)).max(1.0)
+            ));
+        }
+        out.push(format!("format={format}"));
+        out
+    }
+
+    /// The shaders of an export, as one file.
+    pub fn export_shader(&self) -> String {
+        if !self.enabled {
+            return String::new();
+        }
+        self.shaders()
+            .into_iter()
+            .map(|s| s.code + "\n")
+            .collect::<String>()
+    }
+}
+
+/// A slider's value as it reads: "40", "+12", "1.5", "10 %".
+pub fn value_label(id: &str, v: f32) -> String {
+    match id {
+        "grain-size" => format!("{v:.1}"),
+        id if id.starts_with("crop") => format!("{v:.0} %"),
+        id if SLIDERS.iter().any(|s| s.0 == id && s.2 < 0.0) && v > 0.0 => format!("+{v:.0}"),
+        _ if v < 0.0 => format!("−{:.0}", -v),
+        _ => format!("{v:.0}"),
+    }
+}
+
+/// The heights the video may be made before interpolating (0: its own).
+pub const INTERPOLATION_HEIGHTS: [u32; 5] = [0, 1080, 720, 540, 480];
+
+/// A value inside a filter graph: quoted against both the option's and the
+/// graph's own special characters.
+fn escape(s: &str) -> String {
+    let mut once = String::new();
+    for c in s.chars() {
+        if "\\':".contains(c) {
+            once.push('\\');
+        }
+        once.push(c);
+    }
+    let mut out = String::new();
+    for c in once.chars() {
+        if "\\'[],;".contains(c) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HD: VideoShape = VideoShape {
+        width: 1920,
+        height: 1080,
+        fps: 23.976,
+    };
+    const FULL: Caps = Caps {
+        filters: true,
+        rife: true,
+    };
+
+    fn prop(p: &Playback, name: &str) -> String {
+        p.props.iter().find(|x| x.0 == name).unwrap().1.clone()
+    }
+
+    #[test]
+    fn nothing_on_changes_nothing() {
+        let e = Enhancements::default();
+        assert!(!e.active());
+        let p = e.playback(&HD, FULL);
+        assert!(p.shaders.is_empty() && p.vf.is_empty());
+        assert_eq!(prop(&p, "video-crop"), "");
+        assert_eq!(prop(&p, "hwdec"), "auto");
+        assert_eq!(
+            e.export_filters(&HD, (1920, 1080), FULL, None, false),
+            ["format=yuv420p"]
+        );
+    }
+
+    #[test]
+    fn sliders_stay_in_range() {
+        let mut e = Enhancements::default();
+        for (id, _, lo, hi) in SLIDERS {
+            e.set(id, 1e9);
+            assert_eq!(e.get(id), *hi, "{id}");
+            e.set(id, f32::NAN);
+            assert_eq!(e.get(id), *lo, "{id}");
+        }
+        e.reset_effects();
+        assert_eq!(e, Enhancements::default());
+    }
+
+    #[test]
+    fn crop_is_even_and_inside() {
+        let mut e = Enhancements::default();
+        for s in ["crop-left", "crop-right", "crop-top", "crop-bottom"] {
+            e.set(s, 45.0);
+        }
+        let (w, h, x, y) = e.crop_rect(1919, 1079);
+        assert!(w > 0 && h > 0 && x + w <= 1919 && y + h <= 1079);
+        assert!([w, h, x, y].iter().all(|v| v % 2 == 0));
+    }
+
+    #[test]
+    fn rife_needs_its_filter() {
+        let e = Enhancements {
+            interpolation: Interpolation::Rife,
+            interpolation_height: 720,
+            ..Default::default()
+        };
+        let p = e.playback(&HD, FULL);
+        assert_eq!(
+            p.vf,
+            "@viddy:lavfi=[scale=-2:720:flags=bicubic,fps=47.952000,\
+             frei0r=filter_name=viddy_rife:filter_params=2|n,setpts=PTS-1/(47.952000*TB)]"
+        );
+        assert_eq!(prop(&p, "hwdec"), "auto-copy");
+        assert!(e.playback(&HD, Caps::default()).vf.is_empty());
+        assert!(e
+            .playback(&VideoShape { fps: 0.0, ..HD }, FULL)
+            .vf
+            .is_empty());
+    }
+
+    #[test]
+    fn switched_off_is_off() {
+        let mut e = Enhancements {
+            enabled: false,
+            upscaler: Upscaler::Fsr1,
+            grain: 50.0,
+            crop_left: 10.0,
+            ..Default::default()
+        };
+        assert!(e.playback(&HD, FULL).shaders.is_empty());
+        assert_eq!(prop(&e.playback(&HD, FULL), "video-crop"), "");
+        e.enabled = true;
+        assert_eq!(e.playback(&HD, FULL).shaders.len(), 2);
+        assert!(!e.export_shader().contains("AMOUNT"));
+    }
+
+    #[test]
+    fn says_what_is_on() {
+        let mut e = Enhancements {
+            interpolation: Interpolation::Rife,
+            hue: -5.0,
+            ..Default::default()
+        };
+        assert_eq!(e.summary(), "Hue −5 · RIFE (AI) 2×");
+        e.enabled = false;
+        assert_eq!(e.summary(), "");
+    }
+
+    #[test]
+    fn paths_in_filters() {
+        assert_eq!(escape("/tmp/a b:c"), "/tmp/a b\\\\:c");
+    }
+}

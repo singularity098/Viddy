@@ -1,0 +1,45 @@
+[package]
+name = "viddy"
+description = "A video player that makes videos look better"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "viddy"
+path = "src/main.rs"
+
+[features]
+default = ["skia"]
+# Skia antialiases curves and thin lines far better than femtovg. Build with
+# `--no-default-features` to use femtovg only, e.g. where Skia's prebuilt
+# binaries cannot be downloaded.
+skia = ["slint/renderer-skia-opengl"]
+
+[dependencies]
+viddy-core.workspace = true
+viddy-player.workspace = true
+anyhow.workspace = true
+log.workspace = true
+env_logger.workspace = true
+slint = { version = "~1.14", default-features = false, features = [
+    "std",
+    "compat-1-2",
+    "backend-winit",
+    "renderer-femtovg",
+    "accessibility",
+    # Moving and resizing the frameless window with the window manager.
+    "unstable-winit-030",
+] }
+# The system's file and folder pickers (XDG portal on Linux).
+rfd = "0.15"
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[build-dependencies]
+slint-build = "~1.14"

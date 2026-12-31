@@ -1,0 +1,1339 @@
+//! The window's logic: what the user does goes to the session, and what the
+//! session holds goes to the window.
+
+use anyhow::Result;
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use std::cell::RefCell;
+use std::ffi::CStr;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use viddy_core::enhance::{self, Interpolation, Upscaler, INTERPOLATION_HEIGHTS, SLIDERS};
+use viddy_core::export::{Container, VideoCodec, HEIGHTS, QUALITIES};
+use viddy_core::online::{Cookies, SAVE_AS};
+use viddy_core::settings::{pitch_label, speed_label, Settings};
+use viddy_core::{formats, time};
+use viddy_player::session::{slider_at, slider_value, ExportChoices, JobState, Notice, Session};
+
+use crate::files::{tilde, Files};
+use crate::window::{self, WinPhase};
+use crate::{
+    About, Address, Browser, Choice, Effect, Enhance, Export, JobRow, Jobs, MainWindow, Now,
+    Panels, Prefs, Subs, Theme,
+};
+
+#[derive(Default)]
+pub struct StartOptions {
+    pub fullscreen: Option<bool>,
+    pub close_at_end: bool,
+    /// A file, a folder or an address.
+    pub open: Option<PathBuf>,
+}
+
+pub(crate) fn ss(s: impl AsRef<str>) -> SharedString {
+    SharedString::from(s.as_ref())
+}
+
+fn list<T: AsRef<str>>(items: impl IntoIterator<Item = T>) -> ModelRc<SharedString> {
+    ModelRc::new(VecModel::from(
+        items.into_iter().map(ss).collect::<Vec<_>>(),
+    ))
+}
+
+pub struct App {
+    ui: slint::Weak<MainWindow>,
+    pub(crate) session: Session,
+    pub(crate) files: Files,
+    pub(crate) win_phase: WinPhase,
+    toast_until: Option<Instant>,
+    picker_open: bool,
+    /// The window was asked to close while something was being exported.
+    close_asked: bool,
+    /// Opened once the player can draw.
+    at_start: Option<PathBuf>,
+    export_dir: PathBuf,
+    ytdlp: String,
+    /// What the panels last showed, to leave them be when nothing changed.
+    shown: Shown,
+}
+
+#[derive(Default, PartialEq, Clone)]
+struct Shown {
+    subs: Vec<String>,
+    sounds: Vec<String>,
+    open: Option<PathBuf>,
+    gpu: bool,
+}
+
+macro_rules! on {
+    ($app:expr, $target:expr, $method:ident, |$a:ident $(, $arg:ident : $t:ty)*| $body:expr) => {{
+        let weak = Rc::downgrade(&$app);
+        $target.$method(move |$($arg: $t),*| {
+            if let Some(app) = weak.upgrade() {
+                match app.try_borrow_mut() {
+                    Ok(mut guard) => {
+                        let $a: &mut App = &mut guard;
+                        $body;
+                    }
+                    Err(_) => log::warn!("ignored a re-entrant call to {}", stringify!($method)),
+                }
+            }
+        });
+    }};
+}
+
+thread_local! {
+    static CURSOR: std::cell::Cell<(f32, f32)> = const { std::cell::Cell::new((0.0, 0.0)) };
+    static APP: RefCell<std::rc::Weak<RefCell<App>>> = const { RefCell::new(std::rc::Weak::new()) };
+}
+
+/// Runs on the window's thread with the app, from any thread.
+fn with_app(f: impl FnOnce(&mut App) + Send + 'static) {
+    let _ = slint::invoke_from_event_loop(move || run_with_app(f));
+}
+
+fn run_with_app(f: impl FnOnce(&mut App) + 'static) {
+    let Some(app) = APP.with(|a| a.borrow().upgrade()) else {
+        return;
+    };
+    match app.try_borrow_mut() {
+        Ok(mut a) => f(&mut a),
+        // In the middle of something: right after it.
+        Err(_) => slint::Timer::single_shot(Duration::ZERO, move || run_with_app(f)),
+    };
+}
+
+impl App {
+    pub fn new(ui: &MainWindow, opts: StartOptions) -> Result<Rc<RefCell<App>>> {
+        // However often the player calls, one look at it is under way.
+        let waiting = Arc::new(AtomicBool::new(false));
+        let wake = Arc::new(move || {
+            if !waiting.swap(true, Ordering::AcqRel) {
+                let waiting = waiting.clone();
+                with_app(move |a| {
+                    waiting.store(false, Ordering::Release);
+                    a.poll();
+                });
+            }
+        });
+        let mut session = Session::new(wake, Vec::new(), Default::default())?;
+        session.find_caps();
+        session.close_this_time = opts.close_at_end;
+        if let Some(f) = opts.fullscreen {
+            session.settings.fullscreen = f;
+        }
+        let app = Rc::new(RefCell::new(App {
+            ui: ui.as_weak(),
+            session,
+            files: Files::default(),
+            win_phase: WinPhase::Waiting,
+            toast_until: None,
+            picker_open: false,
+            close_asked: false,
+            at_start: None,
+            export_dir: PathBuf::new(),
+            ytdlp: "Looking for its version…".into(),
+            shown: Shown::default(),
+        }));
+        APP.with(|a| *a.borrow_mut() = Rc::downgrade(&app));
+        Self::wire(&app, ui);
+        {
+            let mut a = app.borrow_mut();
+            a.init_ui();
+            let start = a.session.settings.home_dir();
+            a.navigate(&start, true);
+            a.at_start = opts.open;
+        }
+        // For what no event tells of: the window's place, the search,
+        // messages that go again.
+        let timer = slint::Timer::default();
+        let weak = Rc::downgrade(&app);
+        timer.start(
+            slint::TimerMode::Repeated,
+            Duration::from_millis(100),
+            move || {
+                if let Some(app) = weak.upgrade() {
+                    if let Ok(mut a) = app.try_borrow_mut() {
+                        a.tick();
+                    }
+                }
+            },
+        );
+        std::mem::forget(timer);
+        Ok(app)
+    }
+
+    pub(crate) fn ui(&self) -> MainWindow {
+        self.ui.upgrade().expect("window")
+    }
+
+    pub(crate) fn renderer(
+        &self,
+        get: &dyn Fn(&CStr) -> *const std::ffi::c_void,
+        update: Box<dyn Fn() + Send + Sync>,
+    ) -> Option<Result<viddy_player::Renderer>> {
+        Some(self.session.player.renderer(get, update))
+    }
+
+    /// The window can draw (or it is known that it can't draw videos).
+    pub(crate) fn ready() {
+        with_app(|a| {
+            if let Some(p) = a.at_start.take() {
+                a.open_external(&p);
+            }
+        });
+    }
+
+    // ------------------------------------------------------------- wiring
+
+    fn wire(app: &Rc<RefCell<App>>, ui: &MainWindow) {
+        let b = ui.global::<Browser>();
+        on!(app, b, on_activate, |a, i: i32| a.activate(i));
+        on!(app, b, on_export, |a, i: i32| {
+            a.activate(i);
+            a.show_export();
+        });
+        on!(app, b, on_back, |a| a.go_history(-1));
+        on!(app, b, on_forward, |a| a.go_history(1));
+        on!(app, b, on_up, |a| a.go_up());
+        on!(app, b, on_refresh, |a| a.refresh());
+        on!(app, b, on_home, |a| {
+            let h = a.session.settings.home_dir();
+            a.navigate(&h, true)
+        });
+        on!(app, b, on_go, |a, t: SharedString| a.go(&t));
+        on!(app, b, on_set_filter, |a, t: SharedString| a.set_filter(&t));
+        on!(app, b, on_set_search, |a, t: SharedString| a.set_search(&t));
+        on!(app, b, on_toggle_show_all, |a| {
+            let v = !a.session.settings.show_all_files;
+            a.set_flag("show-all", v)
+        });
+
+        let n = ui.global::<Now>();
+        on!(app, n, on_play_pause, |a| {
+            a.session.player.play_pause();
+            a.sync_now()
+        });
+        on!(app, n, on_stop, |a| {
+            a.session.stop();
+            a.sync_now()
+        });
+        on!(app, n, on_next, |a| a.step_file(1));
+        on!(app, n, on_previous, |a| a.step_file(-1));
+        on!(app, n, on_step, |a, d: i32| {
+            a.session.player.step(d < 0);
+            a.sync_now()
+        });
+        on!(app, n, on_seek, |a, f: f32| {
+            a.session.seek_fraction(f, false);
+            a.sync_now()
+        });
+        on!(app, n, on_seek_drag, |a, f: f32| a
+            .session
+            .seek_fraction(f, true));
+        on!(app, n, on_set_volume, |a, v: f32| {
+            a.session.set_volume(v);
+            a.sync_now()
+        });
+        on!(app, n, on_toggle_mute, |a| {
+            a.session.toggle_mute();
+            a.sync_now()
+        });
+        on!(app, n, on_toggle_repeat, |a| {
+            a.session.toggle_repeat();
+            a.sync_now()
+        });
+        on!(app, n, on_toggle_close_at_end, |a| {
+            let v = !a.session.settings.close_at_end;
+            a.set_flag("close-at-end", v)
+        });
+        on!(app, n, on_cycle_ab, |a| {
+            a.session.player.cycle_ab();
+            a.sync_now()
+        });
+        on!(app, n, on_set_speed, |a, v: f32| {
+            a.session.set_speed(v as f64);
+            a.sync_now();
+            let t = format!("Speed {}", speed_label(a.session.speed()));
+            a.toast(&t, false)
+        });
+        on!(app, n, on_set_pitch, |a, v: i32| {
+            a.session.set_pitch(v);
+            a.sync_now();
+            let t = format!("Pitch {}", pitch_label(a.session.pitch()));
+            a.toast(&t, false)
+        });
+        on!(app, n, on_open_file, |a| a.pick("open"));
+        on!(app, n, on_open_address, |a| a.show_address(""));
+        on!(app, n, on_export, |a| a.show_export());
+        {
+            let weak = Rc::downgrade(app);
+            n.on_time_at(move |f| {
+                let d = weak
+                    .upgrade()
+                    .and_then(|a| Some(a.try_borrow().ok()?.session.player.state().duration));
+                ss(time::clock(d.unwrap_or(0.0) * f as f64))
+            });
+        }
+
+        let s = ui.global::<Subs>();
+        on!(app, s, on_pick, |a, i: i32| a
+            .session
+            .pick_subtitle(usize::try_from(i).ok()));
+        on!(app, s, on_open_file, |a| a.pick("subtitle"));
+        on!(app, s, on_step_delay, |a, d: i32| {
+            a.session.step_sub_delay(d);
+            a.sync_subs()
+        });
+        on!(app, s, on_step_size, |a, d: i32| {
+            a.session.step_sub_size(d);
+            a.sync_subs()
+        });
+        on!(app, s, on_pick_sound, |a, i: i32| a
+            .session
+            .pick_sound(i.max(0) as usize));
+        on!(app, s, on_step_sound_delay, |a, d: i32| {
+            a.session.step_audio_delay(d);
+            a.sync_subs()
+        });
+
+        let e = ui.global::<Enhance>();
+        on!(app, e, on_set_enabled, |a, v: bool| a
+            .enhance(|e| e.enabled = v));
+        on!(app, e, on_set_effect, |a, i: i32, at: f32| {
+            let i = i.max(0) as usize;
+            a.enhance(|e| e.set(SLIDERS[i].0, slider_value(i, at)))
+        });
+        on!(app, e, on_reset_effect, |a, i: i32| a
+            .enhance(|e| e.reset(SLIDERS[i.max(0) as usize].0)));
+        on!(app, e, on_reset_effects, |a| a
+            .enhance(|e| e.reset_effects()));
+        on!(app, e, on_pick_upscaler, |a, i: i32| a
+            .enhance(|e| e.upscaler = Upscaler::ALL[i.max(0) as usize]));
+        on!(app, e, on_pick_interpolation, |a, i: i32| a.enhance(|e| {
+            e.interpolation = Interpolation::ALL[i.max(0) as usize]
+        }));
+        on!(app, e, on_set_factor, |a, n: i32| a
+            .enhance(|e| e.factor = n as u32));
+        on!(app, e, on_set_half, |a, v: bool| a
+            .enhance(|e| e.rife_half = v));
+        on!(app, e, on_set_height, |a, i: i32| a.enhance(|e| {
+            e.interpolation_height = INTERPOLATION_HEIGHTS[i.max(0) as usize]
+        }));
+        on!(app, e, on_reset_ai, |a| a.enhance(|e| {
+            e.upscaler = Upscaler::Off;
+            e.interpolation = Interpolation::Off;
+        }));
+
+        let j = ui.global::<Jobs>();
+        on!(app, j, on_close, |a, id: i32| {
+            a.session.close_job(id);
+            a.sync_jobs()
+        });
+        on!(app, j, on_open, |a, id: i32| {
+            if let Some(f) = a.session.job_file(id) {
+                a.play(&f);
+            }
+        });
+        on!(app, j, on_show_folder, |a, id: i32| {
+            if let Some(f) = a.session.job_file(id) {
+                a.reveal(&f);
+                a.ui().invoke_open_left();
+            }
+        });
+
+        let d = ui.global::<Address>();
+        on!(app, d, on_scan, |a| {
+            let ui = a.ui();
+            let d = ui.global::<Address>();
+            let cookies = if d.get_cookies() {
+                Cookies::Firefox
+            } else {
+                Cookies::None
+            };
+            a.session.look_up(&d.get_url(), cookies);
+            a.sync_address()
+        });
+        on!(app, d, on_pick_entry, |a, i: i32| {
+            let picked = a.session.address().media.as_ref().and_then(|m| {
+                let e = m.entries.get(i.max(0) as usize)?;
+                Some((e.1.clone(), a.session.address().cookies.clone()))
+            });
+            if let Some((url, cookies)) = picked {
+                a.ui().global::<Address>().set_url(ss(&url));
+                a.session.look_up(&url, cookies);
+                a.sync_address();
+            }
+        });
+        on!(app, d, on_pick_video, |a, i: i32| {
+            a.ui().global::<Address>().set_video(i);
+            a.sync_sound_within()
+        });
+        on!(app, d, on_cancel, |a| {
+            a.session.forget_address();
+            a.ui().global::<Address>().set_shown(false)
+        });
+        on!(app, d, on_stream, |a| {
+            let ui = a.ui();
+            let d = ui.global::<Address>();
+            let (v, s) = picks(&d);
+            match a.session.stream_address(v, s, d.get_subtitles()) {
+                Ok(()) => {
+                    d.set_shown(false);
+                    a.opened();
+                }
+                Err(e) => a.toast(&format!("{e:#}"), true),
+            }
+        });
+        on!(app, d, on_save, |a| {
+            let ui = a.ui();
+            let d = ui.global::<Address>();
+            let (v, s) = picks(&d);
+            let c = d.get_container().max(0) as usize;
+            match a.session.save_address(v, s, c, d.get_subtitles()) {
+                Ok(()) => d.set_shown(false),
+                Err(e) => a.toast(&format!("{e:#}"), true),
+            }
+            a.sync_jobs();
+        });
+        on!(app, d, on_choose_folder, |a| a.pick("download"));
+
+        let x = ui.global::<Export>();
+        on!(app, x, on_changed, |a| a.sync_export());
+        on!(app, x, on_choose_folder, |a| a.pick("export"));
+        on!(app, x, on_start, |a| {
+            let c = a.export_choices();
+            match a.session.start_export(&c) {
+                Ok(()) => a.ui().global::<Export>().set_shown(false),
+                Err(e) => a.toast(&format!("{e:#}"), true),
+            }
+            a.sync_jobs();
+        });
+
+        let about = ui.global::<About>();
+        about.set_version(ss(viddy_core::version_line()));
+        about.on_open_page(|| open_page(env!("CARGO_PKG_REPOSITORY")));
+
+        let p = ui.global::<Prefs>();
+        on!(app, p, on_add_video_dir, |a, t: SharedString| {
+            if !t.trim().is_empty() {
+                let d = viddy_core::browse::typed_path(&t, crate::files::home().as_deref());
+                a.add_video_dir(d);
+            }
+        });
+        on!(app, p, on_use_browser_dir, |a| {
+            let d = a.files.dir.clone();
+            a.add_video_dir(d)
+        });
+        on!(app, p, on_remove_video_dir, |a, i: i32| a
+            .remove_video_dir(i));
+        on!(app, p, on_move_video_dir, |a, i: i32, d: i32| a
+            .move_video_dir(i, d));
+        on!(app, p, on_set_home_dir, |a, i: i32| {
+            a.session.settings.home = i.max(0) as usize;
+            a.session.changed();
+            a.sync_dirs()
+        });
+        on!(app, p, on_set_flag, |a, id: SharedString, v: bool| a
+            .set_flag(&id, v));
+        on!(app, p, on_step_zoom, |a, d: i32| a.zoom_by(d));
+        on!(app, p, on_choose_dir, |a, which: SharedString| a
+            .pick(&which));
+        on!(app, p, on_set_theme, |a, i: i32| {
+            let ui = a.ui();
+            let t = ui.global::<Theme>();
+            t.set_index(i);
+            if let Some(n) = slint::Model::row_data(&t.get_names(), i.max(0) as usize) {
+                a.session.settings.theme = n.to_string();
+            }
+            a.session.changed();
+            a.sync_prefs()
+        });
+        on!(app, p, on_update_ytdlp, |a| {
+            let ui = a.ui();
+            let p = ui.global::<Prefs>();
+            p.set_ytdlp_busy(true);
+            p.set_ytdlp(ss("Updating…"));
+            std::thread::spawn(|| {
+                let r = viddy_core::tools::update_ytdlp();
+                with_app(move |a| {
+                    let ui = a.ui();
+                    let p = ui.global::<Prefs>();
+                    p.set_ytdlp_busy(false);
+                    match r {
+                        Ok(v) => {
+                            a.ytdlp = format!("Version {v}: the newest");
+                            a.toast(&format!("yt-dlp is now {v}"), false);
+                        }
+                        Err(e) => a.toast(&format!("yt-dlp was not updated: {e:#}"), true),
+                    }
+                    p.set_ytdlp(ss(&a.ytdlp));
+                });
+            });
+        });
+
+        // ---- the window
+        on!(app, ui, on_start_drag, |a| {
+            a.with_winit(|w| {
+                let _ = w.drag_window();
+            });
+            a.release_pointer();
+        });
+        on!(app, ui, on_browser_resized, |a, w: f32| {
+            a.session.settings.browser_width = w;
+            a.session.changed();
+        });
+        on!(app, ui, on_start_resize, |a, dir: SharedString| {
+            use slint::winit_030::winit::window::ResizeDirection as D;
+            let d = match dir.as_str() {
+                "n" => D::North,
+                "s" => D::South,
+                "e" => D::East,
+                "w" => D::West,
+                "ne" => D::NorthEast,
+                "nw" => D::NorthWest,
+                "se" => D::SouthEast,
+                _ => D::SouthWest,
+            };
+            a.with_winit(|w| {
+                let _ = w.drag_resize_window(d);
+            });
+            a.release_pointer();
+        });
+        on!(app, ui, on_minimize_window, |a| a
+            .ui()
+            .window()
+            .set_minimized(true));
+        on!(app, ui, on_toggle_maximize, |a| {
+            let ui = a.ui();
+            let m = !ui.window().is_maximized();
+            if m {
+                a.remember_window();
+            }
+            ui.window().set_maximized(m);
+            ui.set_window_maximized(m);
+            a.session.settings.maximized = m;
+            a.session.changed();
+        });
+        on!(app, ui, on_close_window, |a| {
+            if a.may_close() {
+                let _ = slint::quit_event_loop();
+            }
+        });
+        on!(app, ui, on_zoom_by, |a, d: i32| a.zoom_by(d));
+        on!(app, ui, on_rescaled, |a| a.apply_zoom());
+        on!(app, ui, on_toggle_fullscreen, |a| {
+            let v = !a.session.settings.fullscreen;
+            a.set_fullscreen(v);
+        });
+        on!(app, ui, on_seek_by, |a, s: i32| {
+            a.session.player.seek_by(s as f64);
+            a.sync_now();
+        });
+        on!(app, ui, on_volume_by, |a, d: f32| {
+            let v = a.session.settings.volume + d;
+            a.session.set_volume(v);
+            a.sync_now();
+        });
+        watch_window(ui);
+        ui.window().on_close_requested({
+            let weak = Rc::downgrade(app);
+            move || {
+                if let Some(app) = weak.upgrade() {
+                    if let Ok(mut a) = app.try_borrow_mut() {
+                        if !a.may_close() {
+                            return slint::CloseRequestResponse::KeepWindowShown;
+                        }
+                    }
+                }
+                slint::CloseRequestResponse::HideWindow
+            }
+        });
+    }
+
+    /// Once the window manager has taken over a move or a resize, the
+    /// button's release goes to it, not to us: without one, the element
+    /// pressed would keep the pointer and the window would ignore the mouse.
+    fn release_pointer(&self) {
+        let (x, y) = CURSOR.with(|c| c.get());
+        let position = slint::LogicalPosition::new(x, y);
+        let weak = self.ui.clone();
+        // After the press being handled now has been delivered.
+        slint::Timer::single_shot(Duration::ZERO, move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let w = ui.window();
+            w.dispatch_event(slint::platform::WindowEvent::PointerReleased {
+                position,
+                button: slint::platform::PointerEventButton::Left,
+            });
+            w.dispatch_event(slint::platform::WindowEvent::PointerExited);
+        });
+    }
+
+    pub(crate) fn with_winit(&self, f: impl FnOnce(&slint::winit_030::winit::window::Window)) {
+        use slint::winit_030::WinitWindowAccessor;
+        self.ui().window().with_winit_window(f);
+    }
+
+    fn init_ui(&mut self) {
+        let ui = self.ui();
+        let s = &self.session.settings;
+        let theme = ui.global::<Theme>();
+        let i = slint::Model::iter(&theme.get_names()).position(|n| n == s.theme.as_str());
+        theme.set_index(i.unwrap_or(0) as i32);
+        // The window comes back as it was (its size and place, maximised or
+        // fullscreen) once it is on screen: see `window_tick`. Its size is
+        // set before it shows, too: otherwise Slint first sizes it to its
+        // preferred size, and that resize could land after ours.
+        ui.window().set_size(slint::LogicalSize::new(
+            s.window_width as f32,
+            s.window_height as f32,
+        ));
+        ui.set_fullscreen(s.fullscreen);
+        ui.set_browser_width(s.browser_width);
+        ui.global::<Enhance>()
+            .set_heights(list(INTERPOLATION_HEIGHTS.map(|h| {
+                if h == 0 {
+                    "Its own".into()
+                } else {
+                    format!("{h}p")
+                }
+            })));
+        ui.global::<Address>().set_containers(list(SAVE_AS));
+        let x = ui.global::<Export>();
+        x.set_codecs(list(VideoCodec::ALL.map(|c| c.label())));
+        x.set_qualities(list(QUALITIES));
+        x.set_heights(list(HEIGHTS.map(|h| match h {
+            0 => "The video's own".into(),
+            h => format!("{h}p"),
+        })));
+        self.sync_prefs();
+        self.sync_now();
+        self.sync_enhance();
+        self.sync_subs();
+        std::thread::spawn(|| {
+            let v = viddy_core::tools::ytdlp_version();
+            with_app(move |a| {
+                a.ytdlp = match v {
+                    Some(v) => format!("Version {v}"),
+                    None => "Not found: online videos need it".into(),
+                };
+                a.ui().global::<Prefs>().set_ytdlp(ss(&a.ytdlp));
+            });
+        });
+    }
+
+    // ------------------------------------------------------------ opening
+
+    pub(crate) fn play(&mut self, path: &Path) {
+        match self.session.open_path(path) {
+            Ok(()) => self.opened(),
+            Err(e) => self.toast(&format!("{e:#}"), true),
+        }
+    }
+
+    fn opened(&mut self) {
+        self.sync_now();
+        self.sync_enhance();
+    }
+
+    fn step_file(&mut self, d: i32) {
+        match self.session.step_file(d) {
+            Ok(()) => self.opened(),
+            Err(e) => self.toast(&format!("{e:#}"), false),
+        }
+    }
+
+    /// From the command line, a drop, another start: a file, a folder, an
+    /// address.
+    pub fn open_external(&mut self, path: &Path) {
+        let text = path.to_string_lossy();
+        if formats::is_url(&text) {
+            self.show_address(&text);
+            return;
+        }
+        let path = if text.starts_with("file://") {
+            viddy_core::browse::typed_path(&text, None)
+        } else {
+            path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+        };
+        if path.is_dir() {
+            self.navigate(&path, true);
+            self.ui().invoke_open_left();
+        } else {
+            self.play(&path);
+            self.reveal(&path);
+        }
+    }
+
+    // ------------------------------------------------------------ dialogs
+
+    fn show_address(&mut self, url: &str) {
+        self.session.forget_address();
+        let ui = self.ui();
+        let d = ui.global::<Address>();
+        d.set_url(ss(url));
+        // Off each time, on purpose.
+        d.set_cookies(false);
+        d.set_recent(list(&self.session.settings.recent_urls));
+        self.sync_address();
+        d.set_shown(true);
+        // An address given from outside is looked up at once.
+        if !url.is_empty() {
+            self.session.look_up(url, Cookies::None);
+            self.sync_address();
+        }
+    }
+
+    fn sync_address(&mut self) {
+        let ui = self.ui();
+        let d = ui.global::<Address>();
+        let s = &self.session;
+        let a = s.address();
+        d.set_busy(a.busy);
+        d.set_error(ss(&a.error));
+        d.set_folder(ss(tilde(&s.settings.save_dir(&s.settings.download_dir))));
+        let was = d.get_found();
+        d.set_found(a.media.is_some());
+        let Some(m) = &a.media else { return };
+        if was {
+            return;
+        }
+        d.set_title(ss(&m.title));
+        d.set_detail(ss(a.detail()));
+        d.set_entries(list(m.entries.iter().map(|e| &e.0)));
+        d.set_videos(list(m.videos().iter().map(|f| &f.label)));
+        d.set_sounds(list(m.sounds().iter().map(|f| &f.label)));
+        d.set_video(a.first_video().map_or(-1, |i| i as i32));
+        d.set_sound(if m.sounds().is_empty() { -1 } else { 0 });
+        d.set_container(if m.videos().is_empty() { 3 } else { 0 });
+        d.set_has_subtitles(!m.subtitles.is_empty());
+        self.sync_sound_within();
+    }
+
+    fn sync_sound_within(&self) {
+        let ui = self.ui();
+        let d = ui.global::<Address>();
+        let within = usize::try_from(d.get_video()).ok().and_then(|i| {
+            let m = self.session.address().media.as_ref()?;
+            m.videos().get(i).map(|f| f.audio)
+        });
+        d.set_sound_within(within == Some(true));
+    }
+
+    fn show_export(&mut self) {
+        if !self.session.player.state().open {
+            self.toast("Open something to export first", false);
+            return;
+        }
+        let ui = self.ui();
+        let x = ui.global::<Export>();
+        let c = self.session.export_choices();
+        x.set_encode(c.encode);
+        x.set_containers(list(Container::ALL.map(|c| c.label())));
+        x.set_container(c.container as i32);
+        x.set_name(ss(&c.name));
+        x.set_height(0);
+        x.set_has_range(c.range);
+        x.set_range(c.range);
+        if let Some((a, b)) = self.session.ab_range() {
+            x.set_range_text(ss(format!("{} to {}", time::clock(a), time::clock(b))));
+        }
+        x.set_enhancements(ss(self.session.export_summary()));
+        self.export_dir = c.dir;
+        self.sync_export();
+        x.set_shown(true);
+    }
+
+    fn export_choices(&self) -> ExportChoices {
+        let ui = self.ui();
+        let x = ui.global::<Export>();
+        let i = |v: i32| v.max(0) as usize;
+        ExportChoices {
+            encode: x.get_encode(),
+            container: i(x.get_container()),
+            codec: i(x.get_codec()),
+            quality: i(x.get_quality()),
+            height: i(x.get_height()),
+            hardware: x.get_hardware(),
+            range: x.get_range(),
+            name: x.get_name().to_string(),
+            dir: self.export_dir.clone(),
+        }
+    }
+
+    fn sync_export(&mut self) {
+        let ui = self.ui();
+        let x = ui.global::<Export>();
+        let mut c = self.export_choices();
+        // WebM can't hold the usual codec: the one it is made for instead.
+        if c.encode && c.container() == Container::Webm && c.codec < 2 {
+            x.set_codec(2);
+            c.codec = 2;
+        }
+        x.set_ext(ss(c.container().ext()));
+        x.set_sound_only(c.container().audio_only());
+        x.set_folder(ss(tilde(&c.dir)));
+        x.set_problem(ss(self.session.export_problem(&c).unwrap_or_default()));
+    }
+
+    /// The system's picker: "open", "subtitle", or a folder ("video",
+    /// "download", "export").
+    fn pick(&mut self, what: &str) {
+        if self.picker_open {
+            return;
+        }
+        self.picker_open = true;
+        let what = what.to_string();
+        let start = match what.as_str() {
+            "download" => {
+                let s = &self.session.settings;
+                s.save_dir(&s.download_dir)
+            }
+            "export" => self.export_dir.clone(),
+            _ => self.files.dir.clone(),
+        };
+        std::thread::spawn(move || {
+            let d = rfd::FileDialog::new().set_directory(start);
+            let all: Vec<&str> = formats::VIDEO
+                .iter()
+                .chain(formats::AUDIO)
+                .copied()
+                .collect();
+            let picked = match what.as_str() {
+                "open" => d
+                    .set_title("Open a video")
+                    .add_filter("Video and sound", &all)
+                    .add_filter("Everything", &["*"])
+                    .pick_file(),
+                "subtitle" => d
+                    .set_title("Open subtitles")
+                    .add_filter("Subtitles", formats::SUBTITLE)
+                    .add_filter("Everything", &["*"])
+                    .pick_file(),
+                _ => d.set_title("Choose a folder").pick_folder(),
+            };
+            with_app(move |a| {
+                a.picker_open = false;
+                if let Some(p) = picked {
+                    a.picked(&what, p);
+                }
+            });
+        });
+    }
+
+    fn picked(&mut self, what: &str, p: PathBuf) {
+        match what {
+            "open" => self.open_external(&p),
+            "subtitle" => self.session.add_subtitle_file(&p),
+            "video" => self.add_video_dir(p),
+            "export" => {
+                self.export_dir = p;
+                self.sync_export();
+            }
+            _ => {
+                self.session.settings.download_dir = Some(p);
+                self.session.changed();
+                self.sync_prefs();
+                self.sync_address();
+            }
+        }
+    }
+
+    // ----------------------------------------------------------- settings
+
+    fn set_flag(&mut self, id: &str, v: bool) {
+        let s = &mut self.session.settings;
+        match id {
+            "show-all" => s.show_all_files = v,
+            "single-click" => s.single_click = v,
+            "hover-opens" => s.hover_opens_browser = v,
+            "resume" => s.resume = v,
+            "close-at-end" => s.close_at_end = v,
+            "native-wayland" => s.native_wayland = v,
+            "single-instance" => s.single_instance = v,
+            "hardware" => {
+                s.hardware_decoding = v;
+                self.session.player.set_hardware_decoding(v);
+            }
+            "fullscreen" => return self.set_fullscreen(v),
+            _ => return log::warn!("no setting {id}"),
+        }
+        self.session.changed();
+        self.sync_prefs();
+        if id == "show-all" {
+            self.refresh();
+        }
+    }
+
+    pub(crate) fn sync_prefs(&mut self) {
+        let ui = self.ui();
+        let p = ui.global::<Prefs>();
+        let s = &self.session.settings;
+        p.set_show_all(s.show_all_files);
+        ui.global::<Browser>().set_show_all(s.show_all_files);
+        p.set_single_click(s.single_click);
+        ui.global::<Browser>().set_single_click(s.single_click);
+        p.set_hover_opens(s.hover_opens_browser);
+        ui.set_hover_opens(s.hover_opens_browser);
+        p.set_resume(s.resume);
+        p.set_close_at_end(s.close_at_end);
+        ui.global::<Now>().set_close_at_end(s.close_at_end);
+        p.set_hardware(s.hardware_decoding);
+        p.set_fullscreen(s.fullscreen);
+        p.set_native_wayland(s.native_wayland);
+        p.set_single_instance(s.single_instance);
+        p.set_theme(ui.global::<Theme>().get_index());
+        p.set_download_dir(ss(tilde(&s.save_dir(&s.download_dir))));
+        p.set_ytdlp(ss(&self.ytdlp));
+        let gpu = match self.session.gpu() {
+            Some(g) => format!("\nRIFE on: {g}"),
+            None => String::new(),
+        };
+        ui.global::<About>()
+            .set_details(ss(format!("Settings: {}{gpu}", Settings::path().display())));
+        self.sync_zoom_pref();
+    }
+
+    pub(crate) fn mark_dirty(&mut self) {
+        self.session.changed();
+    }
+
+    pub(crate) fn set_fullscreen(&mut self, fs: bool) {
+        let ui = self.ui();
+        let w = ui.window();
+        if fs {
+            self.remember_window();
+            w.set_fullscreen(true);
+        } else {
+            w.set_fullscreen(false);
+            if self.session.settings.maximized {
+                w.set_maximized(true);
+                ui.set_window_maximized(true);
+            } else {
+                w.set_size(self.normal_size());
+                if let Some((x, y)) = self.saved_place() {
+                    w.set_position(slint::PhysicalPosition::new(x, y));
+                }
+            }
+        }
+        self.session.settings.fullscreen = fs;
+        ui.set_fullscreen(fs);
+        self.sync_prefs();
+        self.session.changed();
+    }
+
+    pub(crate) fn toast(&mut self, text: &str, error: bool) {
+        let ui = self.ui();
+        ui.set_toast(ss(text));
+        ui.set_toast_error(error);
+        let long = if error { 7000 } else { 2200 };
+        self.toast_until = Some(Instant::now() + Duration::from_millis(long));
+    }
+
+    pub fn shutdown(&mut self) {
+        self.session.leave();
+        self.session.stop_jobs();
+    }
+
+    /// Closing stops an export or a download: the first try only says so.
+    fn may_close(&mut self) -> bool {
+        if self.session.busy() && !self.close_asked {
+            self.close_asked = true;
+            self.toast(
+                "Something is still being saved. Close again to stop it",
+                true,
+            );
+            return false;
+        }
+        self.remember_window();
+        true
+    }
+
+    /// Notes the window's size and place, when it has its normal ones.
+    pub(crate) fn remember_window(&mut self) {
+        let ui = self.ui();
+        let w = ui.window();
+        let scale = self.system_scale();
+        let s = &mut self.session.settings;
+        if !s.fullscreen && !w.is_fullscreen() && !w.is_minimized() {
+            s.maximized = w.is_maximized();
+            if !w.is_maximized() {
+                let size = w.size().to_logical(scale);
+                s.window_width = size.width.round() as u32;
+                s.window_height = size.height.round() as u32;
+                // Wayland does not tell where windows are (it reads 0, 0).
+                let p = w.position();
+                if p.x != 0 || p.y != 0 {
+                    (s.window_x, s.window_y) = (Some(p.x), Some(p.y));
+                }
+            }
+        }
+    }
+
+    // ---------------------------------------------------- what is playing
+
+    fn tick(&mut self) {
+        let now = Instant::now();
+        self.window_tick(now);
+        self.search_tick();
+        self.session.save_if_due();
+        if self.toast_until.is_some_and(|t| t <= now) {
+            self.toast_until = None;
+            self.ui().set_toast(ss(""));
+        }
+    }
+
+    fn poll(&mut self) {
+        let jobs = self.session.busy();
+        let looking = self.session.address().busy;
+        for n in self.session.poll() {
+            match n {
+                Notice::Toast(t, e) => self.toast(&t, e),
+                Notice::Close => {
+                    let _ = slint::quit_event_loop();
+                }
+            }
+        }
+        self.sync_now();
+        self.sync_subs();
+        if jobs {
+            self.sync_jobs();
+        }
+        if looking {
+            self.sync_address();
+        }
+        if self.ui().global::<Panels>().get_shown() == 2 {
+            self.sync_enhance();
+        }
+        if self.session.gpu().is_some() != self.shown.gpu {
+            self.shown.gpu = true;
+            self.sync_prefs();
+        }
+        let open = self.session.file().map(Path::to_path_buf);
+        if open != self.shown.open {
+            self.shown.open = open;
+            self.relist();
+        }
+    }
+
+    fn sync_now(&mut self) {
+        let ui = self.ui();
+        let n = ui.global::<Now>();
+        let s = self.session.player.state();
+        n.set_open(s.open);
+        n.set_has_video(s.has_video());
+        n.set_has_frame(s.of("video").any(|t| t.selected) || (s.open && !s.loaded));
+        n.set_state(match (s.open, s.paused || s.ended) {
+            (false, _) => 0,
+            (_, false) => 1,
+            _ => 2,
+        });
+        n.set_buffering(s.open && (!s.loaded || s.buffering));
+        n.set_title(ss(self.session.title()));
+        n.set_info(ss(self.session.info()));
+        let along = |t: f64| {
+            if s.duration > 0.0 {
+                (t / s.duration).clamp(0.0, 1.0) as f32
+            } else {
+                0.0
+            }
+        };
+        n.set_position(along(s.position));
+        n.set_elapsed(ss(time::clock(s.position)));
+        n.set_total(ss(if s.open && s.loaded && s.duration <= 0.0 {
+            "live".into()
+        } else {
+            time::clock(s.duration)
+        }));
+        n.set_seekable(s.seekable && s.duration > 0.0);
+        n.set_a(s.ab.0.map_or(-1.0, along));
+        n.set_b(s.ab.1.map_or(-1.0, along));
+        n.set_volume(self.session.settings.volume);
+        n.set_muted(self.session.settings.muted);
+        n.set_repeat(self.session.settings.repeat);
+        n.set_speed(self.session.speed() as f32);
+        n.set_speed_text(ss(speed_label(self.session.speed())));
+        n.set_pitch(self.session.pitch());
+        n.set_pitch_text(ss(pitch_label(self.session.pitch())));
+    }
+
+    fn sync_subs(&mut self) {
+        let ui = self.ui();
+        let g = ui.global::<Subs>();
+        let s = &self.session;
+        // (Looks at the disk: only while the panel is up, or as tracks come
+        // and go.)
+        let current = s.subtitle().map_or(-1, |i| i as i32);
+        if ui.global::<Panels>().get_shown() == 1 || current != g.get_current() {
+            let subs: Vec<String> = s.subtitles().into_iter().map(|x| x.0).collect();
+            if subs != self.shown.subs {
+                g.set_items(list(&subs));
+                self.shown.subs = subs;
+            }
+        }
+        g.set_current(current);
+        let sounds = s.sounds();
+        if sounds != self.shown.sounds {
+            g.set_sounds(list(&sounds));
+            self.shown.sounds = sounds;
+        }
+        g.set_sound(s.sound().map_or(-1, |i| i as i32));
+        g.set_delay(ss(format!("{:.1} s", s.sub_delay())));
+        g.set_sound_delay(ss(format!("{:.2} s", s.audio_delay())));
+        g.set_size(ss(format!("{:.0} %", s.settings.subtitle_size * 100.0)));
+    }
+
+    fn enhance(&mut self, f: impl FnOnce(&mut enhance::Enhancements)) {
+        self.session.enhance(f);
+        self.sync_enhance();
+        // Blending goes in step with the screen.
+        if self.session.settings.enhancements.interpolation == Interpolation::Blend {
+            let mut hz = None;
+            self.with_winit(|w| {
+                hz = w
+                    .current_monitor()
+                    .and_then(|m| m.refresh_rate_millihertz())
+            });
+            let hz = hz.map_or(60.0, |h| h as f64 / 1000.0);
+            self.session.player.set_refresh_rate(hz);
+        }
+    }
+
+    fn sync_enhance(&mut self) {
+        let ui = self.ui();
+        let g = ui.global::<Enhance>();
+        let e = self.session.settings.enhancements;
+        g.set_enabled(e.enabled);
+        g.set_active(e.active());
+        let rest = enhance::Enhancements::default();
+        let effects: Vec<Effect> = SLIDERS
+            .iter()
+            .enumerate()
+            .map(|(i, s)| {
+                let v = e.get(s.0);
+                Effect {
+                    id: ss(s.0),
+                    label: ss(s.1),
+                    value: slider_at(i, v),
+                    rest: slider_at(i, rest.get(s.0)),
+                    text: ss(enhance::value_label(s.0, v)),
+                    on: v != rest.get(s.0),
+                }
+            })
+            .collect();
+        // (Kept rows, or the slider being dragged would be made anew.)
+        let model = g.get_effects();
+        use slint::Model;
+        if model.row_count() == effects.len() {
+            for (i, x) in effects.into_iter().enumerate() {
+                if model.row_data(i).as_ref() != Some(&x) {
+                    model.set_row_data(i, x);
+                }
+            }
+        } else {
+            g.set_effects(ModelRc::new(VecModel::from(effects)));
+        }
+        let choices = |c: Vec<viddy_player::session::Choice>| {
+            ModelRc::new(VecModel::from(
+                c.into_iter()
+                    .map(|c| Choice {
+                        label: ss(c.label),
+                        detail: ss(c.detail),
+                        enabled: c.enabled,
+                    })
+                    .collect::<Vec<_>>(),
+            ))
+        };
+        if g.get_upscalers().row_count() == 0 {
+            g.set_upscalers(choices(self.session.upscalers()));
+        }
+        let interpolations = self.session.interpolations();
+        let old = g.get_interpolations();
+        let same = old.row_count() == interpolations.len()
+            && old
+                .iter()
+                .zip(&interpolations)
+                .all(|(a, b)| a.detail == b.detail.as_str() && a.enabled == b.enabled);
+        if !same {
+            g.set_interpolations(choices(interpolations));
+        }
+        g.set_upscaler(e.upscaler as i32);
+        g.set_interpolation(e.interpolation as i32);
+        g.set_factor(e.factor as i32);
+        g.set_half(e.rife_half);
+        g.set_height(self.session.interpolation_height_index() as i32);
+        g.set_status(ss(self.session.enhance_status()));
+    }
+
+    fn sync_jobs(&mut self) {
+        let rows: Vec<JobRow> = self
+            .session
+            .jobs()
+            .iter()
+            .map(|j| JobRow {
+                id: j.id,
+                title: ss(&j.title),
+                text: ss(&j.text),
+                fraction: j.fraction,
+                state: match j.state {
+                    JobState::Running => 0,
+                    JobState::Done => 1,
+                    JobState::Failed => 2,
+                },
+            })
+            .collect();
+        use slint::Model;
+        let g = self.ui().global::<Jobs>().get_rows();
+        if g.row_count() == rows.len() && !rows.is_empty() {
+            for (i, r) in rows.into_iter().enumerate() {
+                g.set_row_data(i, r);
+            }
+        } else {
+            self.ui()
+                .global::<Jobs>()
+                .set_rows(ModelRc::new(VecModel::from(rows)));
+        }
+    }
+}
+
+/// The formats picked in the address dialog.
+fn picks(d: &Address) -> (Option<usize>, Option<usize>) {
+    (
+        usize::try_from(d.get_video()).ok(),
+        usize::try_from(d.get_sound()).ok(),
+    )
+}
+
+fn open_page(url: &str) {
+    if let Err(e) = std::process::Command::new("xdg-open").arg(url).spawn() {
+        log::warn!("could not open {url}: {e}");
+    }
+}
+
+/// Pointer moves and presses, before any element sees them, and what Slint
+/// does not tell of: the window moving, files dropped on it.
+fn watch_window(ui: &MainWindow) {
+    use slint::winit_030::winit::event::{
+        ElementState, MouseButton, MouseScrollDelta, WindowEvent,
+    };
+    use slint::winit_030::winit::keyboard::{Key, KeyCode, ModifiersState, PhysicalKey};
+    use slint::winit_030::{EventResult, WinitWindowAccessor};
+    let weak = ui.as_weak();
+    let mut cursor = (0.0f32, 0.0f32);
+    let mut modifiers = ModifiersState::empty();
+    let mut wheel_zoom = 0.0f32;
+    ui.window().on_winit_window_event(move |w, e| {
+        // (Slint's scale: the system's times the zoom.)
+        let s = w.scale_factor();
+        let Some(ui) = weak.upgrade() else {
+            return EventResult::Propagate;
+        };
+        if matches!(
+            e,
+            WindowEvent::CursorMoved { .. }
+                | WindowEvent::MouseInput { .. }
+                | WindowEvent::MouseWheel { .. }
+                | WindowEvent::KeyboardInput { .. }
+                | WindowEvent::Touch(_)
+                | WindowEvent::Resized(_)
+                | WindowEvent::Focused(_)
+        ) {
+            crate::video::note_input();
+        }
+        match e {
+            WindowEvent::CursorMoved { position, .. } => {
+                cursor = (position.x as f32 / s, position.y as f32 / s);
+                CURSOR.with(|c| c.set(cursor));
+                ui.invoke_pointer_moved(cursor.0, cursor.1);
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button,
+                ..
+            } => {
+                // A mouse: lists no longer scroll by dragging.
+                ui.global::<Theme>().set_finger(false);
+                ui.invoke_pointer_pressed(cursor.0, cursor.1);
+                // Its side buttons: Back and Forward in the file browser.
+                if ui.get_left_pos() > 0.0 {
+                    let b = ui.global::<Browser>();
+                    match button {
+                        MouseButton::Back => b.invoke_back(),
+                        MouseButton::Forward => b.invoke_forward(),
+                        _ => {}
+                    }
+                }
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                ui.global::<Theme>().set_finger(false);
+                if modifiers.control_key() && !modifiers.alt_key() {
+                    // Ctrl+wheel zooms, a step per notch (a touchpad's
+                    // pixels add up to notches).
+                    wheel_zoom += match delta {
+                        MouseScrollDelta::LineDelta(_, y) => *y,
+                        MouseScrollDelta::PixelDelta(p) => p.y as f32 / 50.0,
+                    };
+                    let steps = wheel_zoom.trunc();
+                    if steps != 0.0 {
+                        wheel_zoom -= steps;
+                        ui.invoke_zoom_by(steps as i32);
+                    }
+                    return EventResult::PreventDefault;
+                }
+            }
+            WindowEvent::Touch(t) => {
+                // While fingers are in use, lists scroll by dragging. Set
+                // before Slint sees the touch.
+                ui.global::<Theme>().set_finger(true);
+                if t.phase == slint::winit_030::winit::event::TouchPhase::Started {
+                    ui.invoke_pointer_pressed(t.location.x as f32 / s, t.location.y as f32 / s);
+                }
+            }
+            WindowEvent::Moved(_) | WindowEvent::Resized(_) => window::window_changed(),
+            WindowEvent::ScaleFactorChanged { .. } => {
+                // The system's scale changed (another screen, or its
+                // settings): the zoom goes on top once Slint has taken it.
+                let weak = weak.clone();
+                slint::Timer::single_shot(Duration::ZERO, move || {
+                    if let Some(ui) = weak.upgrade() {
+                        ui.invoke_rescaled();
+                    }
+                });
+            }
+            WindowEvent::ModifiersChanged(m) => modifiers = m.state(),
+            WindowEvent::KeyboardInput { event, .. }
+                if event.state == ElementState::Pressed
+                    && modifiers.control_key()
+                    && !modifiers.alt_key() =>
+            {
+                // Zoom: Ctrl+plus, Ctrl+minus, Ctrl+0 (here, so they work
+                // whatever has the keyboard focus).
+                let d = match (&event.logical_key, event.physical_key) {
+                    (_, PhysicalKey::Code(KeyCode::NumpadAdd)) => Some(1),
+                    (_, PhysicalKey::Code(KeyCode::NumpadSubtract)) => Some(-1),
+                    (_, PhysicalKey::Code(KeyCode::Numpad0)) => Some(0),
+                    (Key::Character(c), _) => match c.as_str() {
+                        "+" | "=" => Some(1),
+                        "-" | "_" => Some(-1),
+                        "0" => Some(0),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if let Some(d) = d {
+                    ui.invoke_zoom_by(d);
+                    return EventResult::PreventDefault;
+                }
+            }
+            WindowEvent::DroppedFile(path) => {
+                let path = path.clone();
+                run_with_app(move |a| a.open_external(&path));
+            }
+            _ => {}
+        }
+        EventResult::Propagate
+    });
+}

@@ -1,0 +1,632 @@
+// The video and everything that controls it: the bottom bar (title,
+// transport, timeline, volume) and the panels that pop up from it
+// (subtitles and sound, enhancements, adjustments).
+import { Theme } from "theme.slint";
+import { BigButton, Chip, Dropdown, IconButton, PlayButton, Scrubber, Toggle, Stepper, Tip, SectionTitle, MenuItem } from "widgets.slint";
+import { Icon, Icons, Spinner } from "icons.slint";
+import { ScrollView } from "scrollview.slint";
+import { Effect, Choice, JobRow } from "types.slint";
+
+export global Now {
+    // The video's picture, drawn by the player (from Rust).
+    in property <image> frame;
+    in property <bool> has-frame;
+    in property <string> title;
+    // "1080p · H.264 · 23.976 fps · VA-API".
+    in property <string> info;
+    // 0 nothing open, 1 playing, 2 paused.
+    in property <int> state;
+    in property <bool> open;
+    // A picture moves (not a song, nor its cover).
+    in property <bool> has-video;
+    in property <bool> buffering;
+    in property <float> position;
+    in property <string> elapsed: "0:00";
+    in property <string> total: "0:00";
+    in property <bool> seekable;
+    in property <float> volume: 0.8;
+    in property <bool> muted;
+    in property <bool> repeat;
+    in property <bool> close-at-end;
+    // A/B repeat: where A and B are along the timeline (below 0: not set).
+    in property <float> a: -1;
+    in property <float> b: -1;
+    pure callback time-at(float) -> string;
+    callback play-pause;
+    callback stop;
+    callback next;
+    callback previous;
+    // One frame on (1) or back (-1); the first pauses.
+    callback step(int);
+    callback seek(float);
+    // While dragging: only roughly there.
+    callback seek-drag(float);
+    callback set-volume(float);
+    callback toggle-mute;
+    callback toggle-repeat;
+    callback toggle-close-at-end;
+    callback cycle-ab;
+    // Speed (0.25 to 4, the pitch kept) and pitch (in semitones, the speed
+    // kept).
+    in property <float> speed: 1;
+    in property <string> speed-text: "1×";
+    callback set-speed(float);
+    in property <int> pitch: 0;
+    in property <string> pitch-text: "±0";
+    callback set-pitch(int);
+    callback open-file;
+    callback open-address;
+    callback export;
+}
+
+export global Subs {
+    // Every subtitle found: in the video, then beside it.
+    in property <[string]> items;
+    in property <int> current: -1;
+    callback pick(int);
+    callback open-file;
+    in property <string> delay: "0.0 s";
+    callback step-delay(int);
+    in property <string> size: "100 %";
+    callback step-size(int);
+    in property <[string]> sounds;
+    in property <int> sound: -1;
+    callback pick-sound(int);
+    in property <string> sound-delay: "0.0 s";
+    callback step-sound-delay(int);
+}
+
+export global Enhance {
+    in property <bool> enabled: true;
+    callback set-enabled(bool);
+    // Something is on.
+    in property <bool> active;
+    in property <[Effect]> effects;
+    callback set-effect(int, float);
+    callback reset-effect(int);
+    callback reset-effects;
+    in property <[Choice]> upscalers;
+    in property <int> upscaler;
+    callback pick-upscaler(int);
+    in property <[Choice]> interpolations;
+    in property <int> interpolation;
+    callback pick-interpolation(int);
+    in property <int> factor: 2;
+    callback set-factor(int);
+    in property <bool> half;
+    callback set-half(bool);
+    in property <[string]> heights;
+    in property <int> height;
+    callback set-height(int);
+    // "24 → 48 frames a second, on …".
+    in property <string> status;
+    callback reset-ai;
+}
+
+// Which panel is up: 0 none, 1 subtitles, 2 enhancements, 3 adjustments.
+export global Panels {
+    in-out property <int> shown;
+    public function toggle(i: int) { self.shown = self.shown == i ? 0 : i; }
+}
+
+// Downloads and exports.
+export global Jobs {
+    in property <[JobRow]> rows;
+    // Stops one under way, or puts away one that is over.
+    callback close(int);
+    callback open(int);
+    callback show-folder(int);
+}
+
+component Row inherits HorizontalLayout {
+    in property <string> text;
+    in property <string> detail;
+    min-height: 44px;
+    spacing: 8px;
+    VerticalLayout {
+        alignment: center;
+        horizontal-stretch: 1;
+        Text { text: root.text; color: Theme.text; font-size: Theme.font-small + 1px; overflow: elide; }
+        if root.detail != "": Text {
+            text: root.detail;
+            color: Theme.text-dim;
+            font-size: Theme.font-small - 1px;
+            font-weight: Theme.regular;
+            wrap: word-wrap;
+        }
+    }
+    @children
+}
+
+// A panel over the bar, at its right. It stays while the video is watched,
+// so what it changes can be judged; its button or Esc puts it away.
+component Panel inherits Rectangle {
+    in property <string> heading;
+    in property <length> body-height;
+    in property <length> room;
+    width: 440px;
+    height: min(root.room - 20px, root.body-height + 62px);
+    background: Theme.popup;
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: Theme.border-strong;
+    drop-shadow-blur: 16px;
+    drop-shadow-color: #000000a0;
+    TouchArea { }
+    VerticalLayout {
+        padding: 14px;
+        padding-top: 8px;
+        padding-right: 4px;
+        spacing: 6px;
+        HorizontalLayout {
+            height: 34px;
+            padding-right: 6px;
+            Text { text: root.heading; color: Theme.text; font-size: Theme.font + 1px; vertical-alignment: center; horizontal-stretch: 1; }
+            IconButton { size: 32px; icon-size: 16px; icon: Icons.close; tip: "Close (Esc)"; clicked => { Panels.shown = 0; } }
+        }
+        @children
+    }
+}
+
+export component SubtitlesPanel inherits Panel {
+    heading: "Subtitles & Sound";
+    body-height: body.preferred-height;
+    ScrollView {
+        viewport-width: self.visible-width;
+        viewport-height: body.preferred-height;
+        body := VerticalLayout {
+            width: parent.visible-width;
+            padding-right: 14px;
+            spacing: 4px;
+            alignment: start;
+            SectionTitle { text: "SUBTITLES"; }
+            MenuItem { text: "None"; checkable: true; checked: Subs.current < 0; clicked => { Subs.pick(-1); } }
+            for s[i] in Subs.items: MenuItem { text: s; checkable: true; checked: i == Subs.current; clicked => { Subs.pick(i); } }
+            HorizontalLayout {
+                padding-top: 4px;
+                padding-bottom: 4px;
+                alignment: start;
+                BigButton { text: "Open a subtitle file…"; icon-line: Icons.open-line; enabled: Now.open; clicked => { Subs.open-file(); } }
+            }
+            Row { text: "Delay"; detail: "Later (+) or earlier (−) than the video"; Stepper { text: Subs.delay; step(d) => { Subs.step-delay(d); } } }
+            Row { text: "Size"; Stepper { text: Subs.size; step(d) => { Subs.step-size(d); } } }
+            Rectangle { height: 6px; }
+            SectionTitle { text: "SOUND"; }
+            if Subs.sounds.length == 0: Text { text: "No sound"; color: Theme.text-faint; font-size: Theme.font-small; }
+            for s[i] in Subs.sounds: MenuItem { text: s; checkable: true; checked: i == Subs.sound; clicked => { Subs.pick-sound(i); } }
+            Row { text: "Delay"; detail: "For sound out of step with the lips"; Stepper { text: Subs.sound-delay; step(d) => { Subs.step-sound-delay(d); } } }
+        }
+    }
+}
+
+export component AdjustPanel inherits Panel {
+    heading: "Adjustments";
+    body-height: body.preferred-height;
+    body := VerticalLayout {
+        padding-right: 10px;
+        spacing: 6px;
+        alignment: start;
+        Row {
+            text: "Speed";
+            detail: "< and >";
+            Dropdown {
+                y: (parent.height - self.height) / 2;
+                width: 190px;
+                list-width: 190px;
+                above: true;
+                items: ["0.25×", "0.5×", "0.75×", "1× (normal)", "1.25×", "1.5×", "1.75×", "2×", "2.5×", "3×", "4×"];
+                current: Now.speed <= 2 ? round(Now.speed * 4) - 1 : Now.speed < 2.75 ? 8 : Now.speed < 3.5 ? 9 : 10;
+                picked(i) => { Now.set-speed(i < 8 ? (i + 1) / 4 : i == 8 ? 2.5 : i == 9 ? 3 : 4); }
+            }
+        }
+        Row {
+            text: "Pitch";
+            detail: Now.pitch != 0 ? "Click the number to reset" : "{ and }";
+            HorizontalLayout {
+                width: 190px;
+                IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 14px; icon: Icons.minus; outlined: true; enabled: Now.pitch > -12; clicked => { Now.set-pitch(Now.pitch - 1); } }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    Text {
+                        text: Now.pitch-text + (abs(Now.pitch) == 1 ? " semitone" : " semitones");
+                        color: Now.pitch != 0 ? Theme.paint-b : Theme.text;
+                        font-size: Theme.font-small + 1px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    TouchArea { enabled: Now.pitch != 0; mouse-cursor: self.enabled ? pointer : default; clicked => { Now.set-pitch(0); } }
+                }
+                IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 14px; icon: Icons.plus; outlined: true; enabled: Now.pitch < 12; clicked => { Now.set-pitch(Now.pitch + 1); } }
+            }
+        }
+        Row { text: "Repeat"; detail: "R"; Toggle { checked: Now.repeat; toggled => { Now.toggle-repeat(); } } }
+        Row { text: "Close Viddy at the end"; detail: "When the video has played to its end"; Toggle { checked: Now.close-at-end; toggled => { Now.toggle-close-at-end(); } } }
+        Rectangle { height: 4px; }
+    }
+}
+
+// A label, a slider that starts from its rest, and the value (a click on it
+// goes back to the rest).
+component EffectRow inherits HorizontalLayout {
+    in property <Effect> effect;
+    callback changed(float);
+    callback reset;
+    height: 34px;
+    spacing: 12px;
+    Text {
+        width: 126px;
+        text: root.effect.label;
+        color: root.effect.on ? Theme.text : Theme.text-dim;
+        font-size: Theme.font-small + 1px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Rectangle {
+        horizontal-stretch: 1;
+        property <float> at: touch.pressed ? touch.drag : root.effect.value;
+        Rectangle { height: 4px; border-radius: 2px; background: Theme.track; }
+        Rectangle {
+            property <float> from: min(parent.at, root.effect.rest);
+            x: parent.width * self.from;
+            width: parent.width * abs(parent.at - root.effect.rest);
+            height: 4px;
+            border-radius: 2px;
+            background: Theme.paint;
+        }
+        Rectangle {
+            x: parent.width * parent.at - self.width / 2;
+            width: 14px;
+            height: 14px;
+            border-radius: 7px;
+            background: root.effect.on || touch.has-hover ? Theme.text : Theme.text-dim;
+        }
+        touch := TouchArea {
+            property <float> drag;
+            function go() {
+                self.drag = max(0, min(1, self.mouse-x / self.width));
+                // It rests easily where it started.
+                if abs(self.drag - root.effect.rest) < 0.012 { self.drag = root.effect.rest; }
+                root.changed(self.drag);
+            }
+            pointer-event(e) => { if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { self.go(); } }
+            moved => { if self.pressed { self.go(); } }
+            double-clicked => { root.reset(); }
+        }
+    }
+    Rectangle {
+        width: 44px;
+        Text {
+            text: root.effect.text;
+            color: root.effect.on ? Theme.accent : Theme.text-faint;
+            font-size: Theme.font-small;
+            font-weight: Theme.regular;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+        reset-touch := TouchArea { enabled: root.effect.on; mouse-cursor: self.enabled ? pointer : default; clicked => { root.reset(); } }
+        Tip { text: root.effect.on ? "Click to reset" : ""; hover: reset-touch.has-hover; }
+    }
+}
+
+component ChoiceRow inherits Rectangle {
+    in property <Choice> choice;
+    in property <bool> picked;
+    callback clicked;
+    height: 50px;
+    border-radius: 8px;
+    background: root.picked ? #ffffff14 : touch.has-hover && root.choice.enabled ? #ffffff0a : transparent;
+    opacity: root.choice.enabled ? 1 : 0.45;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 10px;
+        Rectangle {
+            y: (parent.height - self.height) / 2;
+            width: 16px;
+            height: 16px;
+            border-radius: 8px;
+            border-width: root.picked ? 0 : 1px;
+            border-color: Theme.border-hover;
+            background: root.picked ? Theme.paint : transparent;
+            if root.picked: Rectangle { width: 6px; height: 6px; border-radius: 3px; background: Theme.on-paint; }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text { text: root.choice.label; color: Theme.text; font-size: Theme.font-small + 1px; font-weight: Theme.regular; }
+            Text { text: root.choice.detail; color: Theme.text-dim; font-size: Theme.font-small - 1px; overflow: elide; }
+        }
+    }
+    touch := TouchArea { enabled: root.choice.enabled; clicked => { root.clicked(); } }
+}
+
+export component EnhancePanel inherits Panel {
+    in-out property <int> tab;
+    width: 500px;
+    heading: "Video Enhancements";
+    body-height: 44px + (root.tab == 0 ? effects.preferred-height : ai.preferred-height);
+    HorizontalLayout {
+        height: 38px;
+        spacing: 6px;
+        padding-right: 10px;
+        Chip { text: "Effects"; selected: root.tab == 0; clicked => { root.tab = 0; } }
+        Chip { text: "AI"; selected: root.tab == 1; clicked => { root.tab = 1; } }
+        Rectangle { horizontal-stretch: 1; }
+        Text { text: Enhance.enabled ? "On" : "Off"; color: Theme.text-dim; font-size: Theme.font-small; vertical-alignment: center; }
+        Toggle {
+            y: (parent.height - self.height) / 2;
+            checked: Enhance.enabled;
+            tip: "Everything below, on or off at once: to compare";
+            toggled(v) => { Enhance.set-enabled(v); }
+        }
+    }
+    if root.tab == 0: ScrollView {
+        viewport-width: self.visible-width;
+        viewport-height: effects.preferred-height;
+        VerticalLayout {
+            width: parent.visible-width;
+            padding-right: 16px;
+            alignment: start;
+            for e[i] in Enhance.effects: EffectRow {
+                effect: e;
+                changed(v) => { Enhance.set-effect(i, v); }
+                reset => { Enhance.reset-effect(i); }
+            }
+            HorizontalLayout {
+                padding-top: 8px;
+                alignment: end;
+                BigButton { text: "Reset the effects"; clicked => { Enhance.reset-effects(); } }
+            }
+        }
+    }
+    // (As tall as the effects, for the panel's height above.)
+    effects := Rectangle { visible: false; height: 0; preferred-height: Enhance.effects.length * 34px + 74px; }
+    if root.tab == 1: ScrollView {
+        viewport-width: self.visible-width;
+        viewport-height: ai.preferred-height;
+        VerticalLayout {
+            width: parent.visible-width;
+            padding-right: 16px;
+            spacing: 2px;
+            alignment: start;
+            SectionTitle { height: 24px; text: "RESOLUTION UPSCALING"; }
+            for c[i] in Enhance.upscalers: ChoiceRow { choice: c; picked: i == Enhance.upscaler; clicked => { Enhance.pick-upscaler(i); } }
+            Rectangle { height: 8px; }
+            SectionTitle { height: 24px; text: "MOTION INTERPOLATION"; }
+            for c[i] in Enhance.interpolations: ChoiceRow { choice: c; picked: i == Enhance.interpolation; clicked => { Enhance.pick-interpolation(i); } }
+            Row {
+                height: 48px;
+                text: "Frames for each one";
+                for n in [2, 3, 4]: Chip { y: (parent.height - self.height) / 2; text: n + "×"; enabled: Enhance.interpolation >= 1; selected: n == Enhance.factor; clicked => { Enhance.set-factor(n); } }
+            }
+            Row {
+                height: 48px;
+                text: "Largest picture";
+                detail: "Bigger videos are made this small first";
+                Dropdown { y: (parent.height - self.height) / 2; width: 130px; list-width: 130px; above: true; enabled: Enhance.interpolation >= 2; items: Enhance.heights; current: Enhance.height; picked(i) => { Enhance.set-height(i); } }
+            }
+            Row {
+                height: 48px;
+                text: "Quick RIFE";
+                detail: "Looks for the motion at half the size";
+                Toggle { enabled: Enhance.interpolation == 3; checked: Enhance.half; toggled(v) => { Enhance.set-half(v); } }
+            }
+            Text { height: 40px; text: Enhance.status; color: Theme.text-dim; font-size: Theme.font-small; wrap: word-wrap; vertical-alignment: center; }
+            HorizontalLayout {
+                alignment: end;
+                BigButton { text: "Turn the AI off"; clicked => { Enhance.reset-ai(); } }
+            }
+        }
+    }
+    ai := Rectangle { visible: false; height: 0; preferred-height: (Enhance.upscalers.length + Enhance.interpolations.length) * 52px + 314px; }
+}
+
+// The picture, or a welcome where there is none.
+export component VideoArea inherits Rectangle {
+    // Clicks on the video, and a double click.
+    callback clicked;
+    callback double-clicked;
+    callback menu(length, length);
+    callback moved;
+    callback scrolled(float);
+    in property <bool> hide-pointer;
+    background: Now.has-frame && Now.open ? black : transparent;
+    if Now.open && Now.has-frame: Image {
+        width: 100%;
+        height: 100%;
+        source: Now.frame;
+        image-fit: fill;
+        accessible-role: image;
+        accessible-label: "The video";
+    }
+    // Sound alone, without a cover.
+    if Now.open && !Now.has-frame: VerticalLayout {
+        alignment: center;
+        spacing: 14px;
+        HorizontalLayout {
+            alignment: center;
+            Icon { width: 120px; height: 120px; line: Icons.note-line; solid: Icons.note-solid; weight: 1; tint: Theme.paint; }
+        }
+        Text { text: Now.title; font-size: Theme.font-large; color: Theme.text; horizontal-alignment: center; overflow: elide; }
+    }
+    // One click pauses, unless it turns out to be a double click.
+    touch := TouchArea {
+        mouse-cursor: root.hide-pointer ? none : default;
+        clicked => { root.clicked(); }
+        double-clicked => { root.double-clicked(); }
+        moved => { root.moved(); }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.move { root.moved(); }
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.right { root.menu(self.mouse-x, self.mouse-y); }
+        }
+        scroll-event(e) => { if e.delta-y != 0 { root.scrolled(e.delta-y > 0 ? 0.05 : -0.05); return accept; } reject }
+    }
+    if !Now.open: VerticalLayout {
+        alignment: center;
+        spacing: 12px;
+        HorizontalLayout {
+            alignment: center;
+            Image { source: @image-url("../../../assets/viddy-icon.svg"); width: min(180px, root.height * 0.36); height: self.width; accessible-role: none; }
+        }
+        Text { text: "Viddy"; font-size: Theme.font-title + 6px; color: Theme.text; horizontal-alignment: center; }
+        Text { text: "Open a file or an address, or drop one here"; color: Theme.text-dim; horizontal-alignment: center; }
+        Rectangle { height: 6px; }
+        HorizontalLayout {
+            alignment: center;
+            spacing: 10px;
+            BigButton { text: "Open a file"; icon-line: Icons.open-line; tip: "Ctrl+O"; primary: true; clicked => { Now.open-file(); } }
+            BigButton { text: "Open an address"; icon-line: Icons.globe-line; tip: "A web page or stream (Ctrl+U)"; clicked => { Now.open-address(); } }
+        }
+    }
+    if Now.buffering: Spinner { width: 56px; height: 56px; tint: Theme.paint-b; }
+}
+
+export component BottomBar inherits Rectangle {
+    background: #0000009c;
+    Rectangle { y: 0; height: 1px; background: Theme.border; }
+    // A thin glow along the top while playing.
+    Rectangle { x: 0; y: 0; height: 1px; width: parent.width * Now.position; background: Theme.paint; opacity: Now.open ? 0.9 : 0; }
+    // Clicks between the controls stay on the bar.
+    TouchArea { }
+
+    // As the bar narrows the title goes first, then the volume's slider
+    // shrinks: the buttons never leave the window.
+    property <bool> titled: root.width >= 1010px;
+    property <length> volume-width: max(70px, min(150px, 70px + (root.width - 900px) * 0.3));
+    property <length> right-width: 5 * 48px + root.volume-width;
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 18px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 18px;
+
+        if root.titled: VerticalLayout {
+            width: max(190px, min(340px, root.width * 0.2));
+            alignment: center;
+            spacing: 2px;
+            Text { text: Now.open ? Now.title : "Not playing"; color: Theme.text; font-size: Theme.font + 1px; font-weight: Theme.regular; overflow: elide; }
+            Text { text: Now.info; color: Theme.text-dim; font-size: Theme.font-small; overflow: elide; }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            HorizontalLayout {
+                alignment: center;
+                spacing: 6px;
+                IconButton { y: (parent.height - self.height) / 2; icon-solid: Icons.stop-solid; icon-size: 18px; enabled: Now.open; tip: "Stop"; clicked => { Now.stop(); } }
+                IconButton { y: (parent.height - self.height) / 2; icon-solid: Icons.prev-solid; icon-size: 20px; enabled: Now.open; tip: "Previous file in the folder (P)"; clicked => { Now.previous(); } }
+                IconButton { y: (parent.height - self.height) / 2; icon-solid: Icons.frame-prev-solid; icon-size: 18px; enabled: Now.has-video; tip: "Back one frame (,)"; clicked => { Now.step(-1); } }
+                PlayButton { playing: Now.state == 1; size: 50px; tip: Now.state == 1 ? "Pause (Space)" : "Play (Space)"; clicked => { Now.play-pause(); } }
+                IconButton { y: (parent.height - self.height) / 2; icon-solid: Icons.frame-next-solid; icon-size: 18px; enabled: Now.has-video; tip: "On one frame (.)"; clicked => { Now.step(1); } }
+                IconButton { y: (parent.height - self.height) / 2; icon-solid: Icons.next-solid; icon-size: 20px; enabled: Now.open; tip: "Next file in the folder (N)"; clicked => { Now.next(); } }
+                IconButton {
+                    y: (parent.height - self.height) / 2;
+                    icon: Icons.ab-line;
+                    icon-size: 20px;
+                    weight: 1.6;
+                    enabled: Now.open && Now.seekable;
+                    active: Now.a >= 0;
+                    tip: Now.a < 0 ? "A/B repeat: set A here (L)" : Now.b < 0 ? "A/B repeat: set B here (L)" : "A/B repeat: off (L)";
+                    clicked => { Now.cycle-ab(); }
+                }
+            }
+            HorizontalLayout {
+                spacing: 10px;
+                height: 24px;
+                Text { text: scrub.dragging ? Now.time-at(scrub.drag-value) : Now.elapsed; width: 58px; horizontal-alignment: right; vertical-alignment: center; color: Theme.text-dim; font-size: Theme.font-small; font-weight: Theme.regular; }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    if Now.a >= 0: Rectangle {
+                        x: parent.width * Now.a;
+                        width: Now.b >= 0 ? parent.width * (Now.b - Now.a) : 2px;
+                        height: 14px;
+                        border-radius: 2px;
+                        background: Theme.paint-b.transparentize(65%);
+                        border-width: 1px;
+                        border-color: Theme.paint-b;
+                    }
+                    scrub := Scrubber {
+                        value: Now.position;
+                        enabled: Now.seekable;
+                        changed(v) => { Now.seek-drag(v); }
+                        released(v) => { Now.seek(v); }
+                    }
+                    if scrub.hovered && Now.seekable: Rectangle {
+                        x: max(0px, min(parent.width - self.width, parent.width * scrub.hover-value - self.width / 2));
+                        y: -24px;
+                        width: hover-time.preferred-width + 14px;
+                        height: 22px;
+                        border-radius: 6px;
+                        background: Theme.popup;
+                        border-width: 1px;
+                        border-color: Theme.border-strong;
+                        hover-time := Text { text: Now.time-at(scrub.hover-value); color: Theme.text; font-size: Theme.font-small - 1px; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                }
+                Text { text: Now.total; width: 58px; vertical-alignment: center; color: Theme.text-dim; font-size: Theme.font-small; font-weight: Theme.regular; }
+            }
+        }
+
+        HorizontalLayout {
+            width: root.right-width;
+            spacing: 8px;
+            IconButton { y: (parent.height - self.height) / 2; icon: Icons.subs-line; icon-size: 22px; weight: 1.6; active: Panels.shown == 1 || Subs.current >= 0; tip: "Subtitles & sound (S)"; clicked => { Panels.toggle(1); } }
+            IconButton { y: (parent.height - self.height) / 2; icon: Icons.enhance-line; icon-size: 22px; weight: 1.6; active: Panels.shown == 2 || Enhance.active; tip: "Video enhancements (E)"; clicked => { Panels.toggle(2); } }
+            IconButton { y: (parent.height - self.height) / 2; icon: Icons.speed-line; icon-size: 21px; weight: 1.6; active: Panels.shown == 3 || Now.speed != 1 || Now.pitch != 0; tip: "Adjustments" + (Now.speed != 1 ? " · " + Now.speed-text : "") + (Now.pitch != 0 ? " · pitch " + Now.pitch-text : ""); clicked => { Panels.toggle(3); } }
+            IconButton { y: (parent.height - self.height) / 2; icon: Icons.export-line; icon-size: 20px; weight: 1.6; enabled: Now.open; tip: "Export or convert (Ctrl+E)"; clicked => { Now.export(); } }
+            IconButton { y: (parent.height - self.height) / 2; icon: Now.muted ? Icons.mute-line : Icons.volume-line; icon-solid: Icons.volume-solid; icon-size: 20px; tip: Now.muted ? "Unmute (M)" : "Mute (M)"; clicked => { Now.toggle-mute(); } }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                Scrubber {
+                    value: Now.muted ? 0 : Now.volume;
+                    tip: "Volume " + round((Now.muted ? 0 : Now.volume) * 100) + "%";
+                    changed(v) => { Now.set-volume(v); }
+                    released(v) => { Now.set-volume(v); }
+                }
+            }
+        }
+    }
+}
+
+export component JobCards inherits VerticalLayout {
+    spacing: 8px;
+    alignment: end;
+    for j in Jobs.rows: Rectangle {
+        height: 70px;
+        border-radius: 12px;
+        background: Theme.popup;
+        border-width: 1px;
+        border-color: j.state == 2 ? Theme.danger : Theme.border-strong;
+        drop-shadow-blur: 16px;
+        drop-shadow-color: #000000a0;
+        clip: true;
+        TouchArea { }
+        HorizontalLayout {
+            padding: 10px;
+            padding-left: 14px;
+            spacing: 8px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 3px;
+                Text { text: j.title; color: Theme.text; font-size: Theme.font-small + 1px; font-weight: Theme.regular; overflow: elide; }
+                Text { text: j.text; color: j.state == 2 ? Theme.danger.brighter(40%) : Theme.text-dim; font-size: Theme.font-small; overflow: elide; }
+            }
+            if j.state == 1: IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-solid: Icons.play-solid; icon-size: 18px; tip: "Play it"; clicked => { Jobs.open(j.id); } }
+            if j.state == 1: IconButton { y: (parent.height - self.height) / 2; size: 34px; icon: Icons.folder-line; icon-size: 18px; tip: "Show its folder"; clicked => { Jobs.show-folder(j.id); } }
+            IconButton { y: (parent.height - self.height) / 2; size: 34px; icon: Icons.close; icon-size: 18px; tip: j.state == 0 ? "Cancel" : "Close"; clicked => { Jobs.close(j.id); } }
+        }
+        if j.state == 0: Rectangle {
+            property <float> t: mod(animation-tick() / 1ms, 1600) / 1600;
+            x: j.fraction >= 0 ? 0 : (parent.width + self.width) * self.t - self.width;
+            y: parent.height - 3px;
+            height: 3px;
+            width: parent.width * (j.fraction >= 0 ? j.fraction : 0.3);
+            background: Theme.paint;
+        }
+    }
+}
