@@ -110,7 +110,39 @@ export global Enhance {
     callback reset-ai;
 }
 
-// Which panel is up: 0 none, 1 subtitles, 2 enhancements, 3 adjustments.
+// Where one looks: zoomed into the picture, or around in a 3D video.
+export global Look {
+    // Dragging moves it: zoomed in, or inside a VR video.
+    in property <bool> movable;
+    in property <bool> inside;
+    // "2.5×", or the angle seen.
+    in property <string> text;
+    // By so much, in a video shown `w` by `h`.
+    callback drag(length, length, length, length);
+    // Nearer (above 1) or further away, around a place from the middle.
+    callback nearer(float, length, length, length, length);
+    callback reset;
+
+    // Watched as 3D.
+    in property <bool> on;
+    in property <bool> can: true;
+    callback set-on(bool);
+    in property <[string]> projections;
+    in property <int> projection;
+    callback pick-projection(int);
+    in property <[string]> layouts;
+    in property <int> layout;
+    callback pick-layout(int);
+    // The two eyes' pictures.
+    in property <string> first-eye: "Left";
+    in property <string> second-eye: "Right";
+    in property <bool> second;
+    callback set-second(bool);
+    in property <bool> squeezed;
+    callback set-squeezed(bool);
+}
+
+// Which panel is up: 0 none, 1 subtitles, 2 enhancements, 3 adjustments, 4 3D.
 export global Panels {
     in-out property <int> shown;
     public function toggle(i: int) { self.shown = self.shown == i ? 0 : i; }
@@ -249,6 +281,63 @@ export component AdjustPanel inherits Panel {
         Row { text: "Repeat"; detail: "R"; Toggle { checked: Now.repeat; toggled => { Now.toggle-repeat(); } } }
         Row { text: "Close Viddy at the end"; detail: "When the video has played to its end"; Toggle { checked: Now.close-at-end; toggled => { Now.toggle-close-at-end(); } } }
         Row { text: "Only if opened from outside"; detail: "Not a video picked in Viddy"; Toggle { enabled: Now.close-at-end; checked: Now.close-only-outside; toggled => { Now.toggle-close-only-outside(); } } }
+        Rectangle { height: 4px; }
+    }
+}
+
+export component ThreeDPanel inherits Panel {
+    heading: "3D & VR";
+    body-height: body.preferred-height;
+    body := VerticalLayout {
+        padding-right: 10px;
+        spacing: 6px;
+        alignment: start;
+        Row {
+            text: "Watch 3D on this flat screen";
+            detail: !Look.can ? "Needs the libmpv of Viddy's package." : "Drag the picture to look around in it, the wheel goes nearer";
+            Toggle { enabled: Look.can && Now.has-video; checked: Look.on; toggled(v) => { Look.set-on(v); } }
+        }
+        Row {
+            text: "Kind of video";
+            Dropdown {
+                y: (parent.height - self.height) / 2;
+                width: 230px;
+                list-width: 290px;
+                above: true;
+                enabled: Now.has-video;
+                items: Look.projections;
+                current: Look.projection;
+                picked(i) => { Look.pick-projection(i); }
+            }
+        }
+        Row {
+            text: "The two eyes";
+            Dropdown {
+                y: (parent.height - self.height) / 2;
+                width: 230px;
+                list-width: 230px;
+                above: true;
+                enabled: Now.has-video;
+                items: Look.layouts;
+                current: Look.layout;
+                picked(i) => { Look.pick-layout(i); }
+            }
+        }
+        if Look.layout > 0: Row {
+            text: "Picture shown";
+            Chip { y: (parent.height - self.height) / 2; text: Look.first-eye; selected: !Look.second; clicked => { Look.set-second(false); } }
+            Chip { y: (parent.height - self.height) / 2; text: Look.second-eye; selected: Look.second; clicked => { Look.set-second(true); } }
+        }
+        if Look.layout > 0 && Look.projection == 0: Row {
+            text: "Squeezed to half";
+            detail: "If people look too thin or too wide";
+            Toggle { checked: Look.squeezed; toggled(v) => { Look.set-squeezed(v); } }
+        }
+        if Look.on: Row {
+            text: Look.inside ? "Angle seen" : "Zoom";
+            Chip { y: (parent.height - self.height) / 2; text: Look.inside ? "Straight ahead" : "All of it"; clicked => { Look.reset(); } }
+            Stepper { text: Look.text; step(d) => { Look.nearer(d > 0 ? 1.15 : 1 / 1.15, 0, 0, 1px, 1px); } }
+        }
         Rectangle { height: 4px; }
     }
 }
@@ -458,16 +547,44 @@ export component VideoArea inherits Rectangle {
         Text { text: Now.title; font-size: Theme.font-large; color: Theme.text; horizontal-alignment: center; overflow: elide; }
     }
     // One click pauses, unless it turns out to be a double click.
+    // Zoomed in, or in a VR video, a drag moves the picture instead.
     touch := TouchArea {
-        mouse-cursor: root.hide-pointer ? none : default;
-        clicked => { root.clicked(); }
-        double-clicked => { root.double-clicked(); }
-        moved => { root.moved(); }
+        property <bool> dragged;
+        property <length> last-x;
+        property <length> last-y;
+        mouse-cursor: root.hide-pointer ? none : !Look.movable ? default : self.pressed ? grabbing : grab;
+        clicked => { if !self.dragged { root.clicked(); } }
+        double-clicked => { if !self.dragged { root.double-clicked(); } }
+        moved => {
+            root.moved();
+            if self.pressed && Look.movable {
+                if !self.dragged && (abs(self.mouse-x - self.pressed-x) > 4px || abs(self.mouse-y - self.pressed-y) > 4px) {
+                    self.dragged = true;
+                    self.last-x = self.pressed-x;
+                    self.last-y = self.pressed-y;
+                }
+                if self.dragged {
+                    Look.drag(self.mouse-x - self.last-x, self.mouse-y - self.last-y, self.width, self.height);
+                    self.last-x = self.mouse-x;
+                    self.last-y = self.mouse-y;
+                }
+            }
+        }
         pointer-event(e) => {
+            if e.kind == PointerEventKind.down { self.dragged = false; }
             if e.kind == PointerEventKind.move { root.moved(); }
             if e.kind == PointerEventKind.down && e.button == PointerEventButton.right { root.menu(self.mouse-x, self.mouse-y); }
         }
-        scroll-event(e) => { if e.delta-y != 0 { root.scrolled(e.delta-y > 0 ? 0.05 : -0.05); return accept; } reject }
+        scroll-event(e) => {
+            // (With Shift, some systems turn the wheel on its side.)
+            if e.delta-y == 0 && !(e.delta-x != 0 && e.modifiers.shift) { return reject; }
+            if Now.has-video && (e.modifiers.shift || e.modifiers.alt || Look.inside) {
+                Look.nearer(e.delta-y + e.delta-x > 0 ? 1.15 : 1 / 1.15, self.mouse-x - self.width / 2, self.mouse-y - self.height / 2, self.width, self.height);
+            } else {
+                root.scrolled(e.delta-y > 0 ? 0.05 : -0.05);
+            }
+            accept
+        }
     }
     if !Now.open: VerticalLayout {
         alignment: center;
@@ -485,6 +602,20 @@ export component VideoArea inherits Rectangle {
             BigButton { text: "Open a file"; icon-line: Icons.open-line; tip: "Ctrl+O"; primary: true; clicked => { Now.open-file(); } }
             BigButton { text: "Open an address"; icon-line: Icons.globe-line; tip: "A web page or stream (Ctrl+U)"; clicked => { Now.open-address(); } }
         }
+    }
+    // How near one is; a click goes back.
+    if Look.movable && Now.has-frame && !root.hide-pointer: Rectangle {
+        x: root.width - self.width - 30px;
+        y: 14px;
+        width: near.preferred-width + 28px;
+        height: 32px;
+        border-radius: 16px;
+        background: near-touch.has-hover ? #000000c0 : #00000080;
+        border-width: 1px;
+        border-color: Theme.border-hover;
+        near := Text { text: Look.text + (Look.inside ? "  ·  straight ahead" : "  ·  show all"); color: Theme.text; font-size: Theme.font-small; horizontal-alignment: center; vertical-alignment: center; }
+        near-touch := TouchArea { mouse-cursor: pointer; clicked => { Look.reset(); } }
+        Tip { text: "0"; hover: near-touch.has-hover; }
     }
     if Now.buffering: Spinner { width: 56px; height: 56px; tint: Theme.paint-b; }
 }
@@ -508,9 +639,9 @@ export component BottomBar inherits Rectangle {
 
     // As the bar narrows the title goes first, then the volume's slider
     // shrinks: the buttons never leave the window.
-    property <bool> titled: root.width >= 1010px;
-    property <length> volume-width: max(70px, min(150px, 70px + (root.width - 900px) * 0.3));
-    property <length> right-width: 5 * 48px + root.volume-width;
+    property <bool> titled: root.width >= 1060px;
+    property <length> volume-width: max(70px, min(150px, 70px + (root.width - 960px) * 0.3));
+    property <length> right-width: 6 * 48px + root.volume-width;
     HorizontalLayout {
         padding-left: 16px;
         padding-right: 18px;
@@ -594,6 +725,7 @@ export component BottomBar inherits Rectangle {
             spacing: 8px;
             IconButton { quiet: root.quiet; y: (parent.height - self.height) / 2; icon: Icons.subs-line; icon-size: 22px; weight: 1.6; active: Panels.shown == 1 || Subs.current >= 0; tip: "Subtitles & sound (S)"; clicked => { Panels.toggle(1); } }
             IconButton { quiet: root.quiet; y: (parent.height - self.height) / 2; icon: Icons.enhance-line; icon-size: 22px; weight: 1.6; active: Panels.shown == 2 || Enhance.active; tip: "Video enhancements (E)"; clicked => { Panels.toggle(2); } }
+            IconButton { quiet: root.quiet; y: (parent.height - self.height) / 2; icon: Icons.glasses-line; icon-size: 23px; weight: 1.6; active: Panels.shown == 4 || Look.on; tip: "3D & VR (3)"; clicked => { Panels.toggle(4); } }
             IconButton { quiet: root.quiet; y: (parent.height - self.height) / 2; icon: Icons.speed-line; icon-size: 21px; weight: 1.6; active: Panels.shown == 3 || Now.speed != 1 || Now.pitch != 0; tip: "Adjustments" + (Now.speed != 1 ? " · " + Now.speed-text : "") + (Now.pitch != 0 ? " · pitch " + Now.pitch-text : ""); clicked => { Panels.toggle(3); } }
             IconButton { quiet: root.quiet; y: (parent.height - self.height) / 2; icon: Icons.export-line; icon-size: 20px; weight: 1.6; enabled: Now.open; tip: "Export or convert (Ctrl+E)"; clicked => { Now.export(); } }
             IconButton { quiet: root.quiet; y: (parent.height - self.height) / 2; icon: Now.muted ? Icons.mute-line : Icons.volume-line; icon-solid: Icons.volume-solid; icon-size: 20px; tip: Now.muted ? "Unmute (M)" : "Mute (M)"; clicked => { Now.toggle-mute(); } }

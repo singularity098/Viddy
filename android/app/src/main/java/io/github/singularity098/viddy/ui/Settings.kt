@@ -156,10 +156,26 @@ fun SettingsScreen(
                 }
             }
             item {
-                SwitchRow("Play on in the background", "A video's sound goes on with another app in front, or the screen off. Music always does.", s.background) {
+                SwitchRow("Play on in the background", "A video's sound goes on with the screen off, or where Android shows no small window for it. Music always does.", s.background) {
                     store.send { setFlag("background", it) }
                 }
             }
+            item {
+                DropdownLine("Sound in", s.audioLanguages, s.audioLanguage.toInt(), Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) { i ->
+                    store.send { setAudioLanguage(i.toUInt()) }
+                }
+            }
+            item {
+                DropdownLine("Subtitles in", s.subtitleLanguages, s.subtitleLanguage.toInt(), Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) { i ->
+                    store.send { setSubtitleLanguage(i.toUInt()) }
+                }
+            }
+            item {
+                DropdownLine("ReplayGain", s.replaygains, s.replaygain.toInt(), Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) { i ->
+                    store.send { setReplaygain(i.toUInt()) }
+                }
+            }
+            item { Hint("ReplayGain plays everything equally loud, where a file has the tags for it: mostly music, few videos.") }
             item {
                 SwitchRow("Decode in hardware", "Where it can. Turn it off if a video shows garbled.", s.hardware) {
                     store.send { setFlag("hardware", it) }

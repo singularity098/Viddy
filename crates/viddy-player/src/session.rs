@@ -17,8 +17,9 @@ use viddy_core::export::{self, Container, Encode, Job, Source, VideoCodec};
 use viddy_core::online::{self, Cookies, Media, Save, Subtitle};
 use viddy_core::probe::{Probe, Stream};
 use viddy_core::process::Cancel;
-use viddy_core::settings::{Resume, Settings};
-use viddy_core::{browse, formats, subs, time};
+use viddy_core::settings::{ReplayGain, Resume, Settings};
+use viddy_core::view::{self, Layout, Projection, ThreeD, View};
+use viddy_core::{browse, formats, lang, subs, time};
 
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
@@ -159,6 +160,8 @@ pub struct Session {
     pitch: i32,
     sub_delay: f64,
     audio_delay: f64,
+    /// What kind of 3D the video is was found out, or chosen.
+    three_d_known: bool,
     caps: Caps,
     gpu: Option<String>,
     caps_known: bool,
@@ -227,6 +230,7 @@ impl Session {
             pitch: 0,
             sub_delay: 0.0,
             audio_delay: 0.0,
+            three_d_known: false,
             caps,
             gpu: None,
             caps_known: true,
@@ -243,6 +247,8 @@ impl Session {
         s.player.set_repeat(s.settings.repeat);
         s.player.set_sub_scale(s.settings.subtitle_size);
         s.player.set_enhancements(&s.settings.enhancements.clone());
+        s.player.set_replaygain(s.settings.replaygain);
+        s.tell_languages();
         Ok(s)
     }
 
@@ -346,8 +352,15 @@ impl Session {
             0.0
         };
         (self.sub_delay, self.audio_delay) = (0.0, 0.0);
+        let was_3d = self.player.view().three_d.on;
         self.player.open(&c.source, &c.title, at, false);
         self.current = Some(c);
+        self.three_d_known = false;
+        // The next of a row of 3D videos is watched like the last, if it
+        // says that it is one.
+        if was_3d && self.guess_3d().1 {
+            self.set_3d(true);
+        }
     }
 
     pub fn open_path(&mut self, path: &Path) -> Result<()> {
@@ -496,7 +509,179 @@ impl Session {
         self.player.set_pitch(self.pitch);
     }
 
+    pub fn set_replaygain(&mut self, r: ReplayGain) {
+        self.settings.replaygain = r;
+        self.player.set_replaygain(r);
+        self.changed();
+    }
+
+    // ---------------------------------------------------- the view, and 3D
+
+    pub fn view(&self) -> &View {
+        self.player.view()
+    }
+
+    fn change_view(&mut self, f: impl FnOnce(&mut View, &view::Shape)) {
+        if self.player.state().open {
+            let mut v = *self.player.view();
+            f(&mut v, &self.player.shape());
+            if v != *self.player.view() {
+                self.player.set_view(v);
+            }
+        }
+    }
+
+    /// The picture follows the mouse or a finger, by `dx`, `dy` in a window
+    /// of `w`×`h`; inside a VR video, one looks around.
+    pub fn drag_view(&mut self, dx: f64, dy: f64, w: f64, h: f64) {
+        self.change_view(|v, s| v.drag(dx, dy, s, w, h));
+    }
+
+    /// Nearer by `by` (below 1: further away), around `x`, `y` from the
+    /// window's middle.
+    pub fn zoom_view(&mut self, by: f64, x: f64, y: f64, w: f64, h: f64) {
+        self.change_view(|v, s| v.nearer(by, x, y, s, w, h));
+    }
+
+    /// The whole picture again; straight ahead again.
+    pub fn reset_view(&mut self) {
+        self.change_view(|v, _| v.reset());
+    }
+
+    fn guess_3d(&self) -> (ThreeD, bool) {
+        let name = self.current.as_ref().map_or(String::new(), |c| {
+            let file = c.path.as_deref().and_then(Path::file_name);
+            file.map_or(c.title.clone(), |f| f.to_string_lossy().into_owned())
+        });
+        view::guess(
+            &name,
+            self.player.shape().aspect,
+            &self.player.state().stereo,
+        )
+    }
+
+    /// The 3D video as it is watched, or would be: what it seems to be, until
+    /// something else is chosen.
+    pub fn three_d(&self) -> ThreeD {
+        let now = self.player.view().three_d;
+        if self.three_d_known {
+            return now;
+        }
+        ThreeD {
+            on: now.on,
+            ..self.guess_3d().0
+        }
+    }
+
+    fn change_3d(&mut self, f: impl FnOnce(&mut ThreeD)) {
+        let mut t = self.three_d();
+        f(&mut t);
+        self.change_view(|v, _| {
+            let old = v.three_d;
+            v.three_d = t;
+            // (What was zoomed into is elsewhere now.)
+            if (old.on, old.projection, old.layout) != (t.on, t.projection, t.layout) {
+                v.reset();
+            }
+        });
+    }
+
+    /// Watches it as 3D, or the frame as it is.
+    pub fn set_3d(&mut self, on: bool) {
+        self.change_3d(|t| t.on = on);
+    }
+    pub fn set_projection(&mut self, p: Projection) {
+        self.change_3d(|t| t.projection = p);
+        self.three_d_known = true;
+    }
+    pub fn set_layout(&mut self, l: Layout) {
+        self.change_3d(|t| t.layout = l);
+        self.three_d_known = true;
+    }
+    pub fn set_second_eye(&mut self, second: bool) {
+        self.change_3d(|t| t.second = second);
+        self.three_d_known = true;
+    }
+    pub fn set_squeezed(&mut self, on: bool) {
+        self.change_3d(|t| t.squeezed = on);
+        self.three_d_known = true;
+    }
+
+    /// The shape of the video is known now, and with it what 3D it may be.
+    fn settle_3d(&mut self) {
+        let now = self.player.view().three_d;
+        if now.on && !self.three_d_known && self.three_d() != now {
+            self.change_3d(|_| {});
+        }
+    }
+
     // ------------------------------------------------- subtitles and sound
+
+    fn tell_languages(&mut self) {
+        let s = &self.settings;
+        self.player
+            .set_languages(&s.audio_language, &s.subtitle_language);
+    }
+
+    /// The language to choose from now on ("" for the video's own choice),
+    /// and at once for the video that is open.
+    pub fn set_audio_language(&mut self, code: &str) {
+        self.settings.audio_language = code.into();
+        self.tell_languages();
+        self.changed();
+        let state = self.player.state();
+        let id = state
+            .of("audio")
+            .find(|t| lang::is(code, &t.lang))
+            .map(|t| t.id);
+        let is = state
+            .of("audio")
+            .any(|t| t.selected && lang::is(code, &t.lang));
+        if id.is_some() && !is {
+            self.player.select("audio", id);
+        }
+    }
+
+    /// The same for the subtitles (or `lang::NONE`).
+    pub fn set_subtitle_language(&mut self, code: &str) {
+        self.settings.subtitle_language = code.into();
+        self.tell_languages();
+        self.changed();
+        if code == lang::NONE {
+            self.player.select("sub", None);
+        } else {
+            self.pick_subtitle_language();
+        }
+    }
+
+    /// Shows subtitles in the language preferred, if there are any: in the
+    /// video, beside it, or online (those people wrote before a machine's).
+    fn pick_subtitle_language(&mut self) -> bool {
+        let want = self.settings.subtitle_language.clone();
+        let state = self.player.state();
+        if state
+            .of("sub")
+            .any(|t| t.selected && lang::is(&want, &t.lang))
+        {
+            return true;
+        }
+        let video = self.file().map(Path::to_path_buf).unwrap_or_default();
+        let all = self.subtitles();
+        let find = |machine: bool| {
+            all.iter().position(|(_, s)| match s {
+                SubItem::Track(id) => state
+                    .of("sub")
+                    .any(|t| t.id == *id && lang::is(&want, &t.lang) && !machine),
+                SubItem::File(f) => lang::file_is(&want, f, &video) && !machine,
+                SubItem::Online(s) => lang::is(&want, &s.lang) && s.auto == machine,
+            })
+        };
+        let found = find(false).or_else(|| find(true));
+        if found.is_some() {
+            self.pick_subtitle(found);
+        }
+        found.is_some()
+    }
 
     /// Every subtitle there is to choose: in the video, beside it, online.
     pub fn subtitles(&self) -> Vec<(String, SubItem)> {
@@ -587,6 +772,11 @@ impl Session {
         let e = self.settings.enhancements;
         self.player.set_enhancements(&e);
         self.changed();
+    }
+
+    /// All of them off, as every session starts.
+    pub fn forget_enhancements(&mut self) {
+        self.enhance(|e| *e = Enhancements::default());
     }
 
     pub fn upscalers(&self) -> Vec<Choice> {
@@ -724,6 +914,12 @@ impl Session {
             number: self.address.number + 1,
             ..Address::default()
         };
+    }
+
+    /// The sound to start with: in the language preferred, if there is one.
+    pub fn first_sound(&self) -> Option<usize> {
+        let m = self.address.media.as_ref()?;
+        m.first_sound(&self.settings.audio_language)
     }
 
     /// Plays what was found, without writing it to disk.
@@ -1143,6 +1339,7 @@ impl Session {
                 Event::Trouble(why) => out.push(Notice::Toast(why, true)),
             }
         }
+        self.settle_3d();
         while let Ok(n) = self.news_rx.try_recv() {
             match n {
                 JobNews::Caps(caps, gpu) => {
@@ -1201,6 +1398,9 @@ impl Session {
     }
 
     fn loaded(&mut self) {
+        if self.settings.subtitle_language == lang::NONE || self.pick_subtitle_language() {
+            return;
+        }
         // The subtitles beside the file, unless it brings its own.
         let beside = self
             .current

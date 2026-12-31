@@ -14,6 +14,7 @@ import io.github.singularity098.viddy.core.Engine
 import io.github.singularity098.viddy.core.EnhanceState
 import io.github.singularity098.viddy.core.JobRow
 import io.github.singularity098.viddy.core.Listener
+import io.github.singularity098.viddy.core.LookState
 import io.github.singularity098.viddy.core.NowState
 import io.github.singularity098.viddy.core.SettingsState
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -44,6 +45,8 @@ class Store(private val context: Context) : Listener {
     val now: StateFlow<NowState?> = _now
     private val _enhance = MutableStateFlow<EnhanceState?>(null)
     val enhance: StateFlow<EnhanceState?> = _enhance
+    private val _look = MutableStateFlow<LookState?>(null)
+    val look: StateFlow<LookState?> = _look
     private val _jobs = MutableStateFlow<List<JobRow>>(emptyList())
     val jobs: StateFlow<List<JobRow>> = _jobs
     private val _address = MutableStateFlow<AddressState?>(null)
@@ -175,6 +178,10 @@ class Store(private val context: Context) : Listener {
 
     override fun enhance(state: EnhanceState) {
         _enhance.value = state
+    }
+
+    override fun look(state: LookState) {
+        _look.value = state
     }
 
     override fun jobs(rows: List<JobRow>) {

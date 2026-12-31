@@ -2,7 +2,7 @@
 import { Fling } from "fling.slint";
 import { Theme } from "theme.slint";
 import { About } from "about.slint";
-import { BigButton, Toggle, Chip, SectionTitle, SettingRow, Stepper, IconButton, TextField } from "widgets.slint";
+import { BigButton, Toggle, Chip, SectionTitle, SettingRow, Stepper, IconButton, TextField, Dropdown } from "widgets.slint";
 import { Icon, Icons } from "icons.slint";
 import { VideoDir } from "types.slint";
 import { ScrollView } from "scrollview.slint";
@@ -38,6 +38,15 @@ export global Prefs {
     callback move-video-dir(int, int);
     // Toggles by id (the names of the properties above).
     callback set-flag(string, bool);
+    // The languages chosen by themselves, where a video has them.
+    in property <[string]> audio-languages;
+    in property <int> audio-language;
+    in property <[string]> subtitle-languages;
+    in property <int> subtitle-language;
+    in property <[string]> replaygains;
+    in property <int> replaygain;
+    // Choices by id: "audio-language", "subtitle-language", "replaygain".
+    callback set-choice(string, int);
     callback step-zoom(int);
     callback set-theme(int);
     // Opens the system's folder picker: "video", "download".
@@ -224,6 +233,21 @@ export component SettingsPanel inherits Rectangle {
                             label: "Only if opened from outside";
                             detail: "By a file manager, another program or the command line. A video picked in Viddy leaves it open.";
                             Toggle { enabled: Prefs.close-at-end; checked: Prefs.close-only-outside; toggled(v) => { root.interacted(); Prefs.set-flag("close-only-outside", v); } }
+                        }
+                        SettingRow {
+                            label: "Sound in";
+                            detail: "The language chosen where a video has several.";
+                            Dropdown { y: (parent.height - self.height) / 2; width: 200px; list-width: 220px; items: Prefs.audio-languages; current: Prefs.audio-language; picked(i) => { root.interacted(); Prefs.set-choice("audio-language", i); } }
+                        }
+                        SettingRow {
+                            label: "Subtitles in";
+                            detail: "In the video, beside it or online.";
+                            Dropdown { y: (parent.height - self.height) / 2; width: 200px; list-width: 220px; items: Prefs.subtitle-languages; current: Prefs.subtitle-language; picked(i) => { root.interacted(); Prefs.set-choice("subtitle-language", i); } }
+                        }
+                        SettingRow {
+                            label: "ReplayGain";
+                            detail: "Plays everything equally loud, where a file has the tags for it: mostly music, few videos.";
+                            Dropdown { y: (parent.height - self.height) / 2; width: 200px; list-width: 200px; items: Prefs.replaygains; current: Prefs.replaygain; picked(i) => { root.interacted(); Prefs.set-choice("replaygain", i); } }
                         }
                         SettingRow {
                             label: "Decode on the graphics card";

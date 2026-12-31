@@ -13,9 +13,10 @@ use viddy_core::export::{Container, VideoCodec, HEIGHTS, QUALITIES};
 use viddy_core::formats::{self, Kind};
 use viddy_core::online::{Cookies, SAVE_AS};
 use viddy_core::process::Cancel;
-use viddy_core::settings::{pitch_label, speed_label};
+use viddy_core::settings::{pitch_label, speed_label, ReplayGain};
 use viddy_core::tools::{self, Tool, Tools};
-use viddy_core::{browse, time};
+use viddy_core::view::{Layout, Projection};
+use viddy_core::{browse, lang, time};
 use viddy_player::session::{slider_at, slider_value, ExportChoices, JobState, Notice, Session};
 
 uniffi::setup_scaffolding!();
@@ -111,6 +112,37 @@ pub struct EnhanceState {
     pub status: String,
 }
 
+/// Where one looks: zoomed into the picture, or around in a 3D video.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct LookState {
+    /// Dragging moves it.
+    pub movable: bool,
+    /// Inside a VR video.
+    pub inside: bool,
+    /// "2.5×", or the angle seen.
+    pub text: String,
+    /// Watched as 3D.
+    pub on: bool,
+    pub kinds: Vec<String>,
+    pub kind: u32,
+    pub layouts: Vec<String>,
+    pub layout: u32,
+    /// What the two eyes' pictures are called.
+    pub pictures: Vec<String>,
+    pub second: bool,
+    pub squeezed: bool,
+    /// What to cover beside the picture, in pixels of the surface.
+    pub edges: Option<Edges>,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct Edges {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct JobRow {
     pub id: i32,
@@ -138,6 +170,7 @@ pub struct AddressState {
     pub entries: Vec<EntryRow>,
     pub videos: Vec<FormatRow>,
     pub first_video: i32,
+    pub first_sound: i32,
     pub sounds: Vec<String>,
     pub containers: Vec<String>,
     pub has_subtitles: bool,
@@ -167,6 +200,12 @@ pub struct SettingsState {
     pub close_only_outside: bool,
     pub hardware: bool,
     pub background: bool,
+    pub audio_languages: Vec<String>,
+    pub audio_language: u32,
+    pub subtitle_languages: Vec<String>,
+    pub subtitle_language: u32,
+    pub replaygains: Vec<String>,
+    pub replaygain: u32,
     pub theme: String,
     pub download_dir: String,
     pub version: String,
@@ -259,6 +298,7 @@ pub struct Program {
 pub trait Listener: Send + Sync {
     fn now(&self, state: NowState);
     fn enhance(&self, state: EnhanceState);
+    fn look(&self, state: LookState);
     fn jobs(&self, rows: Vec<JobRow>);
     fn address(&self, state: AddressState);
     fn settings(&self, state: SettingsState);
@@ -273,6 +313,7 @@ pub trait Listener: Send + Sync {
 struct Sent {
     now: Option<NowState>,
     enhance: Option<EnhanceState>,
+    look: Option<LookState>,
     jobs: Option<Vec<JobRow>>,
     address: Option<AddressState>,
     settings: Option<SettingsState>,
@@ -637,6 +678,45 @@ impl Engine {
         self.with(|s| s.enhance(|e| e.interpolation_height = INTERPOLATION_HEIGHTS[i as usize]));
     }
 
+    /// The app was opened anew: all of them are off then, unless something
+    /// plays on from before.
+    pub fn begin(&self) {
+        self.with(|s| {
+            if !s.player.state().open {
+                s.forget_enhancements();
+            }
+        });
+    }
+
+    // ------------------------------------------------- the view, and 3D
+
+    /// The picture follows a finger, on a surface of `w`×`h`.
+    pub fn drag_view(&self, dx: f64, dy: f64, w: f64, h: f64) {
+        self.with(|s| s.drag_view(dx, dy, w, h));
+    }
+    /// Nearer by `by`, around `x`, `y` from the middle.
+    pub fn zoom_view(&self, by: f64, x: f64, y: f64, w: f64, h: f64) {
+        self.with(|s| s.zoom_view(by, x, y, w, h));
+    }
+    pub fn reset_view(&self) {
+        self.with(|s| s.reset_view());
+    }
+    pub fn set_three_d(&self, on: bool) {
+        self.with(|s| s.set_3d(on));
+    }
+    pub fn pick_kind(&self, i: u32) {
+        self.with(|s| s.set_projection(Projection::ALL[i as usize]));
+    }
+    pub fn pick_layout(&self, i: u32) {
+        self.with(|s| s.set_layout(Layout::ALL[i as usize]));
+    }
+    pub fn set_second_picture(&self, second: bool) {
+        self.with(|s| s.set_second_eye(second));
+    }
+    pub fn set_squeezed(&self, on: bool) {
+        self.with(|s| s.set_squeezed(on));
+    }
+
     // -------------------------------------------------------- an address
 
     /// `cookies`: a cookies.txt file, or "".
@@ -763,6 +843,17 @@ impl Engine {
         });
     }
 
+    /// Into the lists in `SettingsState`.
+    pub fn set_audio_language(&self, i: u32) {
+        self.with(|s| s.set_audio_language(audio_languages()[i as usize].0));
+    }
+    pub fn set_subtitle_language(&self, i: u32) {
+        self.with(|s| s.set_subtitle_language(subtitle_languages()[i as usize].0));
+    }
+    pub fn set_replaygain(&self, i: u32) {
+        self.with(|s| s.set_replaygain(ReplayGain::ALL[i as usize]));
+    }
+
     pub fn set_download_dir(&self, dir: String) {
         self.with(|s| {
             s.settings.download_dir = Some(dir.into());
@@ -838,6 +929,14 @@ fn name(p: &Path) -> String {
         .map_or("/".into(), |n| n.to_string_lossy().into_owned())
 }
 
+fn audio_languages() -> Vec<(&'static str, String)> {
+    lang::choices("The video's first", None)
+}
+
+fn subtitle_languages() -> Vec<(&'static str, String)> {
+    lang::choices("The video's choice", Some("No subtitles"))
+}
+
 fn row(e: browse::Entry) -> FileRow {
     FileRow {
         detail: match e.kind {
@@ -893,6 +992,7 @@ impl Inner {
         }
         push!(now, self.now());
         push!(enhance, self.enhance());
+        push!(look, self.look());
         push!(jobs, self.jobs());
         push!(address, self.address());
         push!(settings, self.settings());
@@ -927,7 +1027,11 @@ impl Inner {
                 time::clock(p.duration)
             },
             seekable: p.seekable && p.duration > 0.0,
-            aspect: p.aspect,
+            aspect: if s.view().three_d.on {
+                s.view().aspect(&s.player.shape())
+            } else {
+                p.aspect
+            },
             a: p.ab.0,
             b: p.ab.1,
             muted: s.settings.muted,
@@ -989,6 +1093,33 @@ impl Inner {
         }
     }
 
+    fn look(&self) -> LookState {
+        let s = &self.session;
+        let (v, t) = (s.view(), s.three_d());
+        LookState {
+            movable: v.movable(),
+            inside: v.inside(),
+            text: v.label(),
+            on: t.on,
+            kinds: Projection::ALL.map(|p| p.label().into()).to_vec(),
+            kind: t.projection as u32,
+            layouts: Layout::ALL.map(|l| l.label().into()).to_vec(),
+            layout: t.layout as u32,
+            pictures: t.pictures().map(String::from).to_vec(),
+            second: t.second,
+            squeezed: t.squeezed,
+            edges: s
+                .player
+                .bare_edges()
+                .map(|[left, top, right, bottom]| Edges {
+                    left,
+                    top,
+                    right,
+                    bottom,
+                }),
+        }
+    }
+
     fn jobs(&self) -> Vec<JobRow> {
         let jobs = self.session.jobs().iter();
         jobs.map(|j| JobRow {
@@ -1029,6 +1160,7 @@ impl Inner {
                 .collect()
             }),
             first_video: a.first_video().map_or(-1, |i| i as i32),
+            first_sound: s.first_sound().map_or(-1, |i| i as i32),
             sounds: m.map_or(Vec::new(), |m| {
                 m.sounds().into_iter().map(|f| f.label.clone()).collect()
             }),
@@ -1045,7 +1177,17 @@ impl Inner {
 
     fn settings(&self) -> SettingsState {
         let s = &self.session.settings;
+        let names = |l: Vec<(&str, String)>| l.into_iter().map(|l| l.1).collect();
+        let at = |l: Vec<(&str, String)>, code: &str| {
+            l.iter().position(|l| l.0 == code).unwrap_or(0) as u32
+        };
         SettingsState {
+            audio_languages: names(audio_languages()),
+            audio_language: at(audio_languages(), &s.audio_language),
+            subtitle_languages: names(subtitle_languages()),
+            subtitle_language: at(subtitle_languages(), &s.subtitle_language),
+            replaygains: ReplayGain::ALL.map(|r| r.label().into()).to_vec(),
+            replaygain: s.replaygain as u32,
             video_dirs: s
                 .video_dirs
                 .iter()

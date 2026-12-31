@@ -17,12 +17,12 @@ import { Icon, Icons, IconArt } from "icons.slint";
 import { TooltipLayer } from "tooltip.slint";
 import { FileItem, Crumb, VideoDir, Effect, Choice, JobRow } from "types.slint";
 import { Browser, BrowserPanel } from "browser.slint";
-import { Now, Subs, Enhance, Panels, Jobs, VideoArea, BottomBar, SubtitlesPanel, EnhancePanel, AdjustPanel, JobCards } from "player.slint";
+import { Now, Subs, Enhance, Look, Panels, Jobs, VideoArea, BottomBar, SubtitlesPanel, EnhancePanel, AdjustPanel, ThreeDPanel, JobCards } from "player.slint";
 import { Prefs, SettingsPanel } from "settings.slint";
 import { About, AboutDialog } from "about.slint";
 import { Address, Export, AddressDialog, ExportDialog } from "dialogs.slint";
 
-export { Theme, About, IconArt, Browser, Now, Subs, Enhance, Panels, Jobs, Prefs, Address, Export, FileItem, Crumb, VideoDir, Effect, Choice, JobRow }
+export { Theme, About, IconArt, Browser, Now, Subs, Enhance, Look, Panels, Jobs, Prefs, Address, Export, FileItem, Crumb, VideoDir, Effect, Choice, JobRow }
 
 // A window edge that brings in a sidebar: follows the finger and snaps
 // open or closed, opens on a tap, and shows a tab while the mouse is over it.
@@ -371,6 +371,10 @@ export component MainWindow inherits Window {
         if e.text == "s" { Panels.toggle(1); return accept; }
         if e.text == "e" { Panels.toggle(2); return accept; }
         if e.text == "a" { Panels.toggle(3); return accept; }
+        if e.text == "3" { Panels.toggle(4); return accept; }
+        if e.text == "+" || e.text == "=" { if Now.has-video { Look.nearer(1.25, 0, 0, video.width, video.height); } return accept; }
+        if e.text == "-" { if Now.has-video { Look.nearer(0.8, 0, 0, video.width, video.height); } return accept; }
+        if e.text == "0" { Look.reset(); return accept; }
         if e.text == "<" { Now.set-speed(Now.speed - 0.25); return accept; }
         if e.text == ">" { Now.set-speed(Now.speed + 0.25); return accept; }
         if e.text == "{" { Now.set-pitch(Now.pitch - 1); return accept; }
@@ -398,7 +402,7 @@ export component MainWindow inherits Window {
         clicked => {
             keys.focus();
             // A click beside an open panel puts it away.
-            if Panels.shown > 0 { Panels.shown = 0; } else if Now.open { Now.play-pause(); }
+            if Panels.shown > 0 && Panels.shown != 4 { Panels.shown = 0; } else if Now.open { Now.play-pause(); }
         }
         // (Its first click has paused or played: that is undone.)
         double-clicked => { if Now.open { Now.play-pause(); } root.toggle-fullscreen(); }
@@ -409,7 +413,7 @@ export component MainWindow inherits Window {
         x: min(root.menu-x, root.width - self.width - 6px);
         y: min(root.menu-y, root.height - self.height - 6px);
         width: 250px;
-        height: 12px + 12 * 36px;
+        height: 12px + 14 * 36px;
         Rectangle {
             background: Theme.popup;
             border-radius: 10px;
@@ -425,6 +429,8 @@ export component MainWindow inherits Window {
                 MenuItem { text: "Files…"; clicked => { video-menu.close(); root.open-left(); } }
                 MenuItem { text: "Subtitles & sound…"; clicked => { video-menu.close(); Panels.shown = 1; } }
                 MenuItem { text: "Video enhancements…"; clicked => { video-menu.close(); Panels.shown = 2; } }
+                MenuItem { text: "3D & VR…"; clicked => { video-menu.close(); Panels.shown = 4; } }
+                MenuItem { text: "Zoom in here"; clicked => { video-menu.close(); if Now.has-video { Look.nearer(2, root.menu-x - video.width / 2, root.menu-y - video.y - video.height / 2, video.width, video.height); } } }
                 MenuItem { text: "Speed & pitch…"; clicked => { video-menu.close(); Panels.shown = 3; } }
                 MenuItem { text: "Export…"; clicked => { video-menu.close(); Now.export(); } }
                 MenuItem { text: "Repeat"; checkable: true; checked: Now.repeat; clicked => { video-menu.close(); Now.toggle-repeat(); } }
@@ -464,6 +470,7 @@ export component MainWindow inherits Window {
     if Panels.shown == 1: SubtitlesPanel { x: root.width - self.width - 12px; y: root.height - root.bottom-height - self.height - 10px; room: root.room; }
     if Panels.shown == 2: EnhancePanel { x: root.width - self.width - 12px; y: root.height - root.bottom-height - self.height - 10px; room: root.room; tab <=> root.enhance-tab; }
     if Panels.shown == 3: AdjustPanel { x: root.width - self.width - 12px; y: root.height - root.bottom-height - self.height - 10px; room: root.room; }
+    if Panels.shown == 4: ThreeDPanel { x: root.width - self.width - 12px; y: root.height - root.bottom-height - self.height - 10px; room: root.room; }
     in-out property <int> enhance-tab;
 
     if Jobs.rows.length > 0: JobCards {

@@ -13,15 +13,16 @@ use std::time::{Duration, Instant};
 use viddy_core::enhance::{self, Interpolation, Upscaler, INTERPOLATION_HEIGHTS, SLIDERS};
 use viddy_core::export::{Container, VideoCodec, HEIGHTS, QUALITIES};
 use viddy_core::online::{Cookies, SAVE_AS};
-use viddy_core::settings::{pitch_label, speed_label, Settings};
-use viddy_core::{formats, time};
+use viddy_core::settings::{pitch_label, speed_label, ReplayGain, Settings};
+use viddy_core::view::{Layout, Projection};
+use viddy_core::{formats, lang, time};
 use viddy_player::session::{slider_at, slider_value, ExportChoices, JobState, Notice, Session};
 
 use crate::appicon;
 use crate::files::{tilde, Files};
 use crate::window::{self, WinPhase};
 use crate::{
-    About, Address, Browser, Choice, Effect, Enhance, Export, JobRow, Jobs, MainWindow, Now,
+    About, Address, Browser, Choice, Effect, Enhance, Export, JobRow, Jobs, Look, MainWindow, Now,
     Panels, Prefs, Subs, Theme,
 };
 
@@ -41,6 +42,13 @@ fn list<T: AsRef<str>>(items: impl IntoIterator<Item = T>) -> ModelRc<SharedStri
     ModelRc::new(VecModel::from(
         items.into_iter().map(ss).collect::<Vec<_>>(),
     ))
+}
+
+fn audio_languages() -> Vec<(&'static str, String)> {
+    lang::choices("The video's first", None)
+}
+fn subtitle_languages() -> Vec<(&'static str, String)> {
+    lang::choices("The video's choice", Some("No subtitles"))
 }
 
 pub struct App {
@@ -347,6 +355,46 @@ impl App {
             e.interpolation = Interpolation::Off;
         }));
 
+        let l = ui.global::<Look>();
+        on!(app, l, on_drag, |a, x: f32, y: f32, w: f32, h: f32| {
+            a.session.drag_view(x as f64, y as f64, w as f64, h as f64);
+            a.sync_look()
+        });
+        on!(app, l, on_nearer, |a,
+                                by: f32,
+                                x: f32,
+                                y: f32,
+                                w: f32,
+                                h: f32| {
+            a.session
+                .zoom_view(by as f64, x as f64, y as f64, w as f64, h as f64);
+            a.sync_look()
+        });
+        on!(app, l, on_reset, |a| {
+            a.session.reset_view();
+            a.sync_look()
+        });
+        on!(app, l, on_set_on, |a, v: bool| {
+            a.session.set_3d(v);
+            a.sync_look()
+        });
+        on!(app, l, on_pick_projection, |a, i: i32| {
+            a.session.set_projection(Projection::ALL[i.max(0) as usize]);
+            a.sync_look()
+        });
+        on!(app, l, on_pick_layout, |a, i: i32| {
+            a.session.set_layout(Layout::ALL[i.max(0) as usize]);
+            a.sync_look()
+        });
+        on!(app, l, on_set_second, |a, v: bool| {
+            a.session.set_second_eye(v);
+            a.sync_look()
+        });
+        on!(app, l, on_set_squeezed, |a, v: bool| {
+            a.session.set_squeezed(v);
+            a.sync_look()
+        });
+
         let j = ui.global::<Jobs>();
         on!(app, j, on_close, |a, id: i32| {
             a.session.close_job(id);
@@ -459,6 +507,15 @@ impl App {
         });
         on!(app, p, on_set_flag, |a, id: SharedString, v: bool| a
             .set_flag(&id, v));
+        on!(app, p, on_set_choice, |a, id: SharedString, i: i32| {
+            let i = i.max(0) as usize;
+            match id.as_str() {
+                "audio-language" => a.session.set_audio_language(audio_languages()[i].0),
+                "subtitle-language" => a.session.set_subtitle_language(subtitle_languages()[i].0),
+                _ => a.session.set_replaygain(ReplayGain::ALL[i]),
+            }
+            a.sync_prefs()
+        });
         on!(app, p, on_step_zoom, |a, d: i32| a.zoom_by(d));
         on!(app, p, on_choose_dir, |a, which: SharedString| a
             .pick(&which));
@@ -626,6 +683,14 @@ impl App {
                 }
             })));
         ui.global::<Address>().set_containers(list(SAVE_AS));
+        let l = ui.global::<Look>();
+        l.set_can(self.session.player.can_view());
+        l.set_projections(list(Projection::ALL.map(|p| p.label())));
+        l.set_layouts(list(Layout::ALL.map(|l| l.label())));
+        let p = ui.global::<Prefs>();
+        p.set_audio_languages(list(audio_languages().iter().map(|l| &l.1)));
+        p.set_subtitle_languages(list(subtitle_languages().iter().map(|l| &l.1)));
+        p.set_replaygains(list(ReplayGain::ALL.map(|r| r.label())));
         let x = ui.global::<Export>();
         x.set_codecs(list(VideoCodec::ALL.map(|c| c.label())));
         x.set_qualities(list(QUALITIES));
@@ -759,7 +824,7 @@ impl App {
         d.set_videos(list(m.videos().iter().map(|f| &f.label)));
         d.set_sounds(list(m.sounds().iter().map(|f| &f.label)));
         d.set_video(a.first_video().map_or(-1, |i| i as i32));
-        d.set_sound(if m.sounds().is_empty() { -1 } else { 0 });
+        d.set_sound(s.first_sound().map_or(-1, |i| i as i32));
         d.set_container(if m.videos().is_empty() { 3 } else { 0 });
         d.set_has_subtitles(!m.subtitles.is_empty());
         self.sync_sound_within();
@@ -941,6 +1006,12 @@ impl App {
         ui.global::<Now>()
             .set_close_only_outside(s.close_only_outside);
         p.set_hardware(s.hardware_decoding);
+        let at = |all: Vec<(&str, String)>, code: &str| {
+            all.iter().position(|l| l.0 == code).unwrap_or(0) as i32
+        };
+        p.set_audio_language(at(audio_languages(), &s.audio_language));
+        p.set_subtitle_language(at(subtitle_languages(), &s.subtitle_language));
+        p.set_replaygain(s.replaygain as i32);
         p.set_fullscreen(s.fullscreen);
         p.set_native_wayland(s.native_wayland);
         p.set_single_instance(s.single_instance);
@@ -1071,6 +1142,7 @@ impl App {
         }
         self.sync_now();
         self.sync_subs();
+        self.sync_look();
         if jobs {
             self.sync_jobs();
         }
@@ -1136,6 +1208,24 @@ impl App {
         n.set_speed_text(ss(speed_label(self.session.speed())));
         n.set_pitch(self.session.pitch());
         n.set_pitch_text(ss(pitch_label(self.session.pitch())));
+    }
+
+    fn sync_look(&mut self) {
+        let ui = self.ui();
+        let l = ui.global::<Look>();
+        let v = self.session.view();
+        l.set_movable(v.movable());
+        l.set_inside(v.inside());
+        l.set_text(ss(v.label()));
+        let t = self.session.three_d();
+        l.set_on(t.on);
+        l.set_projection(t.projection as i32);
+        l.set_layout(t.layout as i32);
+        let [first, second] = t.pictures();
+        l.set_first_eye(ss(first));
+        l.set_second_eye(ss(second));
+        l.set_second(t.second);
+        l.set_squeezed(t.squeezed);
     }
 
     fn sync_subs(&mut self) {

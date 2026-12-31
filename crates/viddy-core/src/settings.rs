@@ -8,6 +8,35 @@ use std::sync::OnceLock;
 
 const VERSION: u32 = 1;
 
+/// Plays everything as loud as its ReplayGain tags say: each track by
+/// itself, or whole albums (keeping their quiet tracks quiet).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ReplayGain {
+    #[default]
+    Off,
+    Track,
+    Album,
+}
+
+impl ReplayGain {
+    pub const ALL: [ReplayGain; 3] = [ReplayGain::Off, ReplayGain::Track, ReplayGain::Album];
+    pub fn label(self) -> &'static str {
+        match self {
+            ReplayGain::Off => "Off",
+            ReplayGain::Track => "By track",
+            ReplayGain::Album => "By album",
+        }
+    }
+    /// As mpv calls it.
+    pub fn mpv(self) -> &'static str {
+        match self {
+            ReplayGain::Off => "no",
+            ReplayGain::Track => "track",
+            ReplayGain::Album => "album",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -53,6 +82,13 @@ pub struct Settings {
     /// Android: a video plays on (its sound) with another app in front.
     pub play_in_background: bool,
     pub subtitle_size: f32,
+    /// As in `lang`: chosen where the video has it ("": the video's own
+    /// choice; for the subtitles also `lang::NONE`).
+    pub audio_language: String,
+    pub subtitle_language: String,
+    pub replaygain: ReplayGain,
+    /// (Not kept: every session starts with them off.)
+    #[serde(skip)]
     pub enhancements: Enhancements,
     pub download_dir: Option<PathBuf>,
     pub export_dir: Option<PathBuf>,
@@ -97,6 +133,9 @@ impl Default for Settings {
             hardware_decoding: true,
             play_in_background: false,
             subtitle_size: 1.0,
+            audio_language: String::new(),
+            subtitle_language: String::new(),
+            replaygain: ReplayGain::Off,
             enhancements: Enhancements::default(),
             download_dir: None,
             export_dir: None,
@@ -265,6 +304,21 @@ mod tests {
         assert_eq!(s.theme, "Azure");
         let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
         assert_eq!(back, s);
+    }
+
+    #[test]
+    fn sessions_start_without_enhancements() {
+        let mut s = Settings::default();
+        s.enhancements.grain = 40.0;
+        s.replaygain = ReplayGain::Track;
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back.enhancements, Enhancements::default());
+        assert_eq!(back.replaygain, ReplayGain::Track);
+        // What an older Viddy wrote is passed over as well.
+        let old = r#"{"enhancements":{"grain":40.0,"interpolation":"Blend"}}"#;
+        let s: Settings = serde_json::from_str(old).unwrap();
+        assert_eq!(s.enhancements, Enhancements::default());
+        assert_eq!(s.replaygain, ReplayGain::Off);
     }
 
     #[test]

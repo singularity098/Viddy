@@ -24,6 +24,8 @@ pub struct Format {
     pub audio: bool,
     pub height: u32,
     pub kbps: f64,
+    /// Of its sound, where it is said.
+    pub lang: String,
     pub url: String,
     pub headers: Vec<(String, String)>,
     pub cookies: Vec<String>,
@@ -396,6 +398,7 @@ fn format(f: &Value, duration: f64, live: bool) -> Option<Format> {
         audio,
         height,
         kbps,
+        lang: text(&f["language"]),
         url,
         headers: f["http_headers"]
             .as_object()
@@ -470,6 +473,14 @@ fn edl(f: &Value, live: bool) -> Option<String> {
 impl Media {
     pub fn videos(&self) -> Vec<&Format> {
         self.formats.iter().filter(|f| f.video).collect()
+    }
+    /// Which of `sounds()` to start with: the best in this language, or the
+    /// best there is.
+    pub fn first_sound(&self, lang: &str) -> Option<usize> {
+        let v = self.sounds();
+        v.iter()
+            .position(|f| crate::lang::is(lang, &f.lang))
+            .or((!v.is_empty()).then_some(0))
     }
     pub fn sounds(&self) -> Vec<&Format> {
         let mut v: Vec<&Format> = self.formats.iter().filter(|f| !f.video).collect();

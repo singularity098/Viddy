@@ -40,6 +40,17 @@ mpv, FFmpeg and yt-dlp are inside both packages.
   - *Upscaling & motion*: upscaling (the neural networks ArtCNN, FSRCNNX and
     Anime4K, or AMD's FSR 1, which is none but very quick), and more frames a
     second (RIFE, a neural network too, or FFmpeg's motion estimation).
+  - All of them are off again each time Viddy starts.
+- **Zoom**, deep into any video, and move about in it.
+- **3D and VR** on a flat screen (the button with the glasses): shows one
+  eye's picture as one would see it in a headset, and lets you look around in
+  it. For VR 180° and 360°, fisheye lenses (180° to 220°), cube maps (3×2, and
+  YouTube's EAC) and flat 3D films; the eyes side by side, one above the
+  other, or only one. Viddy guesses which from the file; all of it can be set.
+- **Languages**: the one to choose for the sound, and for the subtitles (or
+  none), in Settings.
+- **ReplayGain**, by track or album, for files that have its tags (mostly
+  music, few videos). It is off until you choose it in Settings.
 - **Speed** of picture and sound, and the **pitch** of the sound by semitones.
 - **A/B repeat**: the button sets A, then B, then ends it. It goes round
   without a pause, however long the clip. (Online videos, and files without an
@@ -69,6 +80,10 @@ mpv, FFmpeg and yt-dlp are inside both packages.
 | ↑ ↓, M | volume, mute |
 | < >, { } | speed, pitch |
 | S, E, A | subtitles, enhancements, speed and pitch |
+| Shift or Alt with the wheel, + − | zoom in, out (inside a VR video the wheel alone does) |
+| dragging the picture | moves it about when zoomed in, looks around in VR |
+| 0 | all of the picture again, or straight ahead |
+| 3 | 3D and VR |
 | F, F11, double-click | fullscreen |
 | B, Ctrl+F | file browser, its filter |
 | Ctrl+O, Ctrl+U, Ctrl+E | open a file, open an address, export |
@@ -79,9 +94,14 @@ mpv, FFmpeg and yt-dlp are inside both packages.
 A video fills the screen, black around it. The controls are hidden while it
 plays: tap for them, and they go again by themselves. The button makes a wide
 video fullscreen, on its side, and back. With Android's auto-rotate switched
-on, turning the phone does the same; switched off, the screen stays as it is.
+on, turning the phone does the same; switched off, only the button does. On
+its side, the picture turns over with the phone either way.
+Two fingers zoom into any video, one then moves it about, or looks around in a
+VR video; the button at the top right shows all of it again.
 Double-tap the left or right third for 10 seconds back or on, the middle for
 fullscreen; swipe from the sides for the browser and the settings.
+Leave Viddy while a video plays, and it goes on in a small window
+(picture-in-picture); close that, and it pauses.
 
 ## Online videos
 
@@ -135,9 +155,14 @@ The desktop and Android versions do the same, except:
 | Controls while playing | below the video, hidden in fullscreen | hidden until a tap | a phone's screen is small |
 | Cookies | from Firefox | from a `cookies.txt` file | Android keeps apps out of each other's data |
 | Your own resolvers | yes | no | Android runs no programs from an app's folders |
+| Small window over other apps | – | yes | on the desktop any window can be made small |
+| Picture turned over with the device | – | yes | |
 | Volume | in the window | the phone's keys | |
 | Fullscreen, windows, single instance, Wayland, zoom, keys, hovering | yes | – | no windows there |
 | Playing on in the background, sharing files, addresses shared from other apps | – | yes | the desktop does these by itself |
+
+On both, what is exported is the whole picture as the file has it: zoom and the
+3D view are for watching only.
 
 ## How it is built
 

@@ -22,6 +22,9 @@ use std::sync::Arc;
 use std::time::Instant;
 use viddy_core::enhance::{Caps, Enhancements, Interpolation, Playback, VideoShape};
 use viddy_core::export::Source;
+use viddy_core::settings::ReplayGain;
+use viddy_core::view::{self, View};
+use viddy_core::{enhance::Shader, lang};
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Track {
@@ -84,6 +87,15 @@ pub struct State {
     /// Frames a second after the filters.
     pub shown_fps: f64,
     pub ab: (Option<f64>, Option<f64>),
+    /// How the file says it holds two eyes' pictures ("sbs2l", "mono").
+    pub stereo: String,
+    /// Shown turned by this many degrees, clockwise.
+    pub turned: u32,
+    /// How wide a pixel is for its height.
+    pub pixel: f64,
+    /// What the picture leaves free of the window on its left, top, right
+    /// and bottom, in pixels (below 0: it goes on past the edge).
+    pub margins: [i32; 4],
 }
 
 impl State {
@@ -147,6 +159,12 @@ pub struct Player {
     hardware: bool,
     shader_dir: PathBuf,
     enhancements: Enhancements,
+    view: View,
+    /// This libmpv's shaders take the values that say where one looks.
+    can_view: bool,
+    /// The languages preferred, as in the settings.
+    audio_language: String,
+    subtitle_language: String,
     /// What the player was last told, to tell it only what changes.
     applied: HashMap<&'static str, String>,
     shaders_seen: Vec<PathBuf>,
@@ -201,6 +219,10 @@ const OBSERVED: &[&str] = &[
     "hwdec-current",
     "demuxer-start-time",
     "file-format",
+    "video-params/stereo-in",
+    "video-params/rotate",
+    "video-params/par",
+    "osd-dimensions",
 ];
 
 /// Does what has to be done before any other thread runs: says where the
@@ -288,6 +310,12 @@ impl Player {
             (api.set_wakeup_callback)(handle, Some(wake), Arc::as_ptr(&wake_fn) as *mut c_void);
         }
         std::fs::create_dir_all(&o.shader_dir)?;
+        let can_view = unsafe {
+            let p = (api.get_property_string)(handle, c"mpv-version".as_ptr());
+            let v = mpv::text(p);
+            (api.free)(p as *mut c_void);
+            new_enough(&v)
+        };
         Ok(Player {
             core,
             state: State::default(),
@@ -295,6 +323,10 @@ impl Player {
             hardware: o.hardware_decoding,
             shader_dir: o.shader_dir,
             enhancements: Enhancements::default(),
+            view: View::default(),
+            can_view,
+            audio_language: String::new(),
+            subtitle_language: String::new(),
             applied: HashMap::new(),
             shaders_seen: Vec::new(),
             refresh: 0.0,
@@ -415,13 +447,17 @@ impl Player {
         );
         // The first tracks again, whatever was picked for the last file.
         self.set("aid", "auto");
-        self.set("sid", "auto");
+        self.set("alang", &lang::codes(&self.audio_language));
+        self.set("slang", &lang::codes(&self.subtitle_language));
+        let none = self.subtitle_language == lang::NONE;
+        self.set("sid", if none { "no" } else { "auto" });
         self.set("sub-delay", "0");
         self.set("audio-delay", "0");
         self.set("pause", if paused { "yes" } else { "no" });
         self.command(&["loadfile", &s.url, "replace"]);
         self.source = s.clone();
         self.playing = s.url.clone();
+        self.view = View::default();
         self.last_error.clear();
         self.state = State {
             open: true,
@@ -429,6 +465,7 @@ impl Player {
             title: title.to_string(),
             ..State::default()
         };
+        self.apply();
     }
 
     pub fn stop(&mut self) {
@@ -518,6 +555,10 @@ impl Player {
         );
     }
 
+    pub fn set_replaygain(&self, r: ReplayGain) {
+        self.set("replaygain", r.mpv());
+    }
+
     pub fn set_repeat(&mut self, on: bool) {
         self.repeat = on;
         if self.rounds.is_none() {
@@ -559,6 +600,12 @@ impl Player {
     }
 
     // -------------------------------------------------------------- tracks
+
+    /// The languages to choose from now on, as in the settings.
+    pub fn set_languages(&mut self, audio: &str, subtitles: &str) {
+        self.audio_language = audio.into();
+        self.subtitle_language = subtitles.into();
+    }
 
     /// `kind` as in [`Track`]; None for none.
     pub fn select(&self, kind: &str, id: Option<i64>) {
@@ -626,6 +673,10 @@ impl Player {
         let known = self.state.shape.width > 0;
         let Playback { props, shaders, vf } =
             self.enhancements.playback(&self.state.shape, self.caps);
+        let in_view = self.can_view && self.view.changed();
+        let blend = props
+            .iter()
+            .any(|(n, v)| *n == "interpolation" && v == "yes");
         for (name, mut value) in props {
             if name == "hwdec" && !self.hardware {
                 value = "no".into();
@@ -639,7 +690,8 @@ impl Player {
                 continue;
             }
             // (Cleared, a crop is not "": that is refused.)
-            if name == "video-crop" && value.is_empty() {
+            // (Where the view's shader draws, it leaves the edges out.)
+            if name == "video-crop" && (value.is_empty() || in_view) {
                 value = "0x0+0+0".into();
             }
             self.apply_one(name, value);
@@ -649,6 +701,17 @@ impl Player {
         }
         // mpv keeps a shader file's text by its path, so each text has its
         // own file.
+        let mut shaders = shaders;
+        if in_view {
+            // After the upscaling, before what is done at the screen's size.
+            let at = shaders.iter().take_while(|s| s.name.starts_with("up-"));
+            let at = at.count();
+            let shader = Shader {
+                name: "view.glsl".into(),
+                code: view::SHADER.into(),
+            };
+            shaders.insert(at, shader);
+        }
         let mut paths = Vec::new();
         for s in shaders {
             let path = self.shader_dir.join(&s.name);
@@ -661,7 +724,96 @@ impl Player {
             }
             paths.push(path.to_string_lossy().into_owned());
         }
-        self.apply_one("glsl-shaders", paths.join(":"));
+        // (The edges beside the picture may show rubbish on phones while
+        // frames are blended, so the app covers them: no subtitles there.)
+        if cfg!(target_os = "android") {
+            let margins = if blend && !in_view { "no" } else { "yes" };
+            self.apply_one("sub-use-margins", margins.into());
+        }
+        self.apply_view();
+        // (The view's shader fills the window, and keeps the shape itself. It
+        // also draws rightly where mpv keeps it: so it comes first, and goes
+        // last, or the picture would be stretched for a moment.)
+        if in_view {
+            self.apply_one("glsl-shaders", paths.join(":"));
+            self.apply_one("keepaspect", "no".into());
+        } else {
+            self.apply_one("keepaspect", "yes".into());
+            self.apply_one("glsl-shaders", paths.join(":"));
+        }
+    }
+
+    // ---------------------------------------------------------------- view
+
+    /// Whether a 3D video can be watched as one.
+    pub fn can_view(&self) -> bool {
+        self.can_view
+    }
+
+    pub fn view(&self) -> &View {
+        &self.view
+    }
+
+    pub fn set_view(&mut self, v: View) {
+        let whole = self.view.changed() == v.changed();
+        self.view = v;
+        if whole {
+            self.apply_view();
+        } else {
+            self.apply();
+        }
+    }
+
+    /// While frames are blended on a phone, what the picture leaves free of
+    /// the window at its left, top, right and bottom: rubbish may flash up
+    /// there (its driver forgets that it was cleared), so the app covers it.
+    pub fn bare_edges(&self) -> Option<[i32; 4]> {
+        let e = &self.enhancements;
+        let blend = e.enabled && e.interpolation == Interpolation::Blend;
+        let edges = self.state.margins.map(|m| m.max(0));
+        (blend && self.state.open && !(self.can_view && self.view.changed()) && edges != [0; 4])
+            .then_some(edges)
+    }
+
+    /// The picture's shape as it is shown.
+    pub fn shape(&self) -> view::Shape {
+        let s = &self.state;
+        let pixel = if s.pixel > 0.0 { s.pixel } else { 1.0 };
+        let mut aspect = s.shape.width as f64 * pixel / s.shape.height.max(1) as f64;
+        let e = &self.enhancements;
+        let [l, r, t, b] = [e.crop_left, e.crop_right, e.crop_top, e.crop_bottom].map(|v| {
+            if e.enabled {
+                v as f64 / 100.0
+            } else {
+                0.0
+            }
+        });
+        // (The edges are those of the frame before it is turned.)
+        let crop = match s.turned {
+            90 => [b, t, l, r],
+            180 => [r, l, b, t],
+            270 => [t, b, r, l],
+            _ => [l, r, t, b],
+        };
+        if s.turned % 180 == 90 && aspect > 0.0 {
+            aspect = 1.0 / aspect;
+        }
+        view::Shape { aspect, crop }
+    }
+
+    fn apply_view(&mut self) {
+        if self.can_view {
+            if self.view.changed() {
+                let options = self.view.shader_options(&self.shape());
+                self.apply_one("glsl-shader-opts", options);
+            }
+            return;
+        }
+        // An older libmpv moves the picture by whole pixels of the video.
+        let v = self.view;
+        self.apply_one("video-zoom", format!("{:.6}", v.zoom.log2()));
+        self.apply_one("video-pan-x", format!("{:.6}", v.pan.0));
+        self.apply_one("video-pan-y", format!("{:.6}", v.pan.1));
     }
 
     fn apply_one(&mut self, name: &'static str, value: String) {
@@ -795,6 +947,29 @@ impl Player {
             "audio-codec-name" => s.audio_codec = value.unwrap_or("").to_string(),
             "hwdec-current" => s.hwdec = value.unwrap_or("").to_string(),
             "video-params/aspect" => s.aspect = number.unwrap_or(0.0),
+            "video-params/stereo-in" => {
+                if let Some(v) = value {
+                    s.stereo = v.to_string();
+                }
+            }
+            "video-params/rotate" | "video-params/par" => {
+                // (Gone for a moment while the decoder changes.)
+                let Some(v) = number else { return };
+                let old = (s.turned, s.pixel);
+                if name.ends_with("par") {
+                    s.pixel = v;
+                } else {
+                    s.turned = v as u32 % 360;
+                }
+                if old != (s.turned, s.pixel) {
+                    self.apply_view();
+                }
+            }
+            "osd-dimensions" => {
+                let v: serde_json::Value =
+                    serde_json::from_str(value.unwrap_or("")).unwrap_or_default();
+                s.margins = ["ml", "mt", "mr", "mb"].map(|k| v[k].as_i64().unwrap_or(0) as i32);
+            }
             "estimated-vf-fps" => s.shown_fps = number.unwrap_or(0.0),
             "track-list" => {
                 let new = value.map(tracks).unwrap_or_default();
@@ -876,6 +1051,20 @@ impl Player {
     }
 }
 
+/// From 0.42 on, mpv's shaders take values while they run.
+fn new_enough(version: &str) -> bool {
+    let v = version.trim_start_matches("mpv").trim();
+    let mut n = v
+        .trim_start_matches('v')
+        .split(|c: char| !c.is_ascii_digit())
+        .map(|n| n.parse::<u32>().ok());
+    match (n.next().flatten(), n.next().flatten()) {
+        (Some(major), Some(minor)) => (major, minor) >= (0, 42),
+        // (Built from its newest source.)
+        _ => !v.is_empty(),
+    }
+}
+
 fn short_codec(v: &str) -> String {
     let v = v.split([' ', '/']).next().unwrap_or(v);
     match v {
@@ -903,4 +1092,15 @@ fn tracks(json: &str) -> Vec<Track> {
             stream: t["ff-index"].as_u64().map(|i| i as u32),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::new_enough;
+
+    #[test]
+    fn versions() {
+        assert!(new_enough("mpv v0.42.0") && new_enough("mpv 1.0") && new_enough("mpv git-abc"));
+        assert!(!new_enough("mpv 0.37.0") && !new_enough(""));
+    }
 }

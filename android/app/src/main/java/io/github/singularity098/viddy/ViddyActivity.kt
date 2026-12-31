@@ -1,15 +1,18 @@
 package io.github.singularity098.viddy
 
 import android.Manifest
+import android.app.PictureInPictureParams
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.OpenableColumns
 import android.provider.Settings
+import android.util.Rational
 import android.view.OrientationEventListener
 import android.view.WindowManager
 import android.webkit.MimeTypeMap
@@ -30,6 +33,7 @@ import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import io.github.singularity098.viddy.core.Engine
 import io.github.singularity098.viddy.core.PlayState
@@ -43,6 +47,8 @@ import io.github.singularity098.viddy.ui.ViddyRoot
 import io.github.singularity098.viddy.ui.ViddyTheme
 import io.github.singularity098.viddy.ui.lookNamed
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -136,7 +142,13 @@ class ViddyActivity : ComponentActivity(), Host {
             )
         }
         lifecycleScope.launch { store.closing.collect { leave() } }
-        if (savedInstanceState == null) take(intent)
+        lifecycleScope.launch {
+            store.now.map { isWatching() to it?.aspect }.distinctUntilChanged().collect { offerSmall() }
+        }
+        if (savedInstanceState == null) {
+            store.send { begin() }
+            take(intent)
+        }
         setContent {
             ViddyRoot(store, this)
             if (askStorage) ViddyTheme(lookNamed(store.settings.value?.theme)) {
@@ -180,6 +192,7 @@ class ViddyActivity : ComponentActivity(), Host {
 
     override fun onResume() {
         super.onResume()
+        elsewhere = false
         // Back from the "All files access" settings page.
         val has = hasStorage()
         if (has && !hadStorage) {
@@ -205,6 +218,61 @@ class ViddyActivity : ComponentActivity(), Host {
         // Android may end the app from here on without warning.
         store.send { save() }
         store.settings.value?.let { AppIcon.show(this, it.theme) }
+    }
+
+    // ------------------------------------------------ the small window
+
+    override var small by mutableStateOf(false)
+        private set
+
+    /** Viddy itself shows something else (a picker, the share sheet): no leaving. */
+    private var elsewhere = false
+        set(value) {
+            field = value
+            offerSmall()
+        }
+
+    private val canBeSmall by lazy { packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE) }
+
+    private fun isWatching() = store.now.value.let { it?.state == PlayState.PLAYING && it.hasVideo }
+
+    private fun smallWindow(): PictureInPictureParams {
+        // (As wide or as high as Android allows.)
+        val shape = store.now.value?.aspect?.takeIf { it > 0 } ?: (16.0 / 9)
+        val b = PictureInPictureParams.Builder()
+            .setAspectRatio(Rational((shape.coerceIn(0.42, 2.38) * 1000).toInt(), 1000))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) b.setAutoEnterEnabled(isWatching() && !elsewhere).setSeamlessResizeEnabled(true)
+        return b.build()
+    }
+
+    /** From Android 12 on it goes there by itself, as the home gesture is made. */
+    private fun offerSmall() {
+        if (!canBeSmall) return
+        try {
+            setPictureInPictureParams(smallWindow())
+        } catch (e: RuntimeException) {
+            android.util.Log.w("viddy", "no small window", e)
+        }
+    }
+
+    /** A video that plays goes on in a small window over the other apps. */
+    private fun goSmall(): Boolean = try {
+        // (False also where the user has switched it off for Viddy.)
+        canBeSmall && isWatching() && enterPictureInPictureMode(smallWindow())
+    } catch (e: RuntimeException) {
+        false
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && !elsewhere) goSmall()
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        small = isInPictureInPictureMode
+        // Put away, not opened up again: that is the end of watching.
+        if (!small && !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) store.send { setPaused(true) }
     }
 
     // ------------------------------------------- from other apps
@@ -273,11 +341,12 @@ class ViddyActivity : ComponentActivity(), Host {
     // ------------------------------------------------------------ Host
 
     override fun moveToBack() {
-        moveTaskToBack(true)
+        if (!goSmall()) moveTaskToBack(true)
     }
 
     override fun pickFolder(which: String) {
         picking = which
+        elsewhere = true
         try {
             pickFolder.launch(Folders.documentUriFor(store.settings.value?.downloadDir))
         } catch (e: Exception) {
@@ -288,6 +357,7 @@ class ViddyActivity : ComponentActivity(), Host {
 
     override fun pickFile(which: String) {
         picking = which
+        elsewhere = true
         try {
             // (Subtitles and cookies have no types Android knows.)
             pickFile.launch(if (which == "open") arrayOf("video/*", "audio/*", "application/*") else arrayOf("*/*"))
@@ -298,6 +368,7 @@ class ViddyActivity : ComponentActivity(), Host {
     }
 
     override fun share(path: String) {
+        elsewhere = true
         try {
             val file = File(path)
             val uri = FileProvider.getUriForFile(this, "$packageName.files", file)
@@ -344,8 +415,9 @@ class ViddyActivity : ComponentActivity(), Host {
 
     override fun screen(to: Screen) {
         requestedOrientation = when (to) {
-            // Either way up, unless Android's own turning is switched off.
-            Screen.Wide -> ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE
+            // Turned over, the picture turns with it, also while Android's
+            // own turning is switched off.
+            Screen.Wide -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             Screen.Tall -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             Screen.Free -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }

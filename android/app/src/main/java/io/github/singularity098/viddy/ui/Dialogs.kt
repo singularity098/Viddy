@@ -117,7 +117,7 @@ fun AddressDialog(store: Store, host: Host, shared: String?, onClose: () -> Unit
     val focus = LocalFocusManager.current
     var url by rememberSaveable { mutableStateOf("") }
     var video by rememberSaveable(a.title) { mutableIntStateOf(a.firstVideo) }
-    var sound by rememberSaveable(a.title) { mutableIntStateOf(0) }
+    var sound by rememberSaveable(a.title) { mutableIntStateOf(a.firstSound.coerceAtLeast(0)) }
     var container by rememberSaveable { mutableIntStateOf(0) }
     var subtitles by rememberSaveable { mutableStateOf(true) }
     fun look(address: String, from: Boolean = false) {

@@ -7,6 +7,7 @@ pub mod enhance;
 pub mod estimate;
 pub mod export;
 pub mod formats;
+pub mod lang;
 pub mod online;
 pub mod probe;
 pub mod process;
@@ -15,6 +16,7 @@ pub mod sniff;
 pub mod subs;
 pub mod time;
 pub mod tools;
+pub mod view;
 
 /// "Version 0.1.0 · Build 12 · Dev", as About shows it: CI's build number
 /// and channel, or a local build.

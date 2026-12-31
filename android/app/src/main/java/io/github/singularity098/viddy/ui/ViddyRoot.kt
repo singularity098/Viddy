@@ -57,6 +57,9 @@ interface Host {
     fun screen(to: Screen)
     val pose: Pose
 
+    /** In the small window over other apps: only the picture shows. */
+    val small: Boolean
+
     /** Counts up when the files become readable. */
     val storageChanged: Int
 
@@ -81,6 +84,7 @@ fun ViddyRoot(store: Store, host: Host) {
     val settings by store.settings.collectAsStateWithLifecycle()
     ViddyTheme(lookNamed(settings?.theme)) {
         val now by store.now.collectAsStateWithLifecycle()
+        val look by store.look.collectAsStateWithLifecycle()
         val jobs by store.jobs.collectAsStateWithLifecycle()
         val shared by store.shared.collectAsStateWithLifecycle()
         var panel by rememberSaveable { mutableStateOf<Panel?>(null) }
@@ -116,13 +120,16 @@ fun ViddyRoot(store: Store, host: Host) {
         // the pose isn't known then, and only the button does it.) Only as it is turned: a button pressed with
         // the phone upright counts until then.
         var held by remember { mutableStateOf(Pose.Unknown) }
-        LaunchedEffect(host.pose, wide) {
+        val small = host.small
+        LaunchedEffect(host.pose, wide, small) {
+            if (small) return@LaunchedEffect
             if (host.pose == Pose.Lying && wide) fullscreen = true
             if (host.pose == Pose.Upright && held == Pose.Lying) fullscreen = false
             held = host.pose
         }
         val phone = LocalConfiguration.current.smallestScreenWidthDp < 600
-        LaunchedEffect(wide, fullscreen, phone) {
+        LaunchedEffect(wide, fullscreen, phone, small) {
+            if (small) return@LaunchedEffect
             host.screen(if (!wide) Screen.Free else if (fullscreen) Screen.Wide else if (phone) Screen.Tall else Screen.Free)
         }
         LaunchedEffect(open, now?.state, now?.hasVideo) {
@@ -156,11 +163,11 @@ fun ViddyRoot(store: Store, host: Host) {
             val dragOpen = { pull.value.let { if (it > 0.5f) 1f else if (it < -0.5f) -1f else 0f } }
 
             PlayerScreen(
-                store, now, jobs, full,
+                store, now, look, jobs, full, small,
                 canTurn = wide && (phone || full || maxWidth < maxHeight),
                 Modifier
                     .fillMaxSize()
-                    .then(if (full && panel == null) Modifier else Modifier.pullPanels(pull, widthPx, { 0f }, { widthPx }, ::letGo)),
+                    .then(if (small || (full || look?.movable == true) && panel == null) Modifier else Modifier.pullPanels(pull, widthPx, { 0f }, { widthPx }, ::letGo)),
                 onBrowser = { panel = Panel.Browser },
                 onSettings = { panel = Panel.Settings },
                 onAddress = { address = true },
@@ -171,6 +178,7 @@ fun ViddyRoot(store: Store, host: Host) {
                 onShare = host::share,
             )
 
+            if (small) return@BoxWithConstraints
             val shown = pull.value
             if (abs(shown) > 0.001f) {
                 // The player darkens as a panel comes over it; a tap or a
@@ -216,7 +224,7 @@ fun ViddyRoot(store: Store, host: Host) {
             }
         }
 
-        if (address) {
+        if (address && !small) {
             AddressDialog(
                 store, host, shared,
                 onClose = {
@@ -228,7 +236,7 @@ fun ViddyRoot(store: Store, host: Host) {
                 onStarted = { panel = null },
             )
         }
-        if (export) ExportDialog(store, host, onClose = { export = false })
+        if (export && !small) ExportDialog(store, host, onClose = { export = false })
     }
 }
 

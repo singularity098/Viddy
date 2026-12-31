@@ -235,6 +235,62 @@ private fun Scaling(store: Store, e: EnhanceState) {
     Note("These work the phone hard: it gets warm, and the battery empties faster.")
 }
 
+// --------------------------------------------------------------- 3D and VR
+
+/** A 3D or VR video on this flat screen: how it is made, and which eye's picture shows. */
+@Composable
+fun ThreeDSheet(store: Store, onClose: () -> Unit) {
+    val state by store.look.collectAsStateWithLifecycle()
+    val l = state ?: return
+    LowSheet(onClose) {
+        Title("3D and VR") {
+            Switch(
+                l.on, { v -> store.send { setThreeD(v) } },
+                Modifier.semantics { contentDescription = "Watch 3D on this flat screen" },
+            )
+        }
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+            Note(
+                if (l.on && l.inside) "Drag the picture to look around in it. Two fingers go nearer."
+                else "Shows a 3D or VR video as one sees it, on this flat screen."
+            )
+            DropdownLine("Video", l.kinds, l.kind.toInt()) { i -> store.send { pickKind(i.toUInt()) } }
+            DropdownLine("The eyes", l.layouts, l.layout.toInt()) { i -> store.send { pickLayout(i.toUInt()) } }
+            if (l.layout > 0u) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Picture", Modifier.width(84.dp))
+                    l.pictures.forEachIndexed { i, name ->
+                        FilterChip(l.second == (i == 1), { store.send { setSecondPicture(i == 1) } }, { Text(name) })
+                    }
+                }
+                if (l.kind == 0u) Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Squeezed to half")
+                        Text(
+                            "If people look too thin or too wide",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(l.squeezed, { v -> store.send { setSqueezed(v) } }, Modifier.semantics { contentDescription = "Squeezed to half" })
+                }
+            }
+            if (l.on) {
+                StepLine(if (l.inside) "Angle seen" else "Zoom", l.text) { d ->
+                    store.send { zoomView(if (d > 0) 1.15 else 1 / 1.15, 0.0, 0.0, 1.0, 1.0) }
+                }
+                OutlinedButton(onClick = { store.send { resetView() } }, Modifier.padding(horizontal = 20.dp)) {
+                    Text(if (l.inside) "Straight ahead" else "Show all")
+                }
+            }
+        }
+    }
+}
+
 // --------------------------------------------------------- speed and pitch
 
 private val Speeds = listOf(0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 3.0, 4.0)

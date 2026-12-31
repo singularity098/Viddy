@@ -6,8 +6,14 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -37,6 +43,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -69,6 +76,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -83,6 +91,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.singularity098.viddy.Store
 import io.github.singularity098.viddy.core.JobRow
+import io.github.singularity098.viddy.core.Edges
+import io.github.singularity098.viddy.core.LookState
 import io.github.singularity098.viddy.core.NowState
 import io.github.singularity098.viddy.core.PlayState
 import io.github.singularity098.viddy.core.clock
@@ -90,7 +100,7 @@ import kotlin.math.floor
 import kotlinx.coroutines.delay
 
 /** Which sheet is up. */
-private enum class Sheet { Subtitles, Enhance, Speed }
+private enum class Sheet { Subtitles, Enhance, ThreeD, Speed }
 
 /** The buttons beside play, and play itself where there is little height. */
 private val SMALL = 42.dp
@@ -108,9 +118,12 @@ private val THUMB_WIDTH = 4.dp
 fun PlayerScreen(
     store: Store,
     now: NowState?,
+    look: LookState?,
     jobs: List<JobRow>,
     /** On its side, for a wide video. */
     full: Boolean,
+    /** In the small window over other apps: nothing but the picture. */
+    small: Boolean,
     /** There is something to go fullscreen for. */
     canTurn: Boolean,
     modifier: Modifier,
@@ -142,11 +155,12 @@ fun PlayerScreen(
             wanted = false
         }
     }
-    val controls = !watching || wanted
+    val controls = !small && (!watching || wanted)
     LaunchedEffect(controls) { onControls(controls) }
     val broken by store.broken.collectAsStateWithLifecycle()
     val isWatching by rememberUpdatedState(watching)
     val turns by rememberUpdatedState(canTurn)
+    val movable by rememberUpdatedState(look?.movable == true)
     val black = if (open) Modifier.background(Color.Black) else Modifier
     // (Over the picture, grey would be hard to see.)
     val dim = if (full) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
@@ -169,6 +183,7 @@ fun PlayerScreen(
                     onTap = { if (isWatching) wanted = !wanted else store.send { playPause() } },
                 )
             }
+            .pointerInput(Unit) { lookAround(store, { isWatching }, { movable }) }
             .semantics {
                 if (watching) onClick(if (wanted) "Hide the controls" else "Show the controls") {
                     wanted = !wanted
@@ -183,6 +198,7 @@ fun PlayerScreen(
         // Always of the window's size: as the controls come and go, the
         // picture stays where it is.
         VideoSurface(store)
+        look?.edges?.let { Edging(it) }
         if (!watching) Box(Modifier.fillMaxSize().background(if (open) Color.Black else ViddyBackground))
         Column(Modifier.fillMaxSize()) {
             // (Where the system's bars go, also while they are hidden: the
@@ -212,6 +228,14 @@ fun PlayerScreen(
                             OutlinedButton(onClick = onAddress) { Text("An address") }
                         }
                     }
+                    // How near one is, and the way back.
+                    controls && look?.movable == true -> FilledTonalButton(
+                        onClick = {
+                            touched++
+                            store.send { resetView() }
+                        },
+                        Modifier.align(Alignment.TopEnd).padding(12.dp),
+                    ) { Text("${look.text}  ·  " + if (look.inside) "straight ahead" else "show all") }
                     music -> PaintedIcon(ViddyIcons.Note, Modifier.size(96.dp))
                 }
             }
@@ -225,6 +249,7 @@ fun PlayerScreen(
                     Jobs(store, jobs, onShare)
                     if (open) Controls(
                         store, now, full, canTurn, dim,
+                        threeD = look?.on == true,
                         title = !low,
                         oneRow = oneRow,
                         onTouched = { touched++ },
@@ -239,11 +264,60 @@ fun PlayerScreen(
         if (now?.buffering == true) CircularProgressIndicator(color = LocalLook.current.paintB)
     }
 
-    when (sheet) {
+    if (!small) when (sheet) {
         Sheet.Subtitles -> SubtitlesSheet(store, now, onFile = onSubtitleFile, onClose = { sheet = null })
         Sheet.Enhance -> EnhanceSheet(store, onClose = { sheet = null })
+        Sheet.ThreeD -> ThreeDSheet(store, onClose = { sheet = null })
         Sheet.Speed -> SpeedSheet(store, now, onClose = { sheet = null })
         null -> {}
+    }
+}
+
+/**
+ * Two fingers go nearer to the picture, or further away, wherever they are;
+ * once nearer (or inside a VR video) one finger moves it about.
+ */
+private suspend fun PointerInputScope.lookAround(store: Store, watching: () -> Boolean, movable: () -> Boolean) = awaitEachGesture {
+    awaitFirstDown()
+    var moving = false
+    var way = Offset.Zero
+    do {
+        val e = awaitPointerEvent()
+        // (The timeline or a panel has it.)
+        if (!watching() || e.changes.any { it.isConsumed }) break
+        val fingers = e.changes.count { it.pressed && it.previousPressed }
+        val (w, h) = size.width.toDouble() to size.height.toDouble()
+        var by = e.calculatePan()
+        if (fingers >= 2) {
+            moving = true
+            val nearer = e.calculateZoom().toDouble()
+            val at = e.calculateCentroid(useCurrent = false)
+            store.send {
+                zoomView(nearer, at.x - w / 2, at.y - h / 2, w, h)
+                dragView(by.x.toDouble(), by.y.toDouble(), w, h)
+            }
+        } else if (fingers == 1 && (moving || movable())) {
+            way += by
+            if (!moving && way.getDistance() > viewConfiguration.touchSlop) {
+                moving = true
+                by = way
+            }
+            if (moving) store.send { dragView(by.x.toDouble(), by.y.toDouble(), w, h) }
+        }
+        // (So it is no tap, and pulls no panel.)
+        if (moving) e.changes.forEach { it.consume() }
+    } while (e.changes.any { it.pressed })
+}
+
+/** Black over what the picture leaves free, where the phone may leave rubbish. */
+@Composable
+private fun Edging(e: Edges) {
+    Canvas(Modifier.fillMaxSize()) {
+        val (l, t, r, b) = listOf(e.left, e.top, e.right, e.bottom).map { it.toFloat() }
+        drawRect(Color.Black, size = Size(l, size.height))
+        drawRect(Color.Black, Offset(size.width - r, 0f), Size(r, size.height))
+        drawRect(Color.Black, size = Size(size.width, t))
+        drawRect(Color.Black, Offset(0f, size.height - b), Size(size.width, b))
     }
 }
 
@@ -292,6 +366,8 @@ private fun Controls(
     canTurn: Boolean,
     /** Of the quieter buttons and texts. */
     dim: Color,
+    /** Watched as 3D. */
+    threeD: Boolean,
     /** What plays is named here (else above). */
     title: Boolean,
     /** Wide enough for every button beside the others. */
@@ -347,9 +423,10 @@ private fun Controls(
         val choices = @Composable { size: Dp ->
             Tool(ViddyIcons.Subs, "Subtitles and sound", (now?.subtitle ?: -1) >= 0, dim, size) { onSheet(Sheet.Subtitles) }
             Tool(ViddyIcons.Enhance, "Enhancements", now?.enhanced == true, dim, size) { onSheet(Sheet.Enhance) }
-            Tool(ViddyIcons.Speed, "Speed and pitch", now?.speed != 1.0 || now.pitch != 0, dim, size) { onSheet(Sheet.Speed) }
+            Tool(ViddyIcons.Glasses, "3D and VR", threeD, dim, size) { onSheet(Sheet.ThreeD) }
         }
         val actions = @Composable { size: Dp ->
+            Tool(ViddyIcons.Speed, "Speed and pitch", now?.speed != 1.0 || now.pitch != 0, dim, size) { onSheet(Sheet.Speed) }
             Tool(ViddyIcons.Export, "Export", false, dim, size, onExport)
             if (canTurn) {
                 Tool(if (full) ViddyIcons.FullscreenExit else ViddyIcons.Fullscreen, if (full) "Leave fullscreen" else "Fullscreen", false, dim, size, onFullscreen)
