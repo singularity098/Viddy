@@ -259,7 +259,11 @@ fun ViddyRoot(store: Store, host: Host) {
         share?.takeIf { !small }?.let { r ->
             ShareDialog(
                 r,
-                onOpen = { address, user, password -> store.openShare(address, user, password, add = r.address.isEmpty()) },
+                onOpen = { address, user, password ->
+                    store.openShare(address, user, password, add = r.address.isEmpty()).also {
+                        if (it == null) panel = Panel.Browser
+                    }
+                },
                 onClose = { share = null },
             )
         }
