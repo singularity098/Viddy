@@ -512,6 +512,7 @@ export component MainWindow inherits Window {
     }
 
     bar := BottomBar {
+        shown: root.bar-shown;
         x: 0;
         y: root.bar-shown ? root.height - self.height : root.height;
         width: root.width;

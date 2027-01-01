@@ -1018,7 +1018,6 @@ impl App {
         d.set_url(ss(url));
         // Off each time, on purpose.
         d.set_cookies(false);
-        d.set_recent(list(&self.session.settings.recent_urls));
         self.sync_address();
         d.set_shown(true);
         // An address given from outside is looked up at once.
@@ -1207,7 +1206,6 @@ impl App {
             "show-all" => s.show_all_files = v,
             "single-click" => s.single_click = v,
             "hover-opens" => s.hover_opens_browser = v,
-            "resume" => s.resume = v,
             "full-volume" => s.full_volume_at_start = v,
             "close-at-end" => s.close_at_end = v,
             "close-only-outside" => s.close_only_outside = v,
@@ -1237,7 +1235,6 @@ impl App {
         ui.global::<Browser>().set_single_click(s.single_click);
         p.set_hover_opens(s.hover_opens_browser);
         ui.set_hover_opens(s.hover_opens_browser);
-        p.set_resume(s.resume);
         p.set_full_volume(s.full_volume_at_start);
         p.set_close_at_end(s.close_at_end);
         ui.global::<Now>().set_close_at_end(s.close_at_end);

@@ -305,15 +305,10 @@ pub fn ffmpeg_says(data: &[u8]) {
     let _ = process::reason(&all);
 }
 
-/// Settings and places kept from before, cut short or changed by hand.
+/// Settings kept from before, cut short or changed by hand.
 pub fn settings(data: &[u8]) {
-    if let Ok(mut r) = serde_json::from_slice::<settings::Resume>(data) {
-        r.note("x", 30.0, 300.0);
-        let _ = r.at("x");
-    }
     let mut s = settings::Settings::read(&text(data));
     let _ = (s.home_dir(), s.local_dir(), s.save_dir(&s.download_dir));
-    s.remember_url("x");
     let shape = VideoShape {
         width: 1920,
         height: 1080,

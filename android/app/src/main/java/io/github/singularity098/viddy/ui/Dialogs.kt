@@ -181,16 +181,6 @@ fun AddressDialog(store: Store, host: Host, shared: String?, onClose: () -> Unit
                 Text("Looking what is there…")
             }
             a.error.isNotEmpty() -> Text(a.error, color = MaterialTheme.colorScheme.error)
-            !a.found && a.recent.isNotEmpty() -> {
-                Dim("Recent")
-                a.recent.forEach { r ->
-                    Text(
-                        r,
-                        Modifier.fillMaxWidth().clickable(enabled = helpers) { look(r) }.padding(vertical = 8.dp),
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
         }
         if (a.found) {
             Text(a.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)

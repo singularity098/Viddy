@@ -1085,6 +1085,22 @@ impl Player {
         }
     }
 
+    /// Frames a second as the video is played now: with those made in between,
+    /// and at the speed chosen. 0 when not known.
+    pub fn frame_rate(&self, speed: f64) -> f64 {
+        let e = &self.enhancements;
+        let mut shape = self.state.shape;
+        if self.caps.filters {
+            shape = e.deinterlaced(&shape);
+        }
+        let made = if e.moves(&shape, self.caps) {
+            e.factor.clamp(2, 4) as f64
+        } else {
+            1.0
+        };
+        shape.fps * made * speed
+    }
+
     /// Compute shaders can draw here (not in OpenGL ES).
     pub fn computes(&self) -> bool {
         self.core.computes.load(Ordering::Relaxed)

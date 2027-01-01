@@ -480,7 +480,6 @@ impl Worker {
             s.poll();
             std::thread::sleep(Duration::from_millis(10));
         }
-        s.settings.resume = false;
         s.settings.export_dir = Some(home.join("exports"));
         std::fs::create_dir_all(home.join("exports")).unwrap();
         Some(Worker {

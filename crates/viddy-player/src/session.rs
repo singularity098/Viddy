@@ -21,7 +21,7 @@ use viddy_core::export::{self, Container, Encode, Job, Source, VideoCodec};
 use viddy_core::online::{self, Cookies, Media, Save, Subtitle};
 use viddy_core::probe::{Probe, Stream};
 use viddy_core::process::Cancel;
-use viddy_core::settings::{ReplayGain, Resume, Settings};
+use viddy_core::settings::{ReplayGain, Settings};
 use viddy_core::view::{self, Layout, Projection, ThreeD, View};
 use viddy_core::{browse, files, formats, lang, smb, subs, time, ttml};
 
@@ -39,7 +39,7 @@ pub enum Notice {
 #[derive(Debug, Clone, Default)]
 struct Current {
     source: Source,
-    /// What its place is remembered by.
+    /// What it is told apart by.
     id: String,
     title: String,
     path: Option<PathBuf>,
@@ -183,7 +183,6 @@ pub struct Session {
     pub settings: Settings,
     /// As the setting, for this run only.
     pub close_this_time: bool,
-    resume: Resume,
     dirty: Option<Instant>,
     current: Option<Current>,
     speed: f64,
@@ -254,6 +253,7 @@ impl Address {
 impl Session {
     /// `mpv`: extra options for the player (Android's outputs).
     pub fn new(wake: Wake, mpv: Vec<(String, String)>, caps: Caps) -> Result<Session> {
+        viddy_core::settings::forget_history();
         let settings = Settings::load();
         let player_wake = wake.clone();
         let player = Player::new(Options {
@@ -268,7 +268,6 @@ impl Session {
             player,
             settings,
             close_this_time: false,
-            resume: Resume::load(),
             dirty: None,
             current: None,
             speed: 1.0,
@@ -368,22 +367,7 @@ impl Session {
 
     /// Before the app goes (or may be stopped at any time, on Android).
     pub fn leave(&mut self) {
-        self.note_place();
         self.save();
-    }
-
-    fn note_place(&mut self) {
-        if let Some(c) = &self.current {
-            let s = self.player.state();
-            // (A disc's menu has no place.)
-            if s.loaded && !c.id.is_empty() {
-                let at = if s.ended { s.duration } else { s.position };
-                self.resume.note(&c.id, at, s.duration);
-                if let Err(e) = self.resume.save() {
-                    log::warn!("the place in the video can't be saved: {e}");
-                }
-            }
-        }
     }
 
     // ------------------------------------------------------------- opening
@@ -405,13 +389,7 @@ impl Session {
     }
 
     fn start(&mut self, c: Current) {
-        self.note_place();
         self.opened += 1;
-        let at = if self.settings.resume {
-            self.resume.at(&c.id).unwrap_or(0.0)
-        } else {
-            0.0
-        };
         (self.sub_delay, self.audio_delay) = (0.0, 0.0);
         self.show_subtitles(true);
         self.asked_fields = false;
@@ -427,7 +405,7 @@ impl Session {
         self.camera = camera::look(&from, &name.unwrap_or(c.title.as_str().into()));
         (self.sphere, self.other, self.told_colours) = (None, false, false);
         self.player.keep_frames(self.camera.is_some());
-        self.player.open(&c.source, &c.title, at, false);
+        self.player.open(&c.source, &c.title, 0.0, false);
         self.current = Some(c);
         self.three_d_known = false;
         // The next of a row of 3D videos is watched like the last, if it
@@ -491,7 +469,6 @@ impl Session {
                 url: d.url(part),
                 ..Source::default()
             },
-            id: d.id(part).unwrap_or_default(),
             title,
             path: d.path.is_file().then(|| d.path.clone()),
             disc: Some((d, part)),
@@ -610,7 +587,6 @@ impl Session {
     }
 
     pub fn stop(&mut self) {
-        self.note_place();
         self.player.stop();
         self.current = None;
     }
@@ -2073,7 +2049,6 @@ impl Session {
             match e {
                 Event::Loaded => self.loaded(),
                 Event::Ended => {
-                    self.note_place();
                     // (Not while something is being exported or saved.)
                     let outside = self.current.as_ref().is_some_and(|c| c.outside);
                     let wanted = self.close_this_time
@@ -2158,8 +2133,6 @@ impl Session {
                     self.address.busy = false;
                     match r {
                         Ok(m) => {
-                            self.settings.remember_url(&self.address.url.clone());
-                            self.changed();
                             self.address.media = Some(m);
                         }
                         Err(e) => self.address.error = e,

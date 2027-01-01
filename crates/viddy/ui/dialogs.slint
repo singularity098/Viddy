@@ -10,7 +10,6 @@ export global Address {
     in-out property <string> url;
     // For this address only: never remembered.
     in-out property <bool> cookies;
-    in property <[string]> recent;
     in property <bool> busy;
     in property <string> error;
     // What was found: its title, and "Author · 12:34 · found by yt-dlp".
@@ -173,14 +172,6 @@ export component AddressDialog inherits Modal {
         horizontal-alignment: center;
         vertical-alignment: center;
         min-height: 50px;
-    }
-    if !Address.found && !Address.busy && Address.error == "" && Address.recent.length > 0: Dropdown {
-        height: 40px;
-        items: Address.recent;
-        current: -1;
-        placeholder: "Recent addresses";
-        list-width: root.inner-width;
-        picked(i) => { Address.url = Address.recent[i]; Address.scan(); }
     }
     if Address.found: VerticalLayout {
         height: 46px;

@@ -14,6 +14,7 @@ import android.os.Environment
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.util.Rational
+import android.view.Display
 import android.view.KeyEvent
 import android.view.OrientationEventListener
 import android.view.WindowManager
@@ -55,6 +56,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * Viddy's one activity: the Compose UI over the engine (which lives in
@@ -78,7 +81,7 @@ class ViddyActivity : ComponentActivity(), Host {
         override fun onDisplayAdded(id: Int) {}
         override fun onDisplayRemoved(id: Int) {}
         override fun onDisplayChanged(id: Int) {
-            askForSmoothest()
+            askForRate()
             tellRefreshRate()
         }
     }
@@ -208,7 +211,7 @@ class ViddyActivity : ComponentActivity(), Host {
     override fun onStart() {
         super.onStart()
         if (posing.canDetectOrientation()) posing.enable()
-        askForSmoothest()
+        askForRate()
         tellRefreshRate()
         getSystemService(DisplayManager::class.java).registerDisplayListener(displays, null)
     }
@@ -419,6 +422,14 @@ class ViddyActivity : ComponentActivity(), Host {
         if (on) window.addFlags(f) else window.clearFlags(f)
     }
 
+    /** Frames a second the screen is to go in step with, 0 for none. */
+    private var matched = 0.0
+
+    override fun matchRate(fps: Double) {
+        matched = fps
+        askForRate()
+    }
+
     override var pose by mutableStateOf(Pose.Unknown)
         private set
 
@@ -482,19 +493,31 @@ class ViddyActivity : ComponentActivity(), Host {
     }
 
     /**
-     * Asks for the screen's highest refresh rate at the resolution it has:
-     * some phones hold an app that doesn't ask at 60 Hz, and lists then
-     * scroll less smoothly than in other apps.
+     * Asks for a refresh rate, at the resolution the screen has. While a
+     * video is [matched]: the lowest that shows each of its frames equally
+     * long. Else, and where there is none such, the highest: some phones hold
+     * an app that doesn't ask at 60 Hz, and lists then scroll less smoothly
+     * than in other apps.
      */
-    private fun askForSmoothest() {
+    private fun askForRate() {
         val screen = display() ?: return
         val now = screen.mode
-        val best = screen.supportedModes
+        val modes = screen.supportedModes
             .filter { it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight }
-            .maxByOrNull { it.refreshRate } ?: return
+        val best = matching(modes, matched) ?: modes.maxByOrNull { it.refreshRate } ?: return
         if (window.attributes.preferredDisplayModeId != best.modeId) {
             window.attributes = window.attributes.apply { preferredDisplayModeId = best.modeId }
         }
+    }
+
+    private fun matching(modes: List<Display.Mode>, fps: Double): Display.Mode? {
+        if (fps <= 1) return null
+        // How many refreshes a frame lasts, and how far that is from whole.
+        fun times(m: Display.Mode) = (m.refreshRate / fps).roundToInt()
+        fun off(m: Display.Mode) = abs(m.refreshRate / fps - times(m)) / times(m)
+        // (23.976 on 24 Hz, and 29.97 on 60, are near enough.)
+        return modes.filter { times(it) >= 1 && off(it) < 0.005 }
+            .minWithOrNull(compareBy<Display.Mode> { times(it) }.thenBy { off(it) })
     }
 
     private fun tellRefreshRate() {

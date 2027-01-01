@@ -73,6 +73,8 @@ pub struct NowState {
     pub seekable: bool,
     /// Width over height, 0 when not known.
     pub aspect: f64,
+    /// Frames a second as played, 0 when not known.
+    pub fps: f64,
     pub a: Option<f64>,
     pub b: Option<f64>,
     pub muted: bool,
@@ -237,7 +239,6 @@ pub struct AddressState {
     pub containers: Vec<String>,
     pub has_subtitles: bool,
     pub folder: String,
-    pub recent: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -267,11 +268,11 @@ pub struct SettingsState {
     pub video_dirs: Vec<DirRow>,
     pub servers: Vec<SignedIn>,
     pub show_all: bool,
-    pub resume: bool,
     pub close_at_end: bool,
     pub close_only_outside: bool,
     pub hardware: bool,
     pub background: bool,
+    pub match_rate: bool,
     pub audio_languages: Vec<String>,
     pub audio_language: u32,
     pub subtitle_languages: Vec<String>,
@@ -1166,7 +1167,6 @@ impl Engine {
         self.with(|s| {
             match id.as_str() {
                 "show-all" => s.settings.show_all_files = v,
-                "resume" => s.settings.resume = v,
                 "close-at-end" => s.settings.close_at_end = v,
                 "close-only-outside" => s.settings.close_only_outside = v,
                 "hardware" => {
@@ -1174,6 +1174,7 @@ impl Engine {
                     s.player.set_hardware_decoding(v);
                 }
                 "background" => s.settings.play_in_background = v,
+                "match-rate" => s.settings.match_refresh_rate = v,
                 _ => log::warn!("no setting {id}"),
             }
             s.changed();
@@ -1439,6 +1440,7 @@ impl Inner {
             } else {
                 s.player.shown_aspect()
             },
+            fps: s.player.frame_rate(s.speed()),
             a: p.ab.0,
             b: p.ab.1,
             muted: s.settings.muted,
@@ -1605,7 +1607,6 @@ impl Inner {
                 .save_dir(&s.settings.download_dir)
                 .to_string_lossy()
                 .into_owned(),
-            recent: s.settings.recent_urls.clone(),
         }
     }
 
@@ -1638,11 +1639,11 @@ impl Inner {
                 .map(|(server, user)| SignedIn { server, user })
                 .collect(),
             show_all: s.show_all_files,
-            resume: s.resume,
             close_at_end: s.close_at_end,
             close_only_outside: s.close_only_outside,
             hardware: s.hardware_decoding,
             background: s.play_in_background,
+            match_rate: s.match_refresh_rate,
             theme: s.theme.clone(),
             download_dir: s.save_dir(&s.download_dir).to_string_lossy().into_owned(),
             export_dir: s

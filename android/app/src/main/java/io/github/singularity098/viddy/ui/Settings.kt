@@ -165,11 +165,6 @@ fun SettingsScreen(
 
             item { SectionTitle("Playback") }
             item {
-                SwitchRow("Go on where you left off", "A video opened again starts where it was stopped.", s.resume) {
-                    store.send { setFlag("resume", it) }
-                }
-            }
-            item {
                 SwitchRow("Close at the end", "Viddy closes when a video has played to its end.", s.closeAtEnd) {
                     store.send { setFlag("close-at-end", it) }
                 }
@@ -182,6 +177,11 @@ fun SettingsScreen(
             item {
                 SwitchRow("Play on in the background", "A video's sound goes on with the screen off, or where Android shows no small window for it. Music always does.", s.background) {
                     store.send { setFlag("background", it) }
+                }
+            }
+            item {
+                SwitchRow("Match the screen to the video", "Fullscreen with the controls hidden, the screen refreshes in step with the video, where it has such a rate. Some screens blink as they change.", s.matchRate) {
+                    store.send { setFlag("match-rate", it) }
                 }
             }
             item {

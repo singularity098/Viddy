@@ -55,6 +55,9 @@ mpv, FFmpeg and yt-dlp are inside the other two.
   Decoding is done by the graphics card where it can (VA-API and NVDEC,
   MediaCodec). Not Bink 2 (.bk2) or Flash animations (.swf), which FFmpeg
   can't play.
+- **No history**: Viddy keeps no list of what you opened, and no places to go
+  on from: every video starts at its beginning. (It does keep your settings,
+  folders and network logins.)
 - **File browser** from the left edge: back, forward, up, refresh, home, and an
   eye that shows every file; your folders; the path; and one box that searches
   or filters: its two icons say which, and take what is typed along. An empty
@@ -403,6 +406,7 @@ The desktop and Android versions do the same, except:
 | Picture turned over with the device | – | yes | |
 | Volume, and starting at full volume | in the window, and in Settings | the phone's keys | Viddy itself is always at full volume there |
 | Real-ESRGAN's and RIFE's own settings | yes | – | neither is there |
+| Screen refresh matched to the video | left to the system's adaptive sync (VRR) | yes: fullscreen with the controls hidden (a switch in Settings) | changing a desktop screen's mode blanks it, and Wayland lets no app do it |
 | Fullscreen, windows (also on top), single instance, Wayland, zoom, keys and their list, hovering | yes | – | no windows there |
 | Playing on in the background, sharing files, addresses shared from other apps | – | yes | the desktop does these by itself |
 

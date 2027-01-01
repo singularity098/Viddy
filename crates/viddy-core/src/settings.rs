@@ -72,8 +72,6 @@ pub struct Settings {
     pub native_wayland: bool,
     /// Opening a file with Viddy plays it in the window already open.
     pub single_instance: bool,
-    /// Go on where a video was left.
-    pub resume: bool,
     pub repeat: bool,
     /// Close Viddy when the video ends.
     pub close_at_end: bool,
@@ -83,6 +81,9 @@ pub struct Settings {
     pub hardware_decoding: bool,
     /// Android: a video plays on (its sound) with another app in front.
     pub play_in_background: bool,
+    /// Android: fullscreen with the controls hidden, the screen refreshes in
+    /// step with the video.
+    pub match_refresh_rate: bool,
     pub subtitle_size: f32,
     /// As in `lang`: chosen where the video has it ("": the video's own
     /// choice; for the subtitles also `lang::NONE`).
@@ -95,9 +96,6 @@ pub struct Settings {
     pub download_dir: Option<PathBuf>,
     /// Where exports go (none: beside the video).
     pub export_dir: Option<PathBuf>,
-    /// (Whether to take Firefox's cookies is not kept on purpose: it is
-    /// asked for each address.)
-    pub recent_urls: Vec<String>,
 }
 
 impl Default for Settings {
@@ -130,12 +128,12 @@ impl Default for Settings {
             zoom: 1.0,
             native_wayland: false,
             single_instance: true,
-            resume: true,
             repeat: false,
             close_at_end: false,
             close_only_outside: false,
             hardware_decoding: true,
             play_in_background: false,
+            match_refresh_rate: true,
             subtitle_size: 1.0,
             audio_language: String::new(),
             subtitle_language: String::new(),
@@ -143,7 +141,6 @@ impl Default for Settings {
             enhancements: Enhancements::default(),
             download_dir: None,
             export_dir: None,
-            recent_urls: Vec::new(),
         }
     }
 }
@@ -262,11 +259,19 @@ impl Settings {
             .filter(|d| d.is_dir())
             .unwrap_or_else(|| self.local_dir())
     }
+}
 
-    pub fn remember_url(&mut self, url: &str) {
-        self.recent_urls.retain(|u| u != url);
-        self.recent_urls.insert(0, url.to_string());
-        self.recent_urls.truncate(12);
+/// Viddy keeps no history of what was opened. What an older one kept, and
+/// what is left of the last session (subtitles converted for a video), goes.
+pub fn forget_history() {
+    let _ = std::fs::remove_file(data_dir().join("resume.json"));
+    let _ = std::fs::remove_dir_all(cache_dir().join("subtitles"));
+    // (Written anew, the settings lose the addresses an older Viddy listed.)
+    let old = std::fs::read_to_string(Settings::path());
+    if old.is_ok_and(|t| t.contains("\"recent_urls\"")) {
+        if let Err(e) = Settings::load().save() {
+            log::warn!("the old history of addresses can't be removed: {e}");
+        }
     }
 }
 
@@ -278,36 +283,6 @@ fn write_whole(path: &Path, data: &[u8]) -> std::io::Result<()> {
     let tmp = path.with_extension("tmp");
     std::fs::write(&tmp, data)?;
     std::fs::rename(&tmp, path)
-}
-
-/// Where each video was left: the last few hundred, newest first.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct Resume(Vec<(String, f64)>);
-
-impl Resume {
-    fn path() -> PathBuf {
-        data_dir().join("resume.json")
-    }
-    pub fn load() -> Resume {
-        std::fs::read_to_string(Resume::path())
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default()
-    }
-    pub fn save(&self) -> std::io::Result<()> {
-        write_whole(&Resume::path(), &serde_json::to_vec(self)?)
-    }
-    /// Notes the place, or forgets it near either end.
-    pub fn note(&mut self, id: &str, at: f64, duration: f64) {
-        self.0.retain(|(i, _)| i != id);
-        if duration > 120.0 && at > 20.0 && at < duration * 0.96 {
-            self.0.insert(0, (id.to_string(), at));
-            self.0.truncate(400);
-        }
-    }
-    pub fn at(&self, id: &str) -> Option<f64> {
-        self.0.iter().find(|(i, _)| i == id).map(|(_, t)| *t)
-    }
 }
 
 /// "1.25×".
@@ -393,17 +368,6 @@ mod tests {
             read(r#"{"export_dir":"/v","version":2}"#),
             Some("/v".into())
         );
-    }
-
-    #[test]
-    fn resumes_only_in_the_middle() {
-        let mut r = Resume::default();
-        r.note("a", 300.0, 1000.0);
-        assert_eq!(r.at("a"), Some(300.0));
-        r.note("a", 990.0, 1000.0);
-        assert_eq!(r.at("a"), None);
-        r.note("clip", 30.0, 60.0);
-        assert_eq!(r.at("clip"), None);
     }
 
     #[test]

@@ -968,6 +968,8 @@ export component VideoArea inherits Rectangle {
 
 export component BottomBar inherits Rectangle {
     in property <bool> fullscreen;
+    // Not slid out of sight.
+    in property <bool> shown: true;
     // The timeline is held.
     out property <bool> seeking: scrub.dragging;
     // (Over the picture, grey would be hard to see.)
@@ -975,7 +977,7 @@ export component BottomBar inherits Rectangle {
     // Where its marker moves far enough in a frame of the video for the eye
     // to see steps, it moves in every frame of the display. (In a long video
     // it does not, and the window isn't drawn more often for it.)
-    property <bool> gliding: Now.state == 1 && !Now.buffering && Now.duration > 0
+    property <bool> gliding: root.shown && Now.state == 1 && !Now.buffering && Now.duration > 0
         && root.width / 1px * Now.speed / Now.duration > 3;
     property <float> position: root.gliding ? Now.glide(animation-tick(), Now.position, Now.duration, Now.speed) : Now.position;
     background: #0000009c;

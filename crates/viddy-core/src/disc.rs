@@ -46,16 +46,6 @@ impl Disc {
         };
         format!("{scheme}://{what}/{}", self.path.display())
     }
-
-    /// What the place in it is remembered by, wherever it is played.
-    pub fn id(&self, part: Part) -> Option<String> {
-        let title = match part {
-            Part::Main => String::new(),
-            Part::Title(n) => format!("#{n}"),
-            Part::Menu => return None,
-        };
-        Some(format!("disc:{}{title}", self.name))
-    }
 }
 
 /// The drives there are, those of a laptop and at USB alike.
@@ -302,8 +292,6 @@ mod tests {
         };
         assert_eq!(d.url(Part::Main), "bd://longest//films/A film.iso");
         assert_eq!(d.url(Part::Title(3)), "bd://3//films/A film.iso");
-        assert_eq!(d.id(Part::Title(3)).unwrap(), "disc:A film#3");
-        assert_eq!(d.id(Part::Menu), None);
         assert!(may_be(&d.path) && may_be(Path::new("/dev/sr0")));
         assert!(!may_be(Path::new("/films/a.mkv")));
     }

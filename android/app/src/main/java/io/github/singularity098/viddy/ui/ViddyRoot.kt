@@ -36,6 +36,7 @@ import io.github.singularity098.viddy.Store
 import io.github.singularity098.viddy.core.PlayState
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 /** How the phone is held (Unknown while the system is not to turn the screen). */
 enum class Pose { Unknown, Upright, Lying }
@@ -56,6 +57,9 @@ interface Host {
     fun immersive(on: Boolean)
     fun keepScreenOn(on: Boolean)
     fun screen(to: Screen)
+
+    /** Refreshes the screen in step with [fps] frames a second; 0: as fast as it can. */
+    fun matchRate(fps: Double)
     val pose: Pose
 
     /** In the small window over other apps: only the picture shows. */
@@ -160,6 +164,16 @@ fun ViddyRoot(store: Store, host: Host) {
             // panels over fullscreen, where nothing is to move for them.)
             val bare = open && !address && !export && (full || panel == null && !controls)
             LaunchedEffect(bare) { host.immersive(bare) }
+            // Watched with nothing over it, the screen goes as fast as the
+            // video. (Not one that a finger moves about: that is to be smooth.)
+            val still = full && !small && !controls && panel == null && pull.value == 0f &&
+                !address && !export && share == null && look?.movable != true
+            val rate = if (still && settings?.matchRate == true) now?.fps ?: 0.0 else 0.0
+            LaunchedEffect(rate) {
+                // (Lowered once the controls have faded; raised at once.)
+                if (rate > 0) delay(600)
+                host.matchRate(rate)
+            }
             BackHandler(enabled = panel == null) {
                 if (full) fullscreen = false else host.moveToBack()
             }
