@@ -1,7 +1,5 @@
 package io.github.singularity098.viddy.ui
 
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.border
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.compose.animation.AnimatedVisibility
@@ -483,9 +481,9 @@ private fun Controls(
             Tool(ViddyIcons.Subs, "Subtitles and sound", (now?.subtitle ?: -1) >= 0, dim, size) { onSheet(Sheet.Subtitles) }
             Tool(ViddyIcons.Enhance, "Effects", enhance?.effectsOn == true, dim, size) { onSheet(Sheet.Enhance) }
             val motion = enhance?.motionOn == true
-            Tool(ViddyIcons.Motion, "Motion interpolation", motion, dim, size, dot = true) { onSheet(Sheet.Motion) }
+            Tool(ViddyIcons.Motion, "Motion interpolation", motion, dim, size, isSwitch = true) { onSheet(Sheet.Motion) }
             val upscale = enhance?.upscaleOn == true
-            Tool(ViddyIcons.Upscale, "Upscaling", upscale, dim, size, dot = true) { onSheet(Sheet.Upscale) }
+            Tool(ViddyIcons.Upscale, "Upscaling", upscale, dim, size, isSwitch = true) { onSheet(Sheet.Upscale) }
         }
         val actions = @Composable { size: Dp ->
             Tool(ViddyIcons.Glasses, "3D and VR", threeD, dim, size) { onSheet(Sheet.ThreeD) }
@@ -533,24 +531,14 @@ private fun Tool(
     on: Boolean,
     dim: Color,
     size: Dp,
-    /** A dot at its corner: lit while on, a ring while off. */
-    dot: Boolean = false,
+    /** Screen readers say whether it is on. */
+    isSwitch: Boolean = false,
     onClick: () -> Unit,
 ) {
     val look = LocalLook.current
     val state = if (on) "On" else "Off"
-    IconButton(onClick = onClick, Modifier.size(size).semantics { if (dot) stateDescription = state }) {
-        Box(Modifier.size(30.dp), contentAlignment = Alignment.Center) {
-            Icon(icon, label, tint = if (on) look.accent else dim)
-            if (dot) {
-                Box(
-                    Modifier
-                        .align(Alignment.TopEnd)
-                        .size(8.dp)
-                        .then(if (on) Modifier.background(look.paintB, CircleShape) else Modifier.border(1.5.dp, dim, CircleShape)),
-                )
-            }
-        }
+    IconButton(onClick = onClick, Modifier.size(size).semantics { if (isSwitch) stateDescription = state }) {
+        Icon(icon, label, tint = if (on) look.accent else dim)
     }
 }
 

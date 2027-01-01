@@ -944,32 +944,6 @@ export component VideoArea inherits Rectangle {
     if Now.buffering: Spinner { width: 56px; height: 56px; tint: Theme.paint-b; }
 }
 
-// A button with a dot at its corner: lit while what it opens is on.
-component ModeButton inherits Rectangle {
-    in property <string> icon;
-    in property <float> weight: 1.6;
-    in property <bool> on;
-    in property <bool> active;
-    in property <color> quiet: Theme.text-dim;
-    in property <string> tip;
-    callback clicked;
-    width: 40px;
-    height: 40px;
-    IconButton { quiet: root.on ? Theme.text : root.quiet; icon: root.icon; icon-size: 22px; weight: root.weight; active: root.active; tip: root.tip; clicked => { root.clicked(); } }
-    Rectangle {
-        x: parent.width - self.width - 3px;
-        y: 3px;
-        width: 9px;
-        height: 9px;
-        border-radius: 4.5px;
-        background: root.on ? Theme.paint-b : transparent;
-        border-width: root.on ? 0px : 1.5px;
-        border-color: Theme.text-dim;
-        drop-shadow-blur: root.on ? 6px : 0px;
-        drop-shadow-color: root.on ? Theme.paint-b : transparent;
-    }
-}
-
 export component BottomBar inherits Rectangle {
     in property <bool> fullscreen;
     // The timeline is held.
@@ -1042,8 +1016,8 @@ export component BottomBar inherits Rectangle {
             if Discs.open: IconButton { quiet: root.quiet; y: (parent.height - self.height) / 2; icon: Icons.disc-line; icon-size: 22px; weight: 1.6; active: Panels.shown == 5; tip: "The disc: its videos and menu (D)"; clicked => { Panels.toggle(5); } }
             IconButton { quiet: root.quiet; y: (parent.height - self.height) / 2; icon: Icons.subs-line; icon-size: 22px; weight: 1.6; active: Panels.shown == 1 || Subs.current >= 0; tip: "Subtitles & sound (S)"; clicked => { Panels.toggle(1); } }
             IconButton { quiet: root.quiet; y: (parent.height - self.height) / 2; icon-solid: Icons.enhance-solid; icon-size: 22px; weight: 1.6; active: Panels.shown == 2 || Enhance.effects-on; tip: "Picture and sound effects (E)"; clicked => { Panels.toggle(2); } }
-            ModeButton { quiet: root.quiet; y: (parent.height - self.height) / 2; icon: Icons.motion-line; active: Panels.shown == 6; on: Enhance.motion-on; tip: "Motion interpolation: " + (Enhance.motion-on ? "on" : "off"); clicked => { Panels.toggle(6); } }
-            ModeButton { quiet: root.quiet; y: (parent.height - self.height) / 2; icon: Icons.upscale-line; weight: 1.8; active: Panels.shown == 7; on: Enhance.upscale-on; tip: "Upscaling: " + (Enhance.upscale-on ? "on" : "off"); clicked => { Panels.toggle(7); } }
+            IconButton { quiet: root.quiet; y: (parent.height - self.height) / 2; icon: Icons.motion-line; icon-size: 22px; weight: 1.6; active: Panels.shown == 6 || Enhance.motion-on; tip: "Motion interpolation: " + (Enhance.motion-on ? "on" : "off"); clicked => { Panels.toggle(6); } }
+            IconButton { quiet: root.quiet; y: (parent.height - self.height) / 2; icon: Icons.upscale-line; icon-size: 22px; weight: 1.8; active: Panels.shown == 7 || Enhance.upscale-on; tip: "Upscaling: " + (Enhance.upscale-on ? "on" : "off"); clicked => { Panels.toggle(7); } }
             IconButton { quiet: root.quiet; y: (parent.height - self.height) / 2; icon-solid: Icons.glasses-solid; icon-size: 23px; weight: 1.6; active: Panels.shown == 4 || Look.on; tip: "3D & VR (3)"; clicked => { Panels.toggle(4); } }
             IconButton { quiet: root.quiet; y: (parent.height - self.height) / 2; icon-solid: Icons.speed-solid; icon-size: 21px; weight: 1.6; active: Panels.shown == 3 || Now.speed != 1 || Now.pitch != 0; tip: "Adjustments" + (Now.speed != 1 ? " · " + Now.speed-text : "") + (Now.pitch != 0 ? " · pitch " + Now.pitch-text : ""); clicked => { Panels.toggle(3); } }
             IconButton { quiet: root.quiet; y: (parent.height - self.height) / 2; icon: Icons.export-line; icon-size: 20px; weight: 1.6; enabled: Now.open; tip: "Export or convert (Ctrl+E)"; clicked => { Now.export(); } }

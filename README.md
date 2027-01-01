@@ -65,8 +65,7 @@ mpv, FFmpeg and yt-dlp are inside the other two.
   or from a file you choose), with their size and delay; also the sound tracks.
   TTML (.ttml, .dfxp) is converted to SRT, without its colours and places.
 - **Enhancements**, changed while the video plays. Three buttons: the effects,
-  motion interpolation and upscaling. The last two have a dot at their corner,
-  lit while they are on and a ring while off.
+  motion interpolation and upscaling. Each is lit while what it opens is on.
   - *Motion interpolation*: more frames a second, by RIFE, a neural network,
     or MVTools' motion estimation, which is much lighter and needs no graphics
     card.
