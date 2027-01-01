@@ -109,7 +109,7 @@ mpv, FFmpeg and yt-dlp are inside the other two.
 - **Discs** (desktop): DVDs and Blu-rays, from a drive, an image (.iso) or a
   folder. See [Discs](#discs).
 - **Zoom**, deep into any video, and move about in it.
-- **3D and VR** on a flat screen (the button with the glasses): shows one
+- **3D and VR** on a flat screen (the button with the headset): shows one
   eye's picture as one would see it in a headset, and lets you look around in
   it. For VR 180° and 360°, fisheye lenses (180° to 220°), cube maps (3×2, and
   YouTube's EAC) and flat 3D films; the eyes side by side, one above the
