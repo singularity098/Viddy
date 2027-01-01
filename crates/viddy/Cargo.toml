@@ -43,3 +43,6 @@ tempfile.workspace = true
 
 [build-dependencies]
 slint-build = "~1.14"
+
+[lints]
+workspace = true

@@ -369,7 +369,8 @@ pub fn output_size(e: &Encode, v: &VideoShape, sar: f64) -> (u32, u32) {
         (w, h) = (h, w);
         sar = 1.0 / sar;
     }
-    let even = |x: f64| ((x / 2.0).round() as u32 * 2).max(2);
+    // (A broken file may claim pixels of any shape.)
+    let even = |x: f64| ((x / 2.0).round() as u32).saturating_mul(2).max(2);
     let height = if e.height > 0 {
         e.height as f64
     } else {
@@ -476,7 +477,7 @@ pub const DOLBY_VISION: &str = "libplacebo=format=yuv420p10:colorspace=bt2020nc:
      color_primaries=bt2020:color_trc=smpte2084:range=tv";
 
 /// ffmpeg's arguments for a job, after its general ones.
-fn arguments(
+pub(crate) fn arguments(
     job: &Job,
     p: &Probe,
     encoder: &str,

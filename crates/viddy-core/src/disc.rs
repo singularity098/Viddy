@@ -164,7 +164,7 @@ pub fn in_drives() -> Result<Disc> {
 
 const SECTOR: usize = 2048;
 
-fn kind_of<F: Read + Seek>(f: &mut F) -> Result<(Kind, String)> {
+pub(crate) fn kind_of<F: Read + Seek>(f: &mut F) -> Result<(Kind, String)> {
     let mut sector = |n: u64, count: usize| -> Result<Vec<u8>> {
         let mut b = vec![0; count * SECTOR];
         f.seek(SeekFrom::Start(n * SECTOR as u64))?;

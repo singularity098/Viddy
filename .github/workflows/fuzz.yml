@@ -1,0 +1,81 @@
+name: Fuzz
+
+# Throws damaged input at Viddy, to see that it never crashes or hangs. Only
+# when asked for, never on a push or a schedule: on the repository's Actions
+# tab, "Fuzz" › "Run workflow". The same on your own machine: fuzz/run.sh.
+on:
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: Seconds for each parser target, and for the media run
+        type: number
+        default: 300
+
+permissions:
+  contents: read
+
+jobs:
+  parsers:
+    runs-on: ubuntu-24.04
+    env:
+      SECONDS_EACH: ${{ inputs.seconds }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: fuzz
+      - name: cargo-fuzz
+        run: cargo +nightly install cargo-fuzz --locked
+      # What earlier runs found to be worth trying again.
+      - uses: actions/cache@v4
+        with:
+          path: fuzz/corpus
+          key: fuzz-corpus-${{ github.run_id }}
+          restore-keys: fuzz-corpus-
+      - name: Fuzz
+        run: |
+          targets=$(fuzz/run.sh --list | grep -vx media)
+          fuzz/run.sh -t "$SECONDS_EACH" $targets
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: failed-inputs-parsers
+          path: fuzz/artifacts
+          if-no-files-found: ignore
+
+  # With the mpv, FFmpeg and filters of the full package, built as release.yml
+  # builds them (and cached under the same key).
+  media:
+    runs-on: ubuntu-22.04
+    env:
+      SECONDS_EACH: ${{ inputs.seconds }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: System dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake clang nasm ninja-build patchelf pkg-config python3-pip \
+            glslang-tools libvulkan-dev libass-dev libasound2-dev libpulse-dev libva-dev libdrm-dev \
+            libdvdnav-dev libdvdread-dev libgl-dev libegl-dev libxkbcommon-dev libfontconfig-dev zlib1g-dev \
+            mesa-vulkan-drivers
+          sudo pip3 install "meson==1.6.1" jinja2 markupsafe
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: fuzz-media
+      - name: Cache mpv, FFmpeg and the tools
+        uses: actions/cache@v4
+        with:
+          path: build/native/linux
+          key: linux-native-ubuntu-22.04-${{ hashFiles('packaging/build-native.sh', 'native/**') }}
+      - name: mpv, FFmpeg and the tools
+        run: if [ ! -f build/native/linux/lib/libmpv.so.2 ]; then packaging/build-native.sh; fi
+      - name: Fuzz
+        run: fuzz/run.sh -t "$SECONDS_EACH" media
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: failed-inputs-media
+          path: fuzz/artifacts
+          if-no-files-found: ignore

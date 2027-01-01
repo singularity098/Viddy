@@ -1065,6 +1065,8 @@ impl Session {
                 let _ = self
                     .news_tx
                     .send(JobNews::Subtitle(id.unwrap_or_default(), s, Err(e)));
+                // (Paused, nothing else may come to have it read.)
+                (self.wake)();
             }
         }
     }

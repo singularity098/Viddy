@@ -211,7 +211,7 @@ const FOOTER: u64 = 72;
 /// The record that describes the video.
 const METADATA: u8 = 1;
 
-struct Source {
+pub(crate) struct Source {
     from: From,
     len: u64,
 }
@@ -223,7 +223,7 @@ enum From {
 }
 
 impl Source {
-    fn open(url: &str) -> Option<Source> {
+    pub(crate) fn open(url: &str) -> Option<Source> {
         let path = Path::new(url);
         if crate::files::on_share(path) {
             return Some(Source {
@@ -267,7 +267,7 @@ impl Source {
     }
 
     /// What the camera wrote about its lenses.
-    fn lenses(&self) -> Option<[Lens; 2]> {
+    pub(crate) fn lenses(&self) -> Option<[Lens; 2]> {
         let footer = self.read(self.len.checked_sub(FOOTER)?, FOOTER as usize)?;
         if &footer[40..] != MAGIC {
             return None;
@@ -292,7 +292,7 @@ impl Source {
 }
 
 /// A protocol buffer's fields, by number: numbers, and what has a length.
-fn fields(mut b: &[u8]) -> Vec<(u64, u64, &[u8])> {
+pub(crate) fn fields(mut b: &[u8]) -> Vec<(u64, u64, &[u8])> {
     fn number(b: &mut &[u8]) -> Option<u64> {
         let mut v = 0;
         for i in 0..10 {
@@ -335,7 +335,7 @@ fn fields(mut b: &[u8]) -> Vec<(u64, u64, &[u8])> {
     out
 }
 
-fn calibration(metadata: &[u8]) -> Option<[Lens; 2]> {
+pub(crate) fn calibration(metadata: &[u8]) -> Option<[Lens; 2]> {
     let all = fields(metadata);
     let text = all.iter().find(|f| f.0 == 54)?.2;
     // The part of the sensor in the video.
@@ -348,7 +348,7 @@ fn calibration(metadata: &[u8]) -> Option<[Lens; 2]> {
 
 /// "2_" and what is known of each lens, then a version. `used`: the size of
 /// the part of a lens's picture that is in the video.
-fn lenses(text: &str, used: Option<(f64, f64)>) -> Option<[Lens; 2]> {
+pub(crate) fn lenses(text: &str, used: Option<(f64, f64)>) -> Option<[Lens; 2]> {
     const EACH: usize = 19;
     let n: Vec<f64> = text.split('_').map_while(|v| v.parse().ok()).collect();
     if n.first() != Some(&2.0) || n.len() < 1 + 2 * EACH {

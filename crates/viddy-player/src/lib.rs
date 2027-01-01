@@ -7,6 +7,8 @@
 //! the `wake` callback, once [`Player::poll`] has been called.
 
 pub mod details;
+#[cfg(fuzzing)]
+pub mod fuzzing;
 mod mpv;
 mod render;
 mod rounds;

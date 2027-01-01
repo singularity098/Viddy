@@ -418,6 +418,25 @@ filter, `android/build-motion.sh`):
 
     ANDROID_HOME=… ANDROID_NDK_HOME=… android/build-apk.sh debug
 
+### Fuzzing
+
+Viddy is to cope with broken files: to play them, or to say that it can't.
+That is tried by fuzzing, only when asked to: never on a push or a schedule.
+On GitHub: *Actions › Fuzz › Run workflow*. Or here:
+
+    fuzz/run.sh              # everything, a minute for each part
+    fuzz/run.sh -t 600 media # ten minutes of damaged files into the player
+
+Two things are tried. What Viddy reads itself (TTML subtitles, what ffprobe,
+yt-dlp and mpv say, web pages, a camera's and a disc's data, names, settings)
+gets random bytes by libFuzzer (`fuzz/fuzz_targets/`; needs the nightly
+toolchain and cargo-fuzz). Videos, music and subtitles made with FFmpeg are
+damaged at random and then opened, sought in, enhanced and exported by the
+desktop's player (`crates/viddy-player/tests/broken.rs`): that tries mpv,
+FFmpeg and the filters as Viddy drives them. Android's player, which has
+another build of those and the phone's decoders, is not tried this way; the
+parsers are the same there.
+
 ## Licence
 
 Viddy's own code is under the [MIT licence](LICENSE). The app as a whole is

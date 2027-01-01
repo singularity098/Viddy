@@ -1,0 +1,2 @@
+smb://me:pw@nas:445/films/New%20Films/VID_20200101_120000_00_001.insv
+/run/user/1000/gvfs/smb-share:server=nas,share=films/a.en.srt

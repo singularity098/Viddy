@@ -215,6 +215,16 @@ fn send(file: &File, mut at: u64, to: u64, mut out: &TcpStream) -> io::Result<()
     Ok(())
 }
 
+/// What a player asks of the server, for the fuzz targets.
+#[cfg(fuzzing)]
+pub(crate) fn fuzz(text: &str, len: u64) {
+    if let Some((from, to)) = range(text, len) {
+        assert!(from < to && to <= len, "{text}: {from}..{to} of {len}");
+    }
+    let _ = decode(text);
+    assert_eq!(decode(&encode(text)).as_deref(), Some(text));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

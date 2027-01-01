@@ -23,3 +23,6 @@ glow = "0.16"
 # Pictures of a video. (The version Slint brings already.)
 png = "0.18"
 directories.workspace = true
+
+[lints]
+workspace = true

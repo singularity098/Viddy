@@ -395,7 +395,8 @@ fn pixel_format(f: &str) -> (String, Option<u32>) {
             _ => None,
         });
     let bits = if f.starts_with("p01") {
-        f[2..4].parse().ok()
+        // (Cut short, as a broken file may have it, there is none.)
+        f.get(2..4).and_then(|b| b.parse().ok())
     } else if let Some((_, rest)) = sampling.and_then(|s| f.split_once(s)) {
         let n: String = rest
             .chars()
@@ -457,6 +458,14 @@ fn aspect_label(a: f64) -> String {
     near.map_or_else(|| format!("{a:.2}:1"), |(w, h)| format!("{w}:{h}"))
 }
 
+/// The words made of what mpv tells, for the fuzz targets.
+#[cfg(fuzzing)]
+pub(crate) fn fuzz(a: &str, b: &str, n: f64) {
+    let _ = (pixel_format(a), colour(a), channels(a), language(a));
+    let _ = (subtitle_codec(a), container(a, b), join(&[a, b], " "));
+    let _ = (bitrate(n), aspect_label(n));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -472,6 +481,8 @@ mod tests {
             ("nv12", "YUV 4:2:0", Some(8)),
             ("gbrp", "RGB", None),
             ("vaapi", "", None),
+            ("p01", "", None),
+            ("p01é", "", None),
         ] {
             assert_eq!(pixel_format(f), (sampling.into(), bits), "{f}");
         }

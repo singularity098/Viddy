@@ -9,6 +9,8 @@
 //! by [`logins`], sealed with a key of the system's.
 
 mod file;
+#[cfg(fuzzing)]
+pub mod fuzzing;
 mod logins;
 mod path;
 #[cfg(feature = "serve")]

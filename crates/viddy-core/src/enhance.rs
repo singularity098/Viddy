@@ -920,7 +920,8 @@ impl Enhancements {
         if !self.enabled || !self.upscaler.filters() || !caps.esrgan {
             return None;
         }
-        if v.width < 8 || v.height < 8 {
+        // (Or larger than any video is: a broken file may claim anything.)
+        if v.width < 8 || v.height < 8 || v.width.max(v.height) > LARGEST {
             return None;
         }
         let h = v.height.min(self.upscale_limit(v, caps).max(8));
@@ -1066,10 +1067,9 @@ impl Enhancements {
         ];
         // The crop is in the pixels of the filtered picture.
         if moved && e.interpolation_height > 0 && shape.height > e.interpolation_height {
-            shape.width =
-                (shape.width as f64 * e.interpolation_height as f64 / shape.height as f64 / 2.0)
-                    .round() as u32
-                    * 2;
+            let half =
+                shape.width as f64 * e.interpolation_height as f64 / shape.height as f64 / 2.0;
+            shape.width = (half.round() as u32).saturating_mul(2);
             shape.height = e.interpolation_height;
         }
         props.push((
@@ -1353,6 +1353,8 @@ pub const UPSCALE_HEIGHTS: [u32; 6] = [0, 1080, 720, 540, 480, 360];
 /// Until it is known what the GPU can do, and in an export.
 const UPSCALE_UNTRIED: u32 = 540;
 const UPSCALE_EXPORT: u32 = 720;
+/// No side of a video that plays is longer than this.
+const LARGEST: u32 = 1 << 16;
 /// How many pictures its filter is behind (DELAY in `viddy_esrgan.cpp`).
 const UPSCALE_DELAY: usize = 3;
 
@@ -1402,6 +1404,34 @@ mod tests {
 
     fn prop(p: &Playback, name: &str) -> String {
         p.props.iter().find(|x| x.0 == name).unwrap().1.clone()
+    }
+
+    #[test]
+    fn a_video_of_any_claimed_size() {
+        let e = Enhancements {
+            upscaler: Upscaler::EsrganFilm,
+            interpolation: Interpolation::Motion,
+            interpolation_height: 480,
+            crop_top: 10.0,
+            ..Enhancements::default()
+        };
+        let caps = Caps {
+            filters: true,
+            motion: true,
+            esrgan: true,
+            ..Caps::default()
+        };
+        for (width, height) in [(u32::MAX, 8), (u32::MAX, u32::MAX), (8, u32::MAX)] {
+            let v = VideoShape {
+                width,
+                height,
+                fps: 25.0,
+                interlaced: false,
+            };
+            assert_eq!(e.redrawn(&v, caps), None);
+            e.playback(&v, caps);
+            e.export_filters(&v, (640, 360), caps, None, false);
+        }
     }
 
     #[test]

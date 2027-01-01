@@ -4,6 +4,7 @@
 
 use crate::online::{Format, Media};
 use anyhow::{Context, Result};
+use std::collections::HashSet;
 use std::time::Duration;
 
 const AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0";
@@ -19,6 +20,11 @@ pub(crate) fn agent() -> ureq::Agent {
         .build()
         .into()
 }
+
+/// No page has more videos than this to choose from, or more frames worth
+/// looking into. (Each of the former may be asked about.)
+const MOST_LINKS: usize = 100;
+const MOST_FRAMES: usize = 32;
 
 /// A page's text (its first `max` bytes), and where it was in the end.
 pub fn get_text(url: &str, headers: &[(String, String)], max: u64) -> Result<(String, String)> {
@@ -45,7 +51,7 @@ pub fn host(url: &str) -> &str {
 }
 
 /// The extension of an address's path, in lower case.
-fn url_ext(url: &str) -> String {
+pub(crate) fn url_ext(url: &str) -> String {
     let path = url.split(['?', '#']).next().unwrap_or(url);
     let name = path.rsplit('/').next().unwrap_or("");
     name.rsplit_once('.')
@@ -95,23 +101,32 @@ pub fn join(base: &str, link: &str) -> Option<String> {
 }
 
 /// The media addresses in a page's text (HTML, scripts, JSON).
-fn media_links(base: &str, text: &str) -> Vec<String> {
+pub(crate) fn media_links(base: &str, text: &str) -> Vec<String> {
     let text = text
         .replace("\\/", "/")
         .replace("\\u0026", "&")
         .replace("\\u002F", "/")
         .replace("&amp;", "&");
+    // What a `src="…"` names, looked up once, not for each word of the page.
+    let sources: HashSet<&str> = text
+        .match_indices("src=\"")
+        .filter_map(|(i, m)| Some(text[i + m.len()..].split_once('"')?.0))
+        .collect();
     let mut out: Vec<String> = Vec::new();
+    let mut seen = HashSet::new();
     for t in text.split(|c: char| c.is_whitespace() || "\"'`<>()\\,;{}|".contains(c)) {
+        if out.len() == MOST_LINKS {
+            break;
+        }
         if t.len() < 5 || t.len() > 4000 || !MEDIA.contains(&url_ext(t).as_str()) {
             continue;
         }
         // An address, not some word with a dot in it.
-        if !t.contains('/') && !text.contains(&format!("src=\"{t}\"")) {
+        if !t.contains('/') && !sources.contains(t) {
             continue;
         }
         if let Some(u) = join(base, t) {
-            if !out.contains(&u) {
+            if seen.insert(u.clone()) {
                 out.push(u);
             }
         }
@@ -120,7 +135,7 @@ fn media_links(base: &str, text: &str) -> Vec<String> {
 }
 
 /// The value of `name="…"` in each `<tag …>`.
-fn attributes(text: &str, tag: &str, name: &str) -> Vec<String> {
+pub(crate) fn attributes(text: &str, tag: &str, name: &str) -> Vec<String> {
     let lower = text.to_ascii_lowercase();
     let open = format!("<{tag}");
     let mut out = Vec::new();
@@ -155,7 +170,7 @@ fn attribute(tag: &str, name: &str) -> Option<String> {
     }
 }
 
-fn title(text: &str) -> Option<String> {
+pub(crate) fn title(text: &str) -> Option<String> {
     let lower = text.to_ascii_lowercase();
     let from = lower.find("<title")?;
     let from = from + lower[from..].find('>')? + 1;
@@ -192,12 +207,15 @@ pub fn scan(url: &str) -> Result<Media> {
             media.title = title(&text).unwrap_or_default();
         }
         for link in media_links(&at, &text) {
+            if media.formats.len() >= MOST_LINKS {
+                break;
+            }
             media.formats.extend(formats(&link, &at));
         }
         if depth < 2 {
             for f in attributes(&text, "iframe", "src") {
                 if let Some(u) = join(&at, &f) {
-                    if !queue.iter().any(|q| q.0 == u) {
+                    if queue.len() < MOST_FRAMES && !queue.iter().any(|q| q.0 == u) {
                         queue.push_back((u, at.clone(), depth + 1));
                     }
                 }
@@ -265,7 +283,7 @@ fn formats(url: &str, referer: &str) -> Vec<Format> {
     out
 }
 
-fn variants(base: &str, text: &str, referer: &str) -> Vec<Format> {
+pub(crate) fn variants(base: &str, text: &str, referer: &str) -> Vec<Format> {
     let mut out = Vec::new();
     let mut lines = text.lines().map(str::trim);
     while let Some(l) = lines.next() {
@@ -338,6 +356,21 @@ mod tests {
         );
         assert_eq!(title(page).unwrap(), "My & clip");
         assert_eq!(attributes(page, "iframe", "src"), ["/embed/1?x=1&y=2"]);
+    }
+
+    #[test]
+    fn a_page_of_endless_links_is_soon_read() {
+        let page: String = (0..200_000)
+            .map(|i| format!("a{i}.mp4 /v/{i}.mp4 "))
+            .collect();
+        let started = std::time::Instant::now();
+        assert_eq!(media_links("https://a.com/p", &page).len(), MOST_LINKS);
+        assert!(started.elapsed() < std::time::Duration::from_secs(10));
+        // Nor is each word looked for all over the page.
+        let page: String = (0..200_000).map(|i| format!("a{i}.mp4 ")).collect();
+        let started = std::time::Instant::now();
+        assert!(media_links("https://a.com/p", &page).is_empty());
+        assert!(started.elapsed() < std::time::Duration::from_secs(10));
     }
 
     #[test]

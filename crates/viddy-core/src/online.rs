@@ -251,7 +251,7 @@ fn codec_label(c: &str) -> &str {
 }
 
 /// Reads what `yt-dlp -J` prints.
-fn parse(v: &Value, url: &str, via: &str) -> Media {
+pub(crate) fn parse(v: &Value, url: &str, via: &str) -> Media {
     let mut m = Media {
         title: text(&v["title"]),
         author: [&v["uploader"], &v["channel"], &v["creator"]]
@@ -418,7 +418,7 @@ fn format(f: &Value, duration: f64, live: bool) -> Option<Format> {
 
 /// yt-dlp's cookies ("a=1; Domain=.x.com; Path=/; b=2; Domain=…") as the
 /// Set-Cookie lines FFmpeg takes.
-fn cookies(s: &str) -> Vec<String> {
+pub(crate) fn cookies(s: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for part in s.split("; ").map(str::trim).filter(|p| !p.is_empty()) {
         let name = part.split('=').next().unwrap_or("").to_lowercase();

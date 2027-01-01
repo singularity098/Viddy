@@ -50,7 +50,7 @@ pub fn find(source: &Source, duration: f64, size: (u32, u32)) -> Option<[f32; 4]
 
 /// What cropdetect last said is picture: left, top, right, bottom. None for an
 /// all black one (it then says less than nothing).
-fn picture(log: &str) -> Option<[u32; 4]> {
+pub(crate) fn picture(log: &str) -> Option<[u32; 4]> {
     let crop = log.rsplit("crop=").next()?.split_whitespace().next()?;
     let mut n = crop.split(':').map(|n| n.parse::<i64>().ok());
     let mut next = || n.next().flatten().filter(|v| *v >= 0);
@@ -58,7 +58,7 @@ fn picture(log: &str) -> Option<[u32; 4]> {
     (w > 0 && h > 0).then_some([x as u32, y as u32, (x + w) as u32, (y + h) as u32])
 }
 
-fn sides([x0, y0, x1, y1]: [u32; 4], (w, h): (u32, u32)) -> [f32; 4] {
+pub(crate) fn sides([x0, y0, x1, y1]: [u32; 4], (w, h): (u32, u32)) -> [f32; 4] {
     let percent = |px: u32, of: u32| {
         let p = px as f32 * 100.0 / of.max(1) as f32;
         // (A line or two is an edge's smear, not a bar.)

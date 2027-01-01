@@ -122,7 +122,7 @@ fn guess(job: &Job, p: &Probe, plan: &Plan, e: &Encode) -> (f64, bool) {
 
 /// What came out of a piece, for one stream.
 #[derive(Debug, Default, Clone, PartialEq)]
-struct Counted {
+pub(crate) struct Counted {
     first: f64,
     rest: f64,
     packets: u32,
@@ -148,13 +148,13 @@ impl Counted {
 
 /// Reads FFmpeg's list of packets ("framecrc").
 #[derive(Default)]
-struct Packets {
+pub(crate) struct Packets {
     base: HashMap<u32, f64>,
-    streams: HashMap<u32, Counted>,
+    pub(crate) streams: HashMap<u32, Counted>,
 }
 
 impl Packets {
-    fn line(&mut self, l: &str) {
+    pub(crate) fn line(&mut self, l: &str) {
         if let Some(rest) = l.strip_prefix("#tb ") {
             // "#tb 0: 1/12800"
             let tb = rest.split_once(':').and_then(|(i, t)| {
@@ -252,7 +252,7 @@ fn counting(mut a: Vec<String>) -> Vec<String> {
 /// From the pieces to all of it. The first stream is the video, if there is
 /// one: each piece of it starts with a whole picture, which is far larger
 /// than the others, and there are fewer of those in the whole.
-fn reckon(found: &[HashMap<u32, Counted>], video: bool, shown: f64) -> f64 {
+pub(crate) fn reckon(found: &[HashMap<u32, Counted>], video: bool, shown: f64) -> f64 {
     let mut out = 0.0;
     let mut ids: Vec<u32> = found.iter().flat_map(|f| f.keys().copied()).collect();
     ids.sort_unstable();

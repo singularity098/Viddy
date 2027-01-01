@@ -1,0 +1,7 @@
+#tb 0: 1/25
+#tb 1: 1/1000
+0, 0, 0, 1, 50000, 0x12
+1, 0, 0, 500, 800, 0x12
+[Parsed_cropdetect_0] x1:0 crop=1920:800:0:140
+[mp4 @ 0x55aa] codec not supported
+Conversion failed!

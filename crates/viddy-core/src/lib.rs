@@ -12,6 +12,8 @@ pub mod estimate;
 pub mod export;
 pub mod files;
 pub mod formats;
+#[cfg(fuzzing)]
+pub mod fuzzing;
 pub mod lang;
 pub mod online;
 pub mod probe;

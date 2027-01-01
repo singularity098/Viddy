@@ -88,7 +88,7 @@ pub fn probe(source: &Source) -> Result<Probe> {
     parse(&serde_json::from_slice(&out.stdout)?)
 }
 
-fn parse(v: &Value) -> Result<Probe> {
+pub(crate) fn parse(v: &Value) -> Result<Probe> {
     let ratio = |v: &Value, sep: char| -> f64 {
         v.as_str()
             .and_then(|s| s.split_once(sep))
@@ -96,7 +96,13 @@ fn parse(v: &Value) -> Result<Probe> {
             .filter(|r| r.is_finite() && *r > 0.0)
             .unwrap_or(0.0)
     };
-    let number = |v: &Value| -> f64 { v.as_str().and_then(|t| t.parse().ok()).unwrap_or(0.0) };
+    // (A broken file can claim a length below nothing, or "nan".)
+    let number = |v: &Value| -> f64 {
+        v.as_str()
+            .and_then(|t| t.parse().ok())
+            .filter(|n: &f64| n.is_finite() && *n >= 0.0)
+            .unwrap_or(0.0)
+    };
     let streams = v["streams"]
         .as_array()
         .context("ffprobe found nothing in it")?
@@ -112,17 +118,22 @@ fn parse(v: &Value) -> Result<Probe> {
     })
 }
 
+/// A number of things; 0 for one that can't be.
+fn count(v: &Value) -> u32 {
+    v.as_u64().and_then(|n| u32::try_from(n).ok()).unwrap_or(0)
+}
+
 fn stream(
     s: &Value,
     ratio: &dyn Fn(&Value, char) -> f64,
     number: &dyn Fn(&Value) -> f64,
 ) -> Stream {
     let mut out = Stream {
-        index: s["index"].as_u64().unwrap_or(0) as u32,
+        index: count(&s["index"]),
         kind: s["codec_type"].as_str().unwrap_or("").into(),
         codec: s["codec_name"].as_str().unwrap_or("").into(),
-        width: s["width"].as_u64().unwrap_or(0) as u32,
-        height: s["height"].as_u64().unwrap_or(0) as u32,
+        width: count(&s["width"]),
+        height: count(&s["height"]),
         fps: Some(ratio(&s["avg_frame_rate"], '/'))
             .filter(|f| *f > 0.0)
             .unwrap_or_else(|| ratio(&s["r_frame_rate"], '/')),
@@ -143,7 +154,7 @@ fn stream(
                         && !matches!(d["dv_profile"].as_u64(), Some(4 | 7))
             })
         }),
-        channels: s["channels"].as_u64().unwrap_or(0) as u32,
+        channels: count(&s["channels"]),
         ..Stream::default()
     };
     // (FFmpeg tells it anticlockwise.)
@@ -160,6 +171,28 @@ fn stream(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn what_cannot_be_is_not_told() {
+        for claim in ["-2.5", "nan", "inf", "-inf", "1e999", "N/A"] {
+            let p = super::parse(&serde_json::json!({
+                "format": {"duration": claim, "bit_rate": claim, "size": claim},
+                "streams": []
+            }))
+            .unwrap();
+            assert_eq!((p.duration, p.bit_rate, p.size), (0.0, 0.0, 0), "{claim}");
+        }
+    }
+
+    #[test]
+    fn a_size_too_large_is_not_another_one() {
+        let p = super::parse(&serde_json::json!({
+            "format": {},
+            "streams": [{"codec_type": "video", "width": 4_294_967_301u64, "height": -1}]
+        }))
+        .unwrap();
+        assert_eq!((p.streams[0].width, p.streams[0].height), (0, 0));
+    }
+
     #[test]
     fn reads_ffprobe() {
         let p = super::parse(&serde_json::json!({

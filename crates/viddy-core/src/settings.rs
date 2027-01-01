@@ -187,13 +187,18 @@ impl Settings {
     }
 
     pub fn load() -> Settings {
-        let mut s: Settings = match std::fs::read_to_string(Settings::path()) {
-            Ok(t) => serde_json::from_str(&t).unwrap_or_else(|e| {
-                log::warn!("the settings can't be read ({e}): starting anew");
-                Settings::default()
-            }),
-            Err(_) => Settings::default(),
-        };
+        match std::fs::read_to_string(Settings::path()) {
+            Ok(t) => Settings::read(&t),
+            Err(_) => Settings::read("{}"),
+        }
+    }
+
+    /// What a settings file says, with what can't be so put right.
+    pub(crate) fn read(text: &str) -> Settings {
+        let mut s: Settings = serde_json::from_str(text).unwrap_or_else(|e| {
+            log::warn!("the settings can't be read ({e}): starting anew");
+            Settings::default()
+        });
         s.update();
         s.volume = if s.volume.is_finite() {
             s.volume.clamp(0.0, 1.0)

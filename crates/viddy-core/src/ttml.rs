@@ -9,6 +9,17 @@ use std::path::{Path, PathBuf};
 
 /// Larger files than this are something else.
 pub const MOST: u64 = 32 << 20;
+// So are documents shaped like none of subtitles is. The XML library goes one
+// call deeper for each element in another, until it crashes, and looks at each
+// attribute and namespace again for every further one.
+const DEEPEST: usize = 128;
+const ATTRIBUTES: usize = 128;
+const NAMESPACES: usize = 128;
+/// CDATA sections with nothing but text between them: each is joined to all
+/// before it, by copying them.
+const PIECES: usize = 128;
+/// How many styles are looked up for one element: they may name each other.
+const STYLES: u32 = 64;
 
 pub fn is_ttml(path: &Path) -> bool {
     matches!(crate::formats::ext(path).as_str(), "ttml" | "dfxp")
@@ -46,7 +57,7 @@ fn write(source: &str, ttml: &str) -> Result<PathBuf> {
 }
 
 /// UTF-8, or UTF-16 with its mark at the start.
-fn decode(b: &[u8]) -> String {
+pub(crate) fn decode(b: &[u8]) -> String {
     let wide = |of: fn([u8; 2]) -> u16| {
         let units: Vec<u16> = b[2..].as_chunks::<2>().0.iter().map(|c| of(*c)).collect();
         String::from_utf16_lossy(&units)
@@ -83,6 +94,7 @@ fn attr<'a>(n: Node<'a, '_>, name: &str) -> Option<&'a str> {
 
 pub fn to_srt(ttml: &str) -> Result<String> {
     let text = ttml.trim_start_matches('\u{feff}').trim_start();
+    anyhow::ensure!(plausible(text), "not readable as TTML");
     let doc = Document::parse(text).context("not readable as TTML")?;
     let root = doc.root_element();
     anyhow::ensure!(root.tag_name().name() == "tt", "not TTML");
@@ -135,13 +147,15 @@ pub fn to_srt(ttml: &str) -> Result<String> {
             _ => joined.push((span, text)),
         }
     }
+    // When the next one starts, after each: found from the last one backwards.
+    let mut next = vec![f64::MAX; joined.len()];
+    for i in (1..joined.len()).rev() {
+        let (before, after) = (joined[i - 1].0.start, joined[i].0.start);
+        next[i - 1] = if after > before { after } else { next[i] };
+    }
     for (i, (span, text)) in joined.iter().enumerate() {
         // Without an end: until the next one, but not for long.
-        let end = span.end.unwrap_or_else(|| {
-            let next = joined[i + 1..].iter().map(|c| c.0.start);
-            let next = next.into_iter().find(|s| *s > span.start);
-            next.unwrap_or(f64::MAX).min(span.start + 5.0)
-        });
+        let end = span.end.unwrap_or_else(|| next[i].min(span.start + 5.0));
         out += &format!(
             "{}\n{} --> {}\n{text}\n\n",
             i + 1,
@@ -150,6 +164,65 @@ pub fn to_srt(ttml: &str) -> Result<String> {
         );
     }
     Ok(out)
+}
+
+/// Whether the XML is no deeper, and its elements no fuller, than the limits
+/// above. Only what is well formed has to be counted rightly: the parser stops
+/// at the first thing that is not.
+fn plausible(xml: &str) -> bool {
+    let (mut depth, mut namespaces, mut pieces) = (0usize, 0, 0);
+    let mut rest = xml;
+    while let Some(i) = rest.find('<') {
+        rest = &rest[i + 1..];
+        // (In these a "<" opens nothing.)
+        let closed_by = [("!--", "-->"), ("![CDATA[", "]]>"), ("?", "?>")]
+            .into_iter()
+            .find(|(open, _)| rest.starts_with(open));
+        // (Anything but text ends a run of them.)
+        pieces = if rest.starts_with("![CDATA[") {
+            pieces + 1
+        } else {
+            0
+        };
+        if pieces > PIECES {
+            return false;
+        }
+        if let Some((open, close)) = closed_by {
+            rest = &rest[open.len()..];
+            rest = rest.find(close).map_or("", |i| &rest[i + close.len()..]);
+            continue;
+        }
+        if rest.starts_with('/') {
+            depth = depth.saturating_sub(1);
+            continue;
+        }
+        let (mut quote, mut last, mut attributes, mut end) = (None, b' ', 0, rest.len());
+        for (i, c) in rest.bytes().enumerate() {
+            match quote {
+                Some(q) if c == q => quote = None,
+                Some(_) => {}
+                None if c == b'"' || c == b'\'' => quote = Some(c),
+                None if c == b'>' => {
+                    end = i;
+                    break;
+                }
+                None if c == b'=' => attributes += 1,
+                None => {
+                    let named = rest.as_bytes()[i..].starts_with(b"xmlns");
+                    namespaces += (named && last.is_ascii_whitespace()) as usize;
+                }
+            }
+            last = c;
+        }
+        if !rest[..end].ends_with('/') {
+            depth += 1;
+        }
+        if depth > DEEPEST || attributes > ATTRIBUTES || namespaces > NAMESPACES {
+            return false;
+        }
+        rest = &rest[end..];
+    }
+    true
 }
 
 /// Goes through `n`, whose parent shows during `within`, and collects what is
@@ -163,13 +236,17 @@ fn walk(
     cues: &mut Vec<(Span, String)>,
 ) {
     let span = times(n, within, clock);
-    let look = style(n, look, styles, 0);
+    let look = style(n, look, styles, &mut { STYLES });
     if n.tag_name().name() == "p" {
         let mut parts = Vec::new();
         words(n, span, look, clock, styles, &mut parts);
+        // (In the order they first come in.)
         let mut own: Vec<(Span, String)> = Vec::new();
+        let mut places = HashMap::new();
         for (s, t) in parts {
-            match own.iter_mut().find(|o| o.0 == s) {
+            let times = (s.start.to_bits(), s.end.map(f64::to_bits));
+            let at = *places.entry(times).or_insert(own.len());
+            match own.get_mut(at) {
                 Some(o) => o.1.push_str(&t),
                 None => own.push((s, t)),
             }
@@ -207,7 +284,7 @@ fn words(
         } else if c.tag_name().name() == "br" {
             out.push((span, "\n".into()));
         } else if c.tag_name().name() == "span" {
-            let look = style(c, look, styles, 0);
+            let look = style(c, look, styles, &mut { STYLES });
             words(c, times(c, span, clock), look, clock, styles, out);
         }
     }
@@ -230,12 +307,14 @@ fn times(n: Node, within: Span, clock: &Clock) -> Span {
 }
 
 /// Its look: from the styles it names, then its own.
-fn style(n: Node, mut look: Look, styles: &HashMap<&str, Node>, depth: u32) -> Look {
-    if depth < 8 {
-        for id in attr(n, "style").unwrap_or("").split_whitespace() {
-            if let Some(s) = styles.get(id) {
-                look = style(*s, look, styles, depth + 1);
-            }
+fn style(n: Node, mut look: Look, styles: &HashMap<&str, Node>, left: &mut u32) -> Look {
+    for id in attr(n, "style").unwrap_or("").split_whitespace() {
+        if *left == 0 {
+            break;
+        }
+        *left -= 1;
+        if let Some(s) = styles.get(id) {
+            look = style(*s, look, styles, left);
         }
     }
     if let Some(s) = attr(n, "fontStyle") {
@@ -384,6 +463,41 @@ mod tests {
         let loops = r#"<tt><head><style id="a" style="b"/><style id="b" style="a"/></head>
             <body><p begin="0s" end="1s" style="a">x</p></body></tt>"#;
         assert!(to_srt(loops).unwrap().contains('x'));
+    }
+
+    #[test]
+    fn what_would_crash_or_hang() {
+        let deep = |n| {
+            let (open, close) = ("<span>".repeat(n), "</span>".repeat(n));
+            tt("", &format!(r#"<p begin="1s" end="2s">{open}x{close}</p>"#))
+        };
+        assert!(deep(100).unwrap().contains('x'));
+        assert!(deep(100_000).is_err());
+        // What only looks like elements counts for nothing.
+        let not_deep = format!(
+            r#"<!--{o}--><p begin="1s" end="2s" x="/>">{e}<![CDATA[{o}]]>y</p>"#,
+            o = "<p>".repeat(200),
+            e = "<br/>".repeat(200),
+        );
+        assert!(tt("", &not_deep).is_ok());
+        let many: String = (0..100_000).map(|i| format!(" a{i}='1'")).collect();
+        assert!(tt("", &format!("<p{many}/>")).is_err());
+        let many: String = (0..1000).map(|i| format!(" xmlns:a{i}='u'")).collect();
+        assert!(tt("", &format!("<p{many}/>")).is_err());
+        let pieces = "<![CDATA[a]]>".repeat(300_000);
+        assert!(tt("", &format!(r#"<p begin="1s" end="2s">{pieces}</p>"#)).is_err());
+        // Styles that name each other over and over.
+        let loops = format!(
+            r#"<tt><head><style id="a" style="{}"/></head>
+            <body><p begin="0s" end="1s" style="a">x</p></body></tt>"#,
+            "a ".repeat(40)
+        );
+        assert!(to_srt(&loops).unwrap().contains('x'));
+        // Very many words, each with its own time.
+        let words: String = (0..200_000)
+            .map(|i| format!(r#"<span begin="{i}s" end="{}s">x</span>"#, i + 1))
+            .collect();
+        assert!(tt("", &format!("<p>{words}</p>")).is_ok());
     }
 
     #[test]
