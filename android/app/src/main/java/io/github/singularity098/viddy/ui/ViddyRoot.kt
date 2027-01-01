@@ -27,6 +27,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -49,7 +50,7 @@ interface Host {
     /** "video", "download", "export" (this one) or "exports" (all from now on). */
     fun pickFolder(which: String)
 
-    /** "open", "subtitle" or "cookies". */
+    /** "subtitle" or "cookies". */
     fun pickFile(which: String)
     fun share(path: String)
     fun immersive(on: Boolean)
@@ -153,8 +154,9 @@ fun ViddyRoot(store: Store, host: Host) {
         ) {
             val full = open && wide && fullscreen
             var controls by remember { mutableStateOf(true) }
-            // (The panels and the dialogs show the bars of the system.)
-            val bare = open && panel == null && !address && !export && (full || !controls)
+            // (The panels and the dialogs show the bars of the system; not the
+            // panels over fullscreen, where nothing is to move for them.)
+            val bare = open && !address && !export && (full || panel == null && !controls)
             LaunchedEffect(bare) { host.immersive(bare) }
             BackHandler(enabled = panel == null) {
                 if (full) fullscreen = false else host.moveToBack()
@@ -162,7 +164,13 @@ fun ViddyRoot(store: Store, host: Host) {
 
             // The panels come nearly across a phone, a strip of the player
             // left beside them to tap or drag them away by.
-            val panelWidth = minOf(maxWidth - 36.dp, 460.dp)
+            // (Beside a camera they are that much wider.)
+            val insets = topInsets(full)
+            val beside = with(LocalDensity.current) {
+                val direction = LocalLayoutDirection.current
+                maxOf(insets.getLeft(this, direction), insets.getRight(this, direction)).toDp()
+            }
+            val panelWidth = minOf(maxWidth - 36.dp, 460.dp + beside)
             val widthPx = with(LocalDensity.current) { panelWidth.toPx() }
             fun letGo(velocity: Float) {
                 val to = pull.target(velocity)
@@ -215,10 +223,9 @@ fun ViddyRoot(store: Store, host: Host) {
                     drag = Modifier.pullPanels(pull, panel to widthPx, dragOpen, { widthPx }, done = ::letGo),
                 ) {
                     BrowserScreen(
-                        store, settings, now?.path, host.storageChanged,
+                        store, settings, now?.path, host.storageChanged, insets,
                         onClose = { panel = null },
                         onAddress = { address = true },
-                        onOpenFile = { host.pickFile("open") },
                         onExport = {
                             panel = null
                             export = true
@@ -235,7 +242,7 @@ fun ViddyRoot(store: Store, host: Host) {
                     drag = Modifier.pullPanels(pull, panel to widthPx, dragOpen, { widthPx }, done = ::letGo),
                 ) {
                     SettingsScreen(
-                        store, settings,
+                        store, settings, insets,
                         onClose = { panel = null },
                         onPickFolder = host::pickFolder,
                         onNetworkShare = { share = ShareRequest() },

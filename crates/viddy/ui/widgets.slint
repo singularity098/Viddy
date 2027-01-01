@@ -303,6 +303,8 @@ export component TextField inherits Rectangle {
     in-out property <string> text;
     in property <string> placeholder;
     in property <string> icon;
+    // Room left free at its start, for what is put there.
+    in property <length> lead;
     in property <bool> clearable: true;
     out property <bool> has-focus: input.has-focus;
     callback edited(string);
@@ -327,7 +329,7 @@ export component TextField inherits Rectangle {
         clicked => { input.focus(); }
     }
     HorizontalLayout {
-        padding-left: root.icon != "" ? 8px : 12px;
+        padding-left: root.lead > 0 ? root.lead : root.icon != "" ? 8px : 12px;
         padding-right: 6px;
         spacing: 6px;
         if root.icon != "": Icon {

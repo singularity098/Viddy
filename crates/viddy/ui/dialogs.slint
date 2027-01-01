@@ -133,7 +133,7 @@ component FolderButton inherits HorizontalLayout {
 export component AddressDialog inherits Modal {
     heading: "Open an address";
     takes-focus: false;
-    icon: Icons.globe-line;
+    icon: Icons.link-line;
     card-width: 720px;
     card-height: Address.found ? (Address.entries.length > 0 ? 620px : 566px) : 370px;
     close => { Address.cancel(); }
@@ -144,7 +144,7 @@ export component AddressDialog inherits Modal {
         field := TextField {
             height: 44px;
             horizontal-stretch: 1;
-            icon: Icons.globe-line;
+            icon: Icons.link-line;
             placeholder: "https://…  a page with a video, a playlist, a stream";
             text <=> Address.url;
             init => { self.focus-input(); self.select-all(); }

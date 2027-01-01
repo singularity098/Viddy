@@ -31,6 +31,15 @@ pub enum Upscaler {
 }
 
 impl Upscaler {
+    /// As they are chosen from: versions of the same one together, and what
+    /// asks the least of the GPU first.
+    pub const FAMILIES: [&'static [Upscaler]; 5] = [
+        &[Upscaler::Off],
+        &[Upscaler::Fsr1],
+        &[Upscaler::Nnedi3, Upscaler::Nnedi3Hq],
+        &[Upscaler::ArtCnn, Upscaler::ArtCnnHq],
+        &[Upscaler::EsrganDrawn, Upscaler::EsrganFilm],
+    ];
     /// What asks the least of the GPU first.
     pub const ALL: [Upscaler; 8] = [
         Upscaler::Off,
@@ -44,6 +53,49 @@ impl Upscaler {
     ];
     /// The shaders work where the video is shown this much larger than it is.
     pub const WORKS_FROM: f64 = 1.05;
+    /// Which of the `FAMILIES` it is in, and which version there.
+    pub fn place(self) -> (usize, usize) {
+        Self::FAMILIES
+            .iter()
+            .enumerate()
+            .find_map(|(f, all)| Some((f, all.iter().position(|u| *u == self)?)))
+            .unwrap_or_default()
+    }
+    /// A family chosen: its usual version, unless one of it is on already.
+    pub fn pick(self, family: usize) -> Upscaler {
+        match Self::FAMILIES.get(family) {
+            Some(all) if !all.contains(&self) => match all[0] {
+                // (Most videos are filmed.)
+                Upscaler::EsrganDrawn => Upscaler::EsrganFilm,
+                u => u,
+            },
+            _ => self,
+        }
+    }
+    /// Another version of the same.
+    pub fn pick_version(self, version: usize) -> Upscaler {
+        let all = Self::FAMILIES[self.place().0];
+        *all.get(version).unwrap_or(&self)
+    }
+    /// What all its versions are called.
+    pub fn family(self) -> &'static str {
+        match self {
+            Upscaler::Nnedi3Hq => "NNEDI3",
+            Upscaler::ArtCnnHq => "ArtCNN",
+            Upscaler::EsrganFilm | Upscaler::EsrganDrawn => "Real-ESRGAN",
+            u => u.label(),
+        }
+    }
+    /// Its name among them.
+    pub fn version(self) -> &'static str {
+        match self {
+            Upscaler::Nnedi3 | Upscaler::ArtCnn => "Standard",
+            Upscaler::Nnedi3Hq | Upscaler::ArtCnnHq => "HQ",
+            Upscaler::EsrganFilm => "Film",
+            Upscaler::EsrganDrawn => "Drawn",
+            _ => "",
+        }
+    }
     pub fn label(self) -> &'static str {
         match self {
             Upscaler::Off => "Off",
@@ -391,7 +443,7 @@ impl Default for Enhancements {
             night: 0.0,
             dialogue: 0.0,
             eq: [0.0; 10],
-            eq_on: true,
+            eq_on: false,
             brightness: 0.0,
             contrast: 0.0,
             saturation: 0.0,
@@ -1651,6 +1703,21 @@ mod tests {
     }
 
     #[test]
+    fn upscalers_by_family() {
+        for u in Upscaler::ALL {
+            let (family, version) = u.place();
+            assert_eq!(Upscaler::FAMILIES[family][version], u);
+            assert_eq!(Upscaler::Off.pick(family).pick_version(version), u);
+            // (Its family chosen again, the version stays.)
+            assert_eq!(u.pick(family), u);
+            assert_eq!(
+                u.version().is_empty(),
+                Upscaler::FAMILIES[family].len() == 1
+            );
+        }
+    }
+
+    #[test]
     fn esrgan_draws_twice_the_size() {
         let mut e = Enhancements {
             upscaler: Upscaler::EsrganDrawn,
@@ -1873,8 +1940,11 @@ mod tests {
 
     #[test]
     fn an_equalizer_that_is_off_is_not_heard() {
+        // (As it is at first.)
         let mut e = Enhancements::default();
         e.set("eq-0", 6.0);
+        assert!(!e.effects_on());
+        e.eq_on = true;
         assert!(e.effects_on() && e.sound_filters(2).contains("equalizer"));
         e.eq_on = false;
         assert!(!e.effects_on() && e.effects().is_empty());
@@ -1886,6 +1956,7 @@ mod tests {
     fn sound_filters_as_chosen() {
         let mut e = Enhancements::default();
         assert_eq!(e.sound_filters(2), "");
+        e.eq_on = true;
         e.set("eq-9", -3.0);
         assert_eq!(e.sound_filters(2), "equalizer=f=16000:t=o:w=1:g=-3");
         e.dialogue = 50.0;

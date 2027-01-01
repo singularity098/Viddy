@@ -3,9 +3,9 @@
 // Layout: a slim title bar on top (gone in fullscreen), the video in the
 // middle, the bottom bar with the transport. The file browser slides in
 // from the left edge and the settings from the right: rest the mouse on the
-// edge, or tap the edge's tab. A panel brought in by hovering goes again
-// when the mouse leaves it, unless something in it was used; then it stays
-// until a click outside it or its close button.
+// edge, tap the edge's tab, or use the title bar's buttons, which close them
+// again too. A panel brought in by hovering goes again when the mouse leaves
+// it, unless something in it was used; then it stays until a click outside it.
 //
 // In fullscreen the video has the whole screen; the bar lies over it and
 // goes when the mouse rests.
@@ -109,8 +109,11 @@ component TopBar inherits Rectangle {
     callback minimize;
     callback close-window;
     callback toggle-fullscreen;
-    callback open-settings;
-    callback open-browser;
+    // The sidebars are open: their buttons close them.
+    in property <bool> browser-open;
+    in property <bool> settings-open;
+    callback toggle-settings;
+    callback toggle-browser;
     background: #00000066;
     Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
     // Dragging the bar's empty parts moves the window; double-clicking
@@ -140,18 +143,11 @@ component TopBar inherits Rectangle {
         IconButton {
             y: (parent.height - self.height) / 2;
             size: 34px;
-            icon: Icons.menu-line;
-            tip: "File browser";
-            clicked => { root.open-browser(); }
-        }
-        open-button := IconButton {
-            y: (parent.height - self.height) / 2;
-            size: 34px;
-            icon-size: 18px;
-            icon: Icons.open-line;
+            icon: root.browser-open ? Icons.panel-close-line : Icons.panel-line;
+            icon-solid: Icons.panel-solid;
             weight: 1.6;
-            tip: "Open…";
-            clicked => { open-menu.show(); }
+            tip: root.browser-open ? "Close the file browser (B)" : "File browser (B)";
+            clicked => { root.toggle-browser(); }
         }
         Image {
             y: (parent.height - self.height) / 2;
@@ -177,7 +173,7 @@ component TopBar inherits Rectangle {
             horizontal-stretch: 1;
             overflow: elide;
         }
-        IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: Icons.gear-line; weight: 1.7; tip: "Settings"; clicked => { root.open-settings(); } }
+        IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: Icons.gear-line; weight: 1.7; tip: root.settings-open ? "Close the settings" : "Settings (Ctrl+,)"; clicked => { root.toggle-settings(); } }
         IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: root.fullscreen ? Icons.fullscreen-exit-line : Icons.fullscreen-line; tip: root.fullscreen ? "Leave fullscreen (F11)" : "Fullscreen (F11)"; clicked => { root.toggle-fullscreen(); } }
         if !root.fullscreen: IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: Icons.minimize-line; tip: "Minimise"; clicked => { root.minimize(); } }
         if !root.fullscreen: IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 18px; icon: root.maximized ? Icons.restore-line : Icons.maximize-line; weight: 1.6; tip: root.maximized ? "Restore" : "Maximise"; clicked => { root.toggle-maximize(); } }
@@ -192,25 +188,6 @@ component TopBar inherits Rectangle {
         height: parent.height;
         enabled: root.maximized || root.fullscreen;
         clicked => { root.close-window(); }
-    }
-    open-menu := PopupWindow {
-        x: 44px;
-        y: root.height + 2px;
-        width: 250px;
-        Rectangle {
-            background: Theme.popup;
-            border-radius: 10px;
-            border-width: 1px;
-            border-color: Theme.border-strong;
-            drop-shadow-blur: 16px;
-            drop-shadow-color: #000000a0;
-            VerticalLayout {
-                padding: 6px;
-                MenuItem { text: "Open a file…  (Ctrl+O)"; clicked => { open-menu.close(); Now.open-file(); } }
-                MenuItem { text: "Open an address…  (Ctrl+U)"; clicked => { open-menu.close(); Now.open-address(); } }
-                MenuItem { text: "Open a disc…  (Ctrl+D)"; clicked => { open-menu.close(); Discs.open-disc(); } }
-            }
-        }
     }
 }
 
@@ -294,8 +271,9 @@ export component MainWindow inherits Window {
     property <bool> left-resizing;
     property <length> left-width: max(260px, min(root.browser-width, root.width * 0.9));
     property <length> right-width: min(580px, root.width * 0.92);
-    property <length> side-top: root.top-inset;
-    property <length> side-height: root.mid-height;
+    // (Below the title bar over a fullscreen window, while that stays.)
+    property <length> side-top: root.top-pos > 0 && !root.top-by-hover ? root.top-bar-height : root.top-inset;
+    property <length> side-height: root.height - root.side-top - root.bottom-height;
 
     // In fullscreen the bar goes when the mouse has rested on a video that
     // plays.
@@ -340,12 +318,18 @@ export component MainWindow inherits Window {
     public function close-left() { root.left-pos = 0; root.left-by-hover = false; keys.focus(); }
     public function open-right() { root.right-pos = 1; root.left-pos = 0; root.left-by-hover = false; root.right-by-hover = false; keys.focus(); }
     public function close-right() { root.right-pos = 0; root.right-by-hover = false; keys.focus(); }
+    public function toggle-left() { if root.left-pos > 0 { root.close-left(); } else { root.open-left(); } }
+    public function toggle-right() { if root.right-pos > 0 { root.close-right(); } else { root.open-right(); } }
     public function focus-main() { keys.focus(); }
     public function show-top() { root.top-pos = 1; root.top-by-hover = false; }
     public function hide-top() { root.top-pos = 0; root.top-by-hover = false; }
 
-    function over-left(x: length, y: length) -> bool { x < root.left-width && y >= root.top-inset && y < root.top-inset + root.mid-height }
-    function over-right(x: length, y: length) -> bool { x >= root.width - root.right-width && y >= root.top-inset && y < root.top-inset + root.mid-height }
+    function over-left(x: length, y: length) -> bool { x < root.left-width && y >= root.side-top && y < root.side-top + root.side-height }
+    // Over the title bar's button for it: one that came by hovering is not to
+    // go on the way there, or the click would only bring it back.
+    function over-browser-button(x: length, y: length) -> bool { y < root.top-bar-height && x < 54px }
+    function over-settings-button(x: length, y: length) -> bool { y < root.top-bar-height && x > root.width - (root.docked ? 204px : 128px) && x < root.width - (root.docked ? 150px : 74px) }
+    function over-right(x: length, y: length) -> bool { x >= root.width - root.right-width && y >= root.side-top && y < root.side-top + root.side-height }
 
     // Every pointer move and press, seen before any element (from Rust).
     public function pointer-moved(x: length, y: length) {
@@ -357,8 +341,8 @@ export component MainWindow inherits Window {
             root.awake();
         }
         if root.top-by-hover && root.top-pos > 0 && y > root.top-bar-height + 6px { root.hide-top(); }
-        if root.left-by-hover && root.left-pos > 0 && !root.left-dragging && !root.left-resizing && !root.over-left(x, y) { root.close-left(); }
-        if root.right-by-hover && root.right-pos > 0 && !root.right-dragging && !root.over-right(x, y) { root.close-right(); }
+        if root.left-by-hover && root.left-pos > 0 && !root.left-dragging && !root.left-resizing && !root.over-left(x, y) && !root.over-browser-button(x, y) { root.close-left(); }
+        if root.right-by-hover && root.right-pos > 0 && !root.right-dragging && !root.over-right(x, y) && !root.over-settings-button(x, y) { root.close-right(); }
     }
     public function pointer-left() {
         root.pointer-x = -1px;
@@ -371,7 +355,8 @@ export component MainWindow inherits Window {
         root.menu-up = false;
         root.awake();
         if root.top-pos > 0 {
-            if y < root.top-bar-height { root.top-by-hover = false; } else if !root.top-by-hover { root.hide-top(); }
+            // (While a sidebar is open it stays: its button closes that again.)
+            if y < root.top-bar-height { root.top-by-hover = false; } else if !root.top-by-hover && root.left-pos == 0 && root.right-pos == 0 { root.hide-top(); }
         }
         if root.left-by-hover && root.over-left(x, y) { root.left-by-hover = false; }
         if root.right-by-hover && root.over-right(x, y) { root.right-by-hover = false; }
@@ -389,7 +374,7 @@ export component MainWindow inherits Window {
             if e.text == "d" || e.text == "D" { Discs.open-disc(); return accept; }
             if e.text == "e" || e.text == "E" { Now.export(); return accept; }
             if e.text == "f" || e.text == "F" { root.open-left(); browser-panel.focus-search(); return accept; }
-            if e.text == "," { root.open-right(); return accept; }
+            if e.text == "," { root.toggle-right(); return accept; }
             if e.text == "q" || e.text == "Q" { root.close-window(); return accept; }
             return reject;
         }
@@ -456,7 +441,7 @@ export component MainWindow inherits Window {
         if e.text == ">" { Now.set-speed(Now.speed + 0.25); return accept; }
         if e.text == "{" { Now.set-pitch(Now.pitch - 1); return accept; }
         if e.text == "}" { Now.set-pitch(Now.pitch + 1); return accept; }
-        if e.text == "b" || e.text == Key.Tab { root.open-left(); return accept; }
+        if e.text == "b" || e.text == Key.Tab { root.toggle-left(); return accept; }
         return reject;
     }
     keys := FocusScope {
@@ -546,8 +531,10 @@ export component MainWindow inherits Window {
         minimize => { root.minimize-window(); }
         close-window => { root.close-window(); }
         toggle-fullscreen => { root.toggle-fullscreen(); }
-        open-settings => { root.open-right(); }
-        open-browser => { root.open-left(); }
+        browser-open: root.left-pos > 0;
+        settings-open: root.right-pos > 0;
+        toggle-settings => { root.toggle-right(); }
+        toggle-browser => { root.toggle-left(); }
     }
 
     if Info.shown && Now.open: InfoPopup {
@@ -711,8 +698,10 @@ export component MainWindow inherits Window {
         subtitle: Now.open ? Now.title : "";
         toggle-fullscreen => { root.toggle-fullscreen(); }
         close-window => { root.close-window(); }
-        open-settings => { root.hide-top(); root.open-right(); }
-        open-browser => { root.hide-top(); root.open-left(); }
+        browser-open: root.left-pos > 0;
+        settings-open: root.right-pos > 0;
+        toggle-settings => { root.toggle-right(); }
+        toggle-browser => { root.toggle-left(); }
     }
 
     // ---------------------------------------------------------- the toast

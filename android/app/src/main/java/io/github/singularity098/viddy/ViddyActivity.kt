@@ -106,7 +106,6 @@ class ViddyActivity : ComponentActivity(), Host {
         picking = null
         if (uri == null) return@registerForActivityResult
         when (which) {
-            "open" -> open(uri, outside = false)
             "subtitle", "cookies" -> lifecycleScope.launch {
                 // Copied: it may be in the cloud, and is read by path.
                 val copy = withContext(Dispatchers.IO) { copyOf(uri, which) }
@@ -373,7 +372,7 @@ class ViddyActivity : ComponentActivity(), Host {
         elsewhere = true
         try {
             // (Subtitles and cookies have no types Android knows.)
-            pickFile.launch(if (which == "open") arrayOf("video/*", "audio/*", "application/*") else arrayOf("*/*"))
+            pickFile.launch(arrayOf("*/*"))
         } catch (e: Exception) {
             picking = null
             toast("This device has no file picker")

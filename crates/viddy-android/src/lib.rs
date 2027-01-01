@@ -137,6 +137,8 @@ pub struct OptionRow {
     pub label: String,
     pub detail: String,
     pub enabled: bool,
+    /// The names of its versions, if there are several.
+    pub versions: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -147,6 +149,7 @@ pub struct EnhanceState {
     pub sliders: Vec<Slider>,
     pub upscalers: Vec<OptionRow>,
     pub upscaler: u32,
+    pub upscaler_version: u32,
     /// Some effect, the motion, the upscaling: on.
     pub effects_on: bool,
     pub motion_on: bool,
@@ -924,6 +927,9 @@ impl Engine {
     pub fn pick_upscaler(&self, i: u32) {
         self.with(|s| s.pick_upscaler(i as usize));
     }
+    pub fn pick_upscaler_version(&self, i: u32) {
+        self.with(|s| s.pick_upscaler_version(i as usize));
+    }
     pub fn pick_interpolation(&self, i: u32) {
         self.with(|s| s.enhance(|e| e.interpolation = Interpolation::ALL[i as usize]));
     }
@@ -1469,9 +1475,11 @@ impl Inner {
                     label: c.label.into(),
                     detail: c.detail,
                     enabled: c.enabled,
+                    versions: c.versions.into_iter().map(Into::into).collect(),
                 })
                 .collect()
         };
+        let (upscaler, version) = e.upscaler.place();
         EnhanceState {
             enabled: e.enabled,
             eq_on: e.eq_on,
@@ -1488,7 +1496,8 @@ impl Inner {
                 })
                 .collect(),
             upscalers: options(s.upscalers()),
-            upscaler: e.upscaler as u32,
+            upscaler: upscaler as u32,
+            upscaler_version: version as u32,
             effects_on: e.enabled && e.effects_on(),
             motion_on: e.enabled && e.interpolation != Interpolation::Off,
             upscale_on: e.enabled && e.upscaler != Upscaler::Off,
@@ -1497,6 +1506,7 @@ impl Inner {
                     label: c.label().into(),
                     detail: c.detail().into(),
                     enabled: true,
+                    versions: Vec::new(),
                 })
                 .to_vec(),
             tone_curve: e.tone_curve as u32,

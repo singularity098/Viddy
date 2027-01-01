@@ -55,7 +55,11 @@ mpv, FFmpeg and yt-dlp are inside the other two.
   Decoding is done by the graphics card where it can (VA-API and NVDEC,
   MediaCodec). Not Bink 2 (.bk2) or Flash animations (.swf), which FFmpeg
   can't play.
-- **File browser** from the left edge: your folders, a filter, and a search.
+- **File browser** from the left edge: back, forward, up, refresh, home, and an
+  eye that shows every file; your folders; the path; and one box that searches
+  or filters: its two icons say which, and take what is typed along. An empty
+  box searches again once you leave it. The button that opens the browser
+  closes it too, as the gear does the settings.
   A tap on a folder in the path goes there, and one beside them turns the path
   into text to edit, with suggestions to finish it (on the desktop Tab takes
   one, and the arrows pick another). The search looks through the whole video folder you are
@@ -71,7 +75,9 @@ mpv, FFmpeg and yt-dlp are inside the other two.
     card.
   - *Resolution upscaling*: AMD's FSR 1, which is no neural network but very
     quick, or the networks NNEDI3, ArtCNN and Real-ESRGAN.
-  - Each of those lists starts with what asks the least of the computer.
+  - Each of those lists starts with what asks the least of the computer. An
+    upscaler that comes in several versions is one entry, with the versions
+    below it once it is picked.
   - What makes the picture larger or smoother is told beside its size and
     frame rate: "1920×1080 ArtCNN · 30→60 fps RIFE · H.264"; and below
     that, whether the graphics card or the processor does it: "Upscaling on the
@@ -89,7 +95,8 @@ mpv, FFmpeg and yt-dlp are inside the other two.
     these are for watching only.
   - *Sound*: night mode (quiet parts louder, loud ones held back), dialogue
     boost, removal of hiss, and a ten-band equalizer: ten upright bars, low to
-    high, with a switch of its own that leaves where they stand. A double click
+    high, with a switch of its own (off to begin with) that leaves where they
+    stand. A double click
     (a double tap) sets a bar back to 0.
   - All of these, and motion and upscaling, are off again each time Viddy
     starts; one switch turns them off and on together.
@@ -132,14 +139,17 @@ mpv, FFmpeg and yt-dlp are inside the other two.
 - **The timeline** runs along the top edge of the controls, from side to side:
   click or drag anywhere on it.
 - **Frame by frame**, forwards and backwards.
-- **Online videos** (*Open an address*): shows the formats, sound tracks and
+- **Online videos** (*Open an address*, the link above the file browser): shows the formats, sound tracks and
   subtitles at an address; then either streams one, with every enhancement and
   nothing written to disk, or saves it.
 - **Export**: re-encodes the video as it looks and sounds now, with the
   enhancements or without, or only changes the container (MKV to MP4, say)
   without re-encoding. All of it, or from A to B. The size it will come out at
   is estimated for the settings chosen, by encoding short samples. It goes
-  beside the video, or into the folder set for exports in Settings.
+  beside the video, or into the folder set for exports in Settings. On the
+  desktop it is Ctrl+E, or in the menu of a right click on the video or on a
+  file in the browser; on Android behind the button with three dots, or a long
+  press on a file.
 - **Start at full volume**: in Settings; otherwise the volume is as you left it.
 - **Close at the end** of the video: in Settings, or `viddy --close-at-end`;
   always, or only if the video was opened from outside Viddy (a file manager,
@@ -191,7 +201,7 @@ shortcuts*. Most are mpv's.
 
 | Files and window | |
 | --- | --- |
-| B, Ctrl+F | file browser, its filter |
+| B or Tab, Ctrl+F | file browser (again to close), its search |
 | Ctrl+O, Ctrl+U, Ctrl+D | open a file, an address, a disc |
 | Shift+D | the videos on the disc, and its menu |
 | arrows, Enter, or the mouse | in a disc's own menu |
@@ -200,7 +210,7 @@ shortcuts*. Most are mpv's.
 | Shift+T | keep the window on top (on native Wayland only the desktop's own window menu can) |
 | A | speed and pitch, repeat |
 | Ctrl with + − 0 | larger, smaller, usual text and controls |
-| Ctrl+, | settings |
+| Ctrl+, | settings (again to close) |
 | Q | quit |
 
 The wheel over a slider moves it.
@@ -222,7 +232,7 @@ fullscreen; swipe from the sides for the browser and the settings.
 Leave Viddy while a video plays, and it goes on in a small window
 (picture-in-picture); close that, and it pauses.
 The button with three dots has the information about the video, saving a
-picture, filling the screen, hiding the subtitles, and the chapters.
+picture, exporting, filling the screen, hiding the subtitles, and the chapters.
 With a mouse, its pointer goes from a playing video once it has rested a second.
 
 ## Online videos
@@ -251,7 +261,7 @@ Save only what you have the right to.
 
 ## Discs
 
-On the desktop, *Open a disc* plays the DVD or Blu-ray in the drive (or asks
+On the desktop, *Open a disc* (Ctrl+D, or a right click on the video) plays the DVD or Blu-ray in the drive (or asks
 for an image, if there is none). Images and copied folders (with `VIDEO_TS` or
 `BDMV` in them) also open from the file browser. The longest video starts; the
 button with the disc lists the others, and the disc's own menu.
@@ -342,7 +352,7 @@ folder has a network icon on its button in the file browser and in Settings.
   `gvfs-smb`/`gvfs-backends` (GNOME). A share asking for a login that isn't
   saved yet: open it in the file manager once. `viddy smb://server/share/a.mkv`
   works too.
-- **Android**: *Add a network share* in the browser or in Settings, with a user
+- **Android**: *Add a network share* in Settings, with a user
   name and a password (or none, for a share open to everyone). Android mounts no
   shares for apps, so Viddy speaks SMB 2 and 3 itself. The password is
   encrypted with a key that the Android Keystore holds and never gives out, in
@@ -374,6 +384,8 @@ The desktop and Android versions do the same, except:
 | Filling the screen | in steps | on or off; two fingers do what is between | |
 | Dragging the video, the wheel on sliders | moves the window; moves the slider | – | no windows and no wheel there; a tap shows the controls |
 | Discs | yes | no | phones have no disc drives |
+| A button to open a file from anywhere | above the file browser | no | Android's own file picker is poor; the browser reaches the same files |
+| The button that closes the file browser | the one that opened it, in the title bar | one of its own, at the same place | the browser covers the title bar of a phone |
 | Exporting Dolby Vision profile 5 | with Vulkan | no | the FFmpeg there can't convert its colours |
 | A light version | yes | no | Android has no mpv, FFmpeg or yt-dlp of its own, and apps can't use each other's |
 | Icons for file types | yes | no | an Android app can only offer to open files, not give them icons |

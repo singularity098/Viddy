@@ -14,12 +14,15 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -34,6 +37,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -53,7 +57,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -91,9 +95,10 @@ fun BrowserScreen(
     settings: SettingsState?,
     playing: String?,
     storageChanged: Int,
+    /** As the player's. */
+    insets: WindowInsets,
     onClose: () -> Unit,
     onAddress: () -> Unit,
-    onOpenFile: () -> Unit,
     onExport: () -> Unit,
     onShare: (String) -> Unit,
     onNetworkShare: (ShareRequest) -> Unit,
@@ -107,21 +112,25 @@ fun BrowserScreen(
     var path by rememberSaveable { mutableStateOf(playing?.substringBeforeLast('/') ?: local) }
     // Folders opened since: Back goes through them, then closes the browser.
     var trail by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    // Those gone back from, the next one last.
+    var ahead by rememberSaveable { mutableStateOf(emptyList<String>()) }
     // (Brought back after the system ended Viddy: not to a share by itself.)
     remember {
         (store.engine?.asleep(path) == true).also {
             if (it) {
                 path = local
                 trail = emptyList()
+                ahead = emptyList()
             }
         }
     }
     var folder by remember { mutableStateOf<Folder?>(null) }
     // A network share that is slow to answer.
     var waiting by remember { mutableStateOf(false) }
-    // Narrows what is listed.
+    // The one box does either: searches below this folder, or narrows what
+    // is listed.
+    var filtering by rememberSaveable { mutableStateOf(false) }
     var text by rememberSaveable { mutableStateOf("") }
-    // What the search is for, and what it has found.
     var words by rememberSaveable { mutableStateOf("") }
     var found by remember { mutableStateOf<List<FileRow>?>(null) }
     var searching by remember { mutableStateOf(false) }
@@ -152,6 +161,7 @@ fun BrowserScreen(
         refreshing = false
         if (other) {
             text = ""
+            filtering = false
             val at = folder?.files?.indexOfFirst { it.path == playing } ?: -1
             list.scrollToItem((at - 2).coerceAtLeast(0))
         }
@@ -174,9 +184,32 @@ fun BrowserScreen(
             return
         }
         trail = trail + path
+        ahead = emptyList()
         path = to
         words = ""
         focus.clearFocus()
+    }
+    fun back() {
+        ahead = ahead + path
+        path = trail.last()
+        trail = trail.dropLast(1)
+        words = ""
+        focus.clearFocus()
+    }
+    fun forward() {
+        trail = trail + path
+        path = ahead.last()
+        ahead = ahead.dropLast(1)
+        words = ""
+        focus.clearFocus()
+    }
+    // What is typed goes along to the other, at once.
+    fun mode(filter: Boolean) {
+        if (filter == filtering) return
+        val typed = text + words
+        filtering = filter
+        text = if (filter) typed else ""
+        words = if (filter) "" else typed
     }
     val opened by store.shareOpened.collectAsStateWithLifecycle()
     LaunchedEffect(opened) {
@@ -191,30 +224,42 @@ fun BrowserScreen(
                 text = ""
                 words = ""
             }
-            trail.isNotEmpty() -> {
-                words = ""
-                path = trail.last()
-                trail = trail.dropLast(1)
-            }
+            trail.isNotEmpty() -> back()
             else -> onClose()
         }
     }
 
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).statusBarsPadding()) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.surface)
+            .windowInsetsPadding(insets.only(WindowInsetsSides.Top + WindowInsetsSides.Start)),
+    ) {
         Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { folder?.parent?.let(::go) }, enabled = folder?.parent != null) {
-                Icon(ViddyIcons.Up, "The folder above")
-            }
-            IconButton(onClick = { go(home) }, enabled = path != home) { Icon(ViddyIcons.Home, "Home") }
+            // (Where the player's button is, which opened this.)
+            IconButton(onClick = onClose) { Icon(ViddyIcons.PanelClose, "Close the file browser") }
             Text(
                 folder?.name.orEmpty(),
                 Modifier.weight(1f),
                 style = MaterialTheme.typography.titleMedium,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
-            IconButton(onClick = { onNetworkShare(ShareRequest()) }) { Icon(ViddyIcons.Network, "Add a network share") }
-            IconButton(onClick = onOpenFile) { Icon(ViddyIcons.Open, "Open a file from anywhere") }
-            IconButton(onClick = onAddress) { Icon(ViddyIcons.Globe, "Open an address") }
+            IconButton(onClick = onAddress) { Icon(ViddyIcons.Link, "Open an address") }
+        }
+        Row(Modifier.padding(horizontal = 4.dp)) {
+            IconButton(onClick = ::back, enabled = trail.isNotEmpty()) { Icon(ViddyIcons.Back, "Back") }
+            IconButton(onClick = ::forward, enabled = ahead.isNotEmpty()) { Icon(ViddyIcons.Forward, "Forward") }
+            IconButton(onClick = { folder?.parent?.let(::go) }, enabled = folder?.parent != null) {
+                Icon(ViddyIcons.Up, "The folder above")
+            }
+            IconButton(onClick = {
+                refreshing = true
+                again++
+            }) { Icon(ViddyIcons.Refresh, "Refresh") }
+            IconButton(onClick = { go(home) }, enabled = path != home) { Icon(ViddyIcons.Home, "Home") }
+            IconToggleButton(settings.showAll, { on -> store.send { setFlag("show-all", on) } }) {
+                Icon(ViddyIcons.Eye, "Show every file, not only folders, video and music")
+            }
         }
         if (settings.videoDirs.size > 1) {
             // Local folders, then network shares on a line of their own.
@@ -249,8 +294,11 @@ fun BrowserScreen(
         val place = settings.videoDirs
             .filter { path == it.path || path.startsWith(it.path.trimEnd('/') + "/") }
             .maxByOrNull { it.path.length }
-        SearchBox(text, "Filter", ViddyIcons.Filter) { text = it }
-        SearchBox(words, "Search ${place?.label ?: "below this folder"}", ViddyIcons.Search) { words = it }
+        SearchBox(
+            if (filtering) text else words,
+            if (filtering) "Filter this folder" else "Search ${place?.label ?: "below this folder"}",
+            filtering, ::mode,
+        ) { if (filtering) text = it else words = it }
         if (waiting && !refreshing) LinearProgressIndicator(Modifier.fillMaxWidth())
         // (Not the last folder's files while a share is asked for this one's.)
         val folder = folder?.takeIf { it.path == path }
@@ -349,17 +397,42 @@ fun BrowserScreen(
     }
 }
 
-/** A one-line box to filter or search by, with a button that empties it. */
+/**
+ * A one-line box to search or filter by, with a button that empties it. Its two
+ * icons say which, and turn it to the other. Left empty, it is for searching.
+ */
 @Composable
-private fun SearchBox(value: String, hint: String, icon: ImageVector, onChange: (String) -> Unit) {
+private fun SearchBox(value: String, hint: String, filtering: Boolean, onMode: (Boolean) -> Unit, onChange: (String) -> Unit) {
     val focus = LocalFocusManager.current
+    val here = remember { FocusRequester() }
+    var focused by remember { mutableStateOf(false) }
     OutlinedTextField(
         value,
         onChange,
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 2.dp)
+            .focusRequester(here)
+            .onFocusChanged {
+                if (focused && !it.isFocused && value.isEmpty()) onMode(false)
+                focused = it.isFocused
+            },
         singleLine = true,
         placeholder = { Text(hint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        leadingIcon = { Icon(icon, null) },
+        leadingIcon = {
+            Row(Modifier.padding(start = 4.dp)) {
+                listOf(false to ViddyIcons.Search, true to ViddyIcons.Filter).forEach { (filter, icon) ->
+                    IconToggleButton(
+                        filtering == filter,
+                        {
+                            onMode(filter)
+                            here.requestFocus()
+                        },
+                        Modifier.size(40.dp),
+                    ) { Icon(icon, if (filter) "Filter this folder" else "Search the folders below", Modifier.size(22.dp)) }
+                }
+            }
+        },
         trailingIcon = if (value.isNotEmpty()) {
             { IconButton(onClick = { onChange("") }) { Icon(ViddyIcons.Close, "Clear") } }
         } else null,

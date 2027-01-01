@@ -395,7 +395,19 @@ fun UpscaleSheet(store: Store, onClose: () -> Unit) {
         Title("Upscaling")
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
             e.upscalers.forEachIndexed { i, m ->
-                Choice(m.label, m.detail, e.upscaler.toInt() == i, m.enabled) { store.send { pickUpscaler(i.toUInt()) } }
+                val picked = e.upscaler.toInt() == i
+                Choice(m.label, m.detail, picked, m.enabled) { store.send { pickUpscaler(i.toUInt()) } }
+                // (Versions of the same one are chosen below it, once it is picked.)
+                if (picked && m.versions.size > 1) {
+                    Row(Modifier.padding(start = 60.dp, end = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        m.versions.forEachIndexed { v, name ->
+                            FilterChip(
+                                v == e.upscalerVersion.toInt(), { store.send { pickUpscalerVersion(v.toUInt()) } },
+                                { Text(name) }, enabled = m.enabled,
+                            )
+                        }
+                    }
+                }
             }
             if (e.upscaleStatus.isNotEmpty()) Note(e.upscaleStatus)
             if (e.upscaleOn) Note(HARD_WORK)
@@ -506,15 +518,20 @@ fun SpeedSheet(store: Store, now: NowState?, onClose: () -> Unit) {
 private val Deinterlacing = listOf("Auto", "On", "Off")
 
 /** What is asked for now and then: about the video, and how it is shown. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-fun MoreSheet(store: Store, now: NowState?, onInfo: () -> Unit, onPicture: () -> Unit, onClose: () -> Unit) {
+fun MoreSheet(store: Store, now: NowState?, onInfo: () -> Unit, onPicture: () -> Unit, onExport: () -> Unit, onClose: () -> Unit) {
     val video = now?.hasVideo == true
     LowSheet(onClose) {
         Title("More")
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
-            Row(Modifier.padding(horizontal = 20.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            androidx.compose.foundation.layout.FlowRow(
+                Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 OutlinedButton(onClick = onInfo) { Text("Information") }
                 OutlinedButton(onClick = onPicture, enabled = video) { Text("Save a picture") }
+                OutlinedButton(onClick = onExport) { Text("Export…") }
             }
             if (video) {
                 SectionTitle("Shown")

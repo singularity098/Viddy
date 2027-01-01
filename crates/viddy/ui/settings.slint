@@ -97,11 +97,6 @@ export component SettingsPanel inherits Rectangle {
         spacing: 8px;
         HorizontalLayout {
             spacing: 8px;
-            IconButton {
-                icon: Icons.chevron-right;
-                tip: "Close settings (Esc)";
-                clicked => { root.close(); }
-            }
             Icon {
                 y: (parent.height - self.height) / 2;
                 width: 22px;

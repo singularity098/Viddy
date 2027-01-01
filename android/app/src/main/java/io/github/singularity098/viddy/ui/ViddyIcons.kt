@@ -13,10 +13,13 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.unit.dp
 
-private fun icon(name: String, line: String = "", solid: String = "", weight: Float = 2f): ImageVector =
+/** How much of a shaded part is drawn. */
+private const val SHADED = 0.3f
+
+private fun icon(name: String, line: String = "", solid: String = "", weight: Float = 2f, solidAlpha: Float = 1f): ImageVector =
     ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
         if (solid.isNotEmpty()) {
-            addPath(addPathNodes(solid), fill = SolidColor(Color.Black), pathFillType = PathFillType.EvenOdd)
+            addPath(addPathNodes(solid), fill = SolidColor(Color.Black), fillAlpha = solidAlpha, pathFillType = PathFillType.EvenOdd)
         }
         if (line.isNotEmpty()) {
             addPath(
@@ -87,10 +90,11 @@ object ViddyIcons {
             line = "M 7 3 L 17 3 A 4 4 0 0 1 21 7 L 21 17 A 4 4 0 0 1 17 21 L 7 21 A 4 4 0 0 1 3 17 L 3 7 A 4 4 0 0 1 7 3 Z M 7.5 11 L 12 6.5 L 16.5 11 M 7.5 16.5 L 12 12 L 16.5 16.5",
         )
     }
-    val Enhance: ImageVector by lazy {
+    val Adjust: ImageVector by lazy {
         icon(
-            "Enhance",
-            solid = "M 10 5 C 11.44 11.56 11.44 11.56 18 13 C 11.44 14.44 11.44 14.44 10 21 C 8.56 14.44 8.56 14.44 2 13 C 8.56 11.56 8.56 11.56 10 5 Z M 18.5 1.5 C 19.22 4.78 19.22 4.78 22.5 5.5 C 19.22 6.22 19.22 6.22 18.5 9.5 C 17.78 6.22 17.78 6.22 14.5 5.5 C 17.78 4.78 17.78 4.78 18.5 1.5 Z M 18.5 15.7 C 19.004 17.996 19.004 17.996 21.3 18.5 C 19.004 19.004 19.004 19.004 18.5 21.3 C 17.996 19.004 17.996 19.004 15.7 18.5 C 17.996 17.996 17.996 17.996 18.5 15.7 Z",
+            "Adjust",
+            line = "M 5 4 L 5 12.8 M 5 17.2 L 5 20 M 12 4 L 12 6.8 M 12 11.2 L 12 20 M 19 13 L 19 14.3 M 19 18.7 L 19 20 M 7.2 15 A 2.2 2.2 0 1 1 2.8 15 A 2.2 2.2 0 1 1 7.2 15 Z M 14.2 9 A 2.2 2.2 0 1 1 9.8 9 A 2.2 2.2 0 1 1 14.2 9 Z M 21.2 16.5 A 2.2 2.2 0 1 1 16.8 16.5 A 2.2 2.2 0 1 1 21.2 16.5 Z",
+            solid = "M 19 1.8 Q 19 6 23.2 6 Q 19 6 19 10.2 Q 19 6 14.8 6 Q 19 6 19 1.8 Z",
         )
     }
     val Glasses: ImageVector by lazy {
@@ -117,10 +121,10 @@ object ViddyIcons {
             line = "M 3.5 19 L 6.75 9.5 L 10 19 M 4.6 16 L 8.9 16 M 14 9.5 L 14 19 L 17 19 A 2.4 2.4 0 0 0 17 14 L 14 14 M 14 9.5 L 16.7 9.5 A 2.25 2.25 0 0 1 16.7 14 M 5 4.5 L 19 4.5 M 16.8 2.3 L 19 4.5 L 16.8 6.7",
         )
     }
-    val Globe: ImageVector by lazy {
+    val Link: ImageVector by lazy {
         icon(
-            "Globe",
-            line = "M 12 3 A 9 9 0 1 1 11.99 3 Z M 3 12 L 21 12 M 12 3 C 7.5 7.5 7.5 16.5 12 21 M 12 3 C 16.5 7.5 16.5 16.5 12 21",
+            "Link",
+            line = "M 10 13.5 A 4.2 4.2 0 0 0 16.3 14 L 19.3 11 A 4.2 4.2 0 0 0 13.3 5 L 11.8 6.5 M 14 10.5 A 4.2 4.2 0 0 0 7.7 10 L 4.7 13 A 4.2 4.2 0 0 0 10.7 19 L 12.2 17.5",
         )
     }
     val Network: ImageVector by lazy {
@@ -166,12 +170,6 @@ object ViddyIcons {
         icon(
             "File",
             line = "M 6.5 3 L 14 3 L 18.5 7.5 L 18.5 19.5 A 1.5 1.5 0 0 1 17 21 L 6.5 21 A 1.5 1.5 0 0 1 5 19.5 L 5 4.5 A 1.5 1.5 0 0 1 6.5 3 Z M 14 3 L 14 7.5 L 18.5 7.5",
-        )
-    }
-    val Open: ImageVector by lazy {
-        icon(
-            "Open",
-            line = "M 6.5 3 L 14 3 L 18.5 7.5 L 18.5 19.5 A 1.5 1.5 0 0 1 17 21 L 6.5 21 A 1.5 1.5 0 0 1 5 19.5 L 5 4.5 A 1.5 1.5 0 0 1 6.5 3 Z M 14 3 L 14 7.5 L 18.5 7.5 M 11.75 10.5 L 11.75 17 M 8.5 13.75 L 15 13.75",
         )
     }
     val Export: ImageVector by lazy {
@@ -225,8 +223,8 @@ object ViddyIcons {
     val Eye: ImageVector by lazy {
         icon(
             "Eye",
-            line = "M 2 12 C 5 6.5 8.5 5 12 5 C 15.5 5 19 6.5 22 12 C 19 17.5 15.5 19 12 19 C 8.5 19 5 17.5 2 12 Z",
-            solid = "M 15 12 A 3 3 0 1 1 9 12 A 3 3 0 1 1 15 12 Z",
+            line = "M 2 12 C 5 7.68 8.5 6.5 12 6.5 C 15.5 6.5 19 7.68 22 12 C 19 16.32 15.5 17.5 12 17.5 C 8.5 17.5 5 16.32 2 12 Z",
+            solid = "M 14.4 12 A 2.4 2.4 0 1 1 9.6 12 A 2.4 2.4 0 1 1 14.4 12 Z",
         )
     }
     val Filter: ImageVector by lazy {
@@ -247,10 +245,20 @@ object ViddyIcons {
             line = "M 9.31 5.00 L 10.18 2.17 L 13.82 2.17 L 14.69 5.00 L 16.72 6.17 L 19.60 5.51 L 21.43 8.66 L 19.41 10.83 L 19.41 13.17 L 21.43 15.34 L 19.60 18.49 L 16.72 17.83 L 14.69 19.00 L 13.82 21.83 L 10.18 21.83 L 9.31 19.00 L 7.28 17.83 L 4.40 18.49 L 2.57 15.34 L 4.59 13.17 L 4.59 10.83 L 2.57 8.66 L 4.40 5.51 L 7.28 6.17 Z M 15 12 A 3 3 0 1 1 9 12 A 3 3 0 1 1 15 12 Z",
         )
     }
-    val Menu: ImageVector by lazy {
+    val Panel: ImageVector by lazy {
         icon(
-            "Menu",
-            line = "M 4 6.5 L 20 6.5 M 4 12 L 20 12 M 4 17.5 L 20 17.5",
+            "Panel",
+            line = "M 5 4 L 19 4 A 2 2 0 0 1 21 6 L 21 18 A 2 2 0 0 1 19 20 L 5 20 A 2 2 0 0 1 3 18 L 3 6 A 2 2 0 0 1 5 4 Z M 9.5 4 L 9.5 20 M 13.5 9 L 16.5 12 L 13.5 15",
+            solid = "M 3 6 A 2 2 0 0 1 5 4 L 9.5 4 L 9.5 20 L 5 20 A 2 2 0 0 1 3 18 Z",
+            solidAlpha = SHADED,
+        )
+    }
+    val PanelClose: ImageVector by lazy {
+        icon(
+            "PanelClose",
+            line = "M 5 4 L 19 4 A 2 2 0 0 1 21 6 L 21 18 A 2 2 0 0 1 19 20 L 5 20 A 2 2 0 0 1 3 18 L 3 6 A 2 2 0 0 1 5 4 Z M 9.5 4 L 9.5 20 M 16.5 9 L 13.5 12 L 16.5 15",
+            solid = "M 3 6 A 2 2 0 0 1 5 4 L 9.5 4 L 9.5 20 L 5 20 A 2 2 0 0 1 3 18 Z",
+            solidAlpha = SHADED,
         )
     }
     val Fullscreen: ImageVector by lazy {

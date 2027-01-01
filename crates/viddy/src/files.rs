@@ -429,30 +429,11 @@ impl App {
                 }
             })
             .collect();
-        let dirs = items.iter().filter(|i| i.kind == 0).count();
-        let files = items.len() - dirs;
-        let mut parts = Vec::new();
-        let count = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
-        if dirs > 0 {
-            parts.push(count(dirs, "folder"));
-        }
-        if files > 0 {
-            parts.push(count(files, "file"));
-        }
-        let mut status = parts.join(" · ");
-        if f.in_results {
-            status = if f.looking.is_some() {
-                format!("Searching… {status}")
-            } else {
-                match browse::root_of(&f.dir, &self.session.settings.video_dirs) {
-                    Some(top) => format!("{status} found in {}", folder_name(top)),
-                    None => format!("{status} found below this folder"),
-                }
-            };
-            if f.entries.len() >= SEARCH_LIMIT {
-                status += &format!(" (the first {SEARCH_LIMIT})");
-            }
-        }
+        let status = if f.in_results && f.entries.len() >= SEARCH_LIMIT {
+            format!("The first {SEARCH_LIMIT} found")
+        } else {
+            String::new()
+        };
         let ui = self.ui();
         let b = ui.global::<Browser>();
         b.set_items(ModelRc::new(VecModel::from(items)));

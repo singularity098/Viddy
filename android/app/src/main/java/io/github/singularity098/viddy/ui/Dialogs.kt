@@ -137,7 +137,7 @@ fun AddressDialog(store: Store, host: Host, shared: String?, onClose: () -> Unit
         store.send { forgetAddress() }
         onClose()
     }
-    Card(ViddyIcons.Globe, "Open an address", ::close, buttons = {
+    Card(ViddyIcons.Link, "Open an address", ::close, buttons = {
         if (formats) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
                 OutlinedButton(onClick = {

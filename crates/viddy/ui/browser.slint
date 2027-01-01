@@ -18,7 +18,7 @@ export global Browser {
     in property <bool> show-all;
     // A single click opens an entry (else a double-click does).
     in property <bool> single-click;
-    // "12 folders · 40 files" or an error.
+    // What is worth a word below the list: an error, or what it waits for.
     in property <string> status;
     in property <bool> status-error;
     in-out property <int> selected: -1;
@@ -55,6 +55,9 @@ export global Browser {
     // How the path being typed can be finished.
     in-out property <[Suggestion]> suggestions;
     callback suggest(string);
+    // Something from elsewhere: the system's file picker, an address.
+    callback open-file;
+    callback open-address;
 }
 
 component FileRow inherits Rectangle {
@@ -202,7 +205,41 @@ export component BrowserPanel inherits Rectangle {
     property <length> menu-y;
 
     public function focus-list() { keys.focus(); }
-    public function focus-search() { search-field.focus-input(); search-field.select-all(); }
+    public function focus-search() { root.set-mode(false); search-field.select-all(); }
+
+    // The one box below the path searches every folder below this one, or
+    // filters what is listed: whose text is in it.
+    property <bool> filtering;
+    // Its text goes along to the other, at once.
+    function set-mode(filter: bool) {
+        root.interacted();
+        if filter && !root.filtering {
+            let words = Browser.search;
+            root.filtering = true;
+            Browser.search = "";
+            Browser.set-search("");
+            Browser.filter = words;
+            Browser.set-filter(words);
+        }
+        if !filter && root.filtering {
+            let words = Browser.filter;
+            root.filtering = false;
+            Browser.filter = "";
+            Browser.set-filter("");
+            Browser.search = words;
+            Browser.set-search(words);
+        }
+        if filter {
+            filter-field.focus-input();
+            filter-field.to-end();
+        } else {
+            search-field.focus-input();
+            search-field.to-end();
+        }
+    }
+    // Left empty, it is for searching again.
+    property <bool> filter-left: root.filtering && Browser.filter == "" && !filter-field.has-focus;
+    changed filter-left => { if self.filter-left { self.filtering = false; } }
 
     function move(d: int) {
         if Browser.items.length == 0 { return; }
@@ -261,11 +298,8 @@ export component BrowserPanel inherits Rectangle {
                     overflow: elide;
                     horizontal-stretch: 1;
                 }
-                IconButton {
-                    icon: Icons.chevron-left;
-                    tip: "Close the file browser (Esc)";
-                    clicked => { root.close(); }
-                }
+                IconButton { icon: Icons.open-line; weight: 1.6; tip: "Open a file from anywhere (Ctrl+O)"; clicked => { root.interacted(); Browser.open-file(); } }
+                IconButton { icon: Icons.link-line; tip: "Open an address (Ctrl+U)"; clicked => { root.interacted(); Browser.open-address(); } }
             }
 
             HorizontalLayout {
@@ -275,7 +309,6 @@ export component BrowserPanel inherits Rectangle {
                 IconButton { icon: Icons.up-line; enabled: Browser.can-up; tip: "Up one level (Backspace)"; clicked => { root.interacted(); Browser.up(); } }
                 IconButton { icon: Icons.refresh-line; tip: "Refresh (F5)"; clicked => { root.interacted(); Browser.refresh(); } }
                 IconButton { icon: Icons.home-line; tip: "Home: the main video folder (set in Settings)"; clicked => { root.interacted(); Browser.home(); } }
-                Rectangle { horizontal-stretch: 1; }
                 IconButton {
                     icon: Icons.eye-line;
                     icon-solid: Browser.show-all ? Icons.eye-solid : "";
@@ -283,6 +316,7 @@ export component BrowserPanel inherits Rectangle {
                     tip: Browser.show-all ? "Showing every file: show only folders, video and music" : "Show every file, not only folders, video and music";
                     clicked => { root.interacted(); Browser.toggle-show-all(); }
                 }
+                Rectangle { horizontal-stretch: 1; }
             }
 
             // The video folders, one tap apart: local folders, then network
@@ -418,29 +452,35 @@ export component BrowserPanel inherits Rectangle {
                     }
                 }
             }
-            TextField {
-                icon: Icons.filter-line;
-                placeholder: "Filter";
-                text <=> Browser.filter;
-                edited(t) => { root.interacted(); Browser.set-filter(t); }
-                escape => {
-                    if self.text != "" { self.text = ""; Browser.set-filter(""); } else { keys.focus(); }
+            Rectangle {
+                height: 38px;
+                // Looks through every folder below this one as you type.
+                search-field := TextField {
+                    visible: !root.filtering;
+                    lead: 74px;
+                    placeholder: (Browser.search-place == "" ? "Search below this folder" : "Search " + Browser.search-place) + " (Ctrl+F)";
+                    text <=> Browser.search;
+                    edited(t) => { root.interacted(); Browser.set-search(t); }
+                    escape => {
+                        if self.text != "" { self.text = ""; Browser.set-search(""); } else { keys.focus(); }
+                    }
+                    accepted => { root.to-list(); }
+                    down => { root.to-list(); }
                 }
-                accepted => { root.to-list(); }
-                down => { root.to-list(); }
-            }
-            // Looks through every folder below this one as you type; the
-            // filter then narrows what it found.
-            search-field := TextField {
-                icon: Icons.search-line;
-                placeholder: (Browser.search-place == "" ? "Search below this folder" : "Search " + Browser.search-place) + " (Ctrl+F)";
-                text <=> Browser.search;
-                edited(t) => { root.interacted(); Browser.set-search(t); }
-                escape => {
-                    if self.text != "" { self.text = ""; Browser.set-search(""); } else { keys.focus(); }
+                filter-field := TextField {
+                    visible: root.filtering;
+                    lead: 74px;
+                    placeholder: "Filter this folder";
+                    text <=> Browser.filter;
+                    edited(t) => { root.interacted(); Browser.set-filter(t); }
+                    escape => {
+                        if self.text != "" { self.text = ""; Browser.set-filter(""); } else { keys.focus(); }
+                    }
+                    accepted => { root.to-list(); }
+                    down => { root.to-list(); }
                 }
-                accepted => { root.to-list(); }
-                down => { root.to-list(); }
+                IconButton { x: 5px; y: 4px; size: 30px; icon-size: 17px; icon: Icons.search-line; active: !root.filtering; tip: "Search the folders below (Ctrl+F)"; clicked => { root.set-mode(false); } }
+                IconButton { x: 38px; y: 4px; size: 30px; icon-size: 17px; icon: Icons.filter-line; active: root.filtering; tip: "Filter what is listed"; clicked => { root.set-mode(true); } }
             }
 
             Rectangle {
@@ -471,7 +511,7 @@ export component BrowserPanel inherits Rectangle {
                 }
             }
 
-            Text {
+            if Browser.status != "": Text {
                 text: Browser.status;
                 color: Browser.status-error ? Theme.danger.brighter(30%) : Theme.text-faint;
                 font-size: Theme.font-small;

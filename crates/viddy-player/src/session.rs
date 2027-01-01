@@ -65,6 +65,8 @@ pub struct Choice {
     pub label: &'static str,
     pub detail: String,
     pub enabled: bool,
+    /// What it comes in, where that is more than one.
+    pub versions: Vec<&'static str>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1332,15 +1334,25 @@ impl Session {
         self.enhance(|e| *e = Enhancements::default());
     }
 
+    /// By family: each says what the version of it that is on, or would be,
+    /// does.
     pub fn upscalers(&self) -> Vec<Choice> {
-        Upscaler::ALL
+        let on = self.settings.enhancements.upscaler;
+        Upscaler::FAMILIES
             .iter()
-            .map(|&u| {
+            .enumerate()
+            .map(|(i, all)| {
+                let u = on.pick(i);
                 let missing = self.upscaler_missing(u);
                 Choice {
-                    label: u.label(),
+                    label: u.family(),
                     enabled: missing.is_none(),
                     detail: missing.unwrap_or_else(|| u.detail().into()),
+                    versions: if all.len() > 1 {
+                        all.iter().map(|u| u.version()).collect()
+                    } else {
+                        Vec::new()
+                    },
                 }
             })
             .collect()
@@ -1373,10 +1385,11 @@ impl Session {
         }
     }
 
-    pub fn pick_upscaler(&mut self, i: usize) {
-        if let Some(&u) = Upscaler::ALL.get(i) {
-            self.enhance(|e| e.upscaler = u);
-        }
+    pub fn pick_upscaler(&mut self, family: usize) {
+        self.enhance(|e| e.upscaler = e.upscaler.pick(family));
+    }
+    pub fn pick_upscaler_version(&mut self, version: usize) {
+        self.enhance(|e| e.upscaler = e.upscaler.pick_version(version));
     }
 
     pub fn upscale_height_index(&self) -> usize {
@@ -1411,6 +1424,7 @@ impl Session {
                     label: i.label(),
                     detail,
                     enabled,
+                    versions: Vec::new(),
                 }
             })
             .collect()

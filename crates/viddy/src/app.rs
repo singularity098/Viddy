@@ -236,6 +236,12 @@ impl App {
         });
         on!(app, b, on_go, |a, t: SharedString| a.go(&t));
         on!(app, b, on_suggest, |a, t: SharedString| a.suggest(&t));
+        {
+            let n = ui.as_weak();
+            b.on_open_file(move || n.unwrap().global::<Now>().invoke_open_file());
+            let n = ui.as_weak();
+            b.on_open_address(move || n.unwrap().global::<Now>().invoke_open_address());
+        }
         on!(app, b, on_set_filter, |a, t: SharedString| a.set_filter(&t));
         on!(app, b, on_set_search, |a, t: SharedString| a.set_search(&t));
         on!(app, b, on_toggle_show_all, |a| {
@@ -280,10 +286,6 @@ impl App {
         on!(app, n, on_toggle_close_at_end, |a| {
             let v = !a.session.settings.close_at_end;
             a.set_flag("close-at-end", v)
-        });
-        on!(app, n, on_toggle_close_only_outside, |a| {
-            let v = !a.session.settings.close_only_outside;
-            a.set_flag("close-only-outside", v)
         });
         on!(app, n, on_cycle_ab, |a| {
             a.session.player.cycle_ab();
@@ -395,6 +397,11 @@ impl App {
             .enhance(|e| e.reset_effects()));
         on!(app, e, on_pick_upscaler, |a, i: i32| {
             a.session.pick_upscaler(i.max(0) as usize);
+            a.sync_enhance();
+            a.sync_now()
+        });
+        on!(app, e, on_pick_upscaler_version, |a, i: i32| {
+            a.session.pick_upscaler_version(i.max(0) as usize);
             a.sync_enhance();
             a.sync_now()
         });
@@ -793,6 +800,7 @@ impl App {
                     label: ss(c.label()),
                     detail: ss(c.detail()),
                     enabled: true,
+                    versions: ModelRc::default(),
                 })
                 .to_vec(),
         )));
@@ -1233,8 +1241,6 @@ impl App {
         p.set_close_at_end(s.close_at_end);
         ui.global::<Now>().set_close_at_end(s.close_at_end);
         p.set_close_only_outside(s.close_only_outside);
-        ui.global::<Now>()
-            .set_close_only_outside(s.close_only_outside);
         p.set_hardware(s.hardware_decoding);
         let at = |all: Vec<(&str, String)>, code: &str| {
             all.iter().position(|l| l.0 == code).unwrap_or(0) as i32
@@ -1684,6 +1690,9 @@ impl App {
                         label: ss(c.label),
                         detail: ss(c.detail),
                         enabled: c.enabled,
+                        versions: ModelRc::new(VecModel::from(
+                            c.versions.into_iter().map(ss).collect::<Vec<_>>(),
+                        )),
                     })
                     .collect::<Vec<_>>(),
             ))
@@ -1703,7 +1712,9 @@ impl App {
         if !same(g.get_interpolations(), &interpolations) {
             g.set_interpolations(choices(interpolations));
         }
-        g.set_upscaler(e.upscaler as i32);
+        let (family, version) = e.upscaler.place();
+        g.set_upscaler(family as i32);
+        g.set_upscaler_version(version as i32);
         g.set_upscaler_sized(e.upscaler.filters());
         g.set_upscale_height(self.session.upscale_height_index() as i32);
         g.set_interpolation(e.interpolation as i32);

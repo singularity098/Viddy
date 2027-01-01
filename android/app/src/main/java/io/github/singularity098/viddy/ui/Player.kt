@@ -235,7 +235,7 @@ fun PlayerScreen(
         Column(Modifier.fillMaxSize()) {
             // (Where the system's bars go, also while they are hidden: the
             // buttons don't jump.)
-            val above = if (full) WindowInsets.displayCutout else WindowInsets.statusBarsIgnoringVisibility.union(WindowInsets.displayCutout)
+            val above = topInsets(full)
             val beneath = WindowInsets.navigationBarsIgnoringVisibility.union(WindowInsets.displayCutout)
             AnimatedVisibility(controls, enter = fadeIn(), exit = fadeOut()) {
                 Row(
@@ -245,7 +245,7 @@ fun PlayerScreen(
                         .padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    IconButton(onClick = onBrowser) { Icon(ViddyIcons.Folder, "File browser") }
+                    IconButton(onClick = onBrowser) { Icon(ViddyIcons.Panel, "File browser") }
                     Column(Modifier.weight(1f)) { if (low && open) TitleLines(now, dim) }
                     if (open) IconButton(onClick = { store.send { stop() } }) { Icon(ViddyIcons.Close, "Close the video") }
                     if (open) IconButton(onClick = { sheet = Sheet.More }) { Icon(ViddyIcons.More, "More: information, chapters") }
@@ -294,7 +294,6 @@ fun PlayerScreen(
                             oneRow = oneRow,
                             onTouched = { touched++ },
                             onSheet = { sheet = it },
-                            onExport = onExport,
                             onFullscreen = onFullscreen,
                         )
                     }
@@ -313,6 +312,10 @@ fun PlayerScreen(
         Sheet.Speed -> SpeedSheet(store, now, onClose = { sheet = null })
         Sheet.More -> MoreSheet(
             store, now,
+            onExport = {
+                sheet = null
+                onExport()
+            },
             onInfo = {
                 info = !info
                 sheet = null
@@ -413,6 +416,16 @@ private fun TitleLines(now: NowState?, dim: Color) {
     }
 }
 
+/**
+ * Kept free above the buttons at the top, also while the system's bars are
+ * hidden: the same for the player and the panels over it, so that a panel's
+ * button lies where the one that opened it does.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun topInsets(full: Boolean): WindowInsets =
+    if (full) WindowInsets.displayCutout else WindowInsets.statusBarsIgnoringVisibility.union(WindowInsets.displayCutout)
+
 @Composable
 private fun Controls(
     store: Store,
@@ -429,7 +442,6 @@ private fun Controls(
     oneRow: Boolean,
     onTouched: () -> Unit,
     onSheet: (Sheet) -> Unit,
-    onExport: () -> Unit,
     onFullscreen: () -> Unit,
 ) {
     val look = LocalLook.current
@@ -474,21 +486,20 @@ private fun Controls(
                 }
             }
         }
-        // What is chosen for the video, and what is done with it: under the
+        // What is chosen for the video, and what makes it better: under the
         // transport, or to its left and right.
         val enhance by store.enhance.collectAsStateWithLifecycle()
         val choices = @Composable { size: Dp ->
             Tool(ViddyIcons.Subs, "Subtitles and sound", (now?.subtitle ?: -1) >= 0, dim, size) { onSheet(Sheet.Subtitles) }
-            Tool(ViddyIcons.Enhance, "Effects", enhance?.effectsOn == true, dim, size) { onSheet(Sheet.Enhance) }
+            Tool(ViddyIcons.Speed, "Speed and pitch", now?.speed != 1.0 || now.pitch != 0, dim, size) { onSheet(Sheet.Speed) }
+            Tool(ViddyIcons.Glasses, "3D and VR", threeD, dim, size) { onSheet(Sheet.ThreeD) }
+        }
+        val better = @Composable { size: Dp ->
             val motion = enhance?.motionOn == true
             Tool(ViddyIcons.Motion, "Motion interpolation", motion, dim, size, isSwitch = true) { onSheet(Sheet.Motion) }
             val upscale = enhance?.upscaleOn == true
             Tool(ViddyIcons.Upscale, "Upscaling", upscale, dim, size, isSwitch = true) { onSheet(Sheet.Upscale) }
-        }
-        val actions = @Composable { size: Dp ->
-            Tool(ViddyIcons.Glasses, "3D and VR", threeD, dim, size) { onSheet(Sheet.ThreeD) }
-            Tool(ViddyIcons.Speed, "Speed and pitch", now?.speed != 1.0 || now.pitch != 0, dim, size) { onSheet(Sheet.Speed) }
-            Tool(ViddyIcons.Export, "Export", false, dim, size, onClick = onExport)
+            Tool(ViddyIcons.Adjust, "Effects", enhance?.effectsOn == true, dim, size) { onSheet(Sheet.Enhance) }
             if (canTurn) {
                 Tool(if (full) ViddyIcons.FullscreenExit else ViddyIcons.Fullscreen, if (full) "Leave fullscreen" else "Fullscreen", false, dim, size, onClick = onFullscreen)
             }
@@ -502,16 +513,16 @@ private fun Controls(
                 // Each side as wide as the other: play is in the middle.
                 Row(Modifier.align(Alignment.CenterStart)) { choices(size) }
                 transport(Modifier.align(Alignment.Center).width((maxWidth - size * 8).coerceAtMost(400.dp)))
-                Row(Modifier.align(Alignment.CenterEnd)) { actions(size) }
+                Row(Modifier.align(Alignment.CenterEnd)) { better(size) }
             } else {
-                // (Eight tools in a row: smaller where the phone is narrow.)
-                val each = (maxWidth / 8).coerceAtMost(48.dp)
+                // (Seven tools in a row: smaller where the phone is narrow.)
+                val each = (maxWidth / 7).coerceAtMost(48.dp)
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                     val row = Modifier.widthIn(max = 400.dp).fillMaxWidth()
                     transport(row)
                     Row(row.padding(top = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                         choices(each)
-                        actions(each)
+                        better(each)
                     }
                 }
             }
