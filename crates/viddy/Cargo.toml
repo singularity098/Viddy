@@ -26,7 +26,7 @@ viddy-player.workspace = true
 anyhow.workspace = true
 log.workspace = true
 env_logger.workspace = true
-slint = { version = "~1.14", default-features = false, features = [
+slint = { version = "~1.19", default-features = false, features = [
     "std",
     "compat-1-2",
     "backend-winit",
@@ -42,7 +42,7 @@ rfd = "0.15"
 tempfile.workspace = true
 
 [build-dependencies]
-slint-build = "~1.14"
+slint-build = "~1.19"
 
 [lints]
 workspace = true

@@ -114,11 +114,11 @@ export component SettingsPanel inherits Rectangle {
         }
         Fling {
             vertical-stretch: 1;
-            offset <=> scroll.viewport-y;
-            range: scroll.viewport-height - scroll.visible-height;
+            offset <=> scroll.content-y;
+            range: scroll.content-height - scroll.visible-height;
             scroll := ScrollView {
-                viewport-height: col.preferred-height;
-                viewport-width: self.visible-width;
+                content-height: col.preferred-height;
+                content-width: self.visible-width;
                 col := VerticalLayout {
                     width: parent.visible-width;
                     spacing: 10px;

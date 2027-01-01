@@ -175,7 +175,7 @@ export component BrowserPanel inherits Rectangle {
     property <int> serial: Browser.folder-serial;
     // Another folder: to its top, or to the entry to show.
     changed serial => {
-        list.viewport-y = -max(0, min(Browser.selected - 2, Browser.items.length - floor(list.visible-height / 38px))) * 38px;
+        list.content-y = -max(0, min(Browser.selected - 2, Browser.items.length - floor(list.visible-height / 38px))) * 38px;
     }
     // The suggestion the arrows are on (-1: none).
     property <int> suggested: -1;
@@ -247,11 +247,11 @@ export component BrowserPanel inherits Rectangle {
         if Browser.items.length == 0 { return; }
         Browser.selected = max(0, min(Browser.items.length - 1, Browser.selected + d));
         // Keep the selection in view.
-        if Browser.selected * 38px < -list.viewport-y {
-            list.viewport-y = -Browser.selected * 38px;
+        if Browser.selected * 38px < -list.content-y {
+            list.content-y = -Browser.selected * 38px;
         }
-        if (Browser.selected + 1) * 38px > -list.viewport-y + list.visible-height {
-            list.viewport-y = -((Browser.selected + 1) * 38px - list.visible-height);
+        if (Browser.selected + 1) * 38px > -list.content-y + list.visible-height {
+            list.content-y = -((Browser.selected + 1) * 38px - list.visible-height);
         }
     }
     function to-list() {
@@ -330,15 +330,15 @@ export component BrowserPanel inherits Rectangle {
                 changed width => { Browser.pill-room(self.width); }
                 scroll-event(e) => {
                     let d = e.delta-y != 0 ? e.delta-y : e.delta-x;
-                    if pills.viewport-width > pills.width && d != 0 {
-                        pills.viewport-x = max(pills.width - pills.viewport-width, min(0px, pills.viewport-x + d));
+                    if pills.content-width > pills.width && d != 0 {
+                        pills.content-x = max(pills.width - pills.content-width, min(0px, pills.content-x + d));
                         return accept;
                     }
                     reject
                 }
                 pills := Flickable {
-                    viewport-width: max(self.width, Browser.pills-width);
-                    viewport-height: self.height;
+                    content-width: max(self.width, Browser.pills-width);
+                    content-height: self.height;
                     for d[i] in Browser.dirs: Chip {
                         x: d.x;
                         y: d.line * 38px;
@@ -398,17 +398,17 @@ export component BrowserPanel inherits Rectangle {
                     Flickable {
                         x: 6px;
                         width: parent.width - 40px;
-                        viewport-width: max(self.width, crumb-row.preferred-width);
+                        content-width: max(self.width, crumb-row.preferred-width);
                         // The deepest levels stay in view (again in the
                         // next folder, once dragged aside).
                         property <length> deepest: min(0px, self.width - crumb-row.preferred-width);
-                        viewport-x: self.deepest;
-                        changed deepest => { self.viewport-x = self.deepest; }
+                        content-x: self.deepest;
+                        changed deepest => { self.content-x = self.deepest; }
                         // Beside the levels: edit the path as text. (In
                         // here: what flicks takes the clicks of its area.)
                         crumb-touch := TouchArea {
                             x: 0;
-                            width: parent.viewport-width;
+                            width: parent.content-width;
                             mouse-cursor: MouseCursor.text;
                             clicked => { root.edit-path(); }
                         }
@@ -488,8 +488,8 @@ export component BrowserPanel inherits Rectangle {
             Rectangle {
                 vertical-stretch: 1;
                 Fling {
-                    offset <=> list.viewport-y;
-                    range: list.viewport-height - list.visible-height;
+                    offset <=> list.content-y;
+                    range: list.content-height - list.visible-height;
                     list := ListView {
                         for item[i] in Browser.items: FileRow {
                             item: item;
@@ -497,8 +497,8 @@ export component BrowserPanel inherits Rectangle {
                             select => { root.interacted(); Browser.selected = i; keys.focus(); }
                             activate => { Browser.activate(i); }
                             menu(x, y) => {
-                                root.menu-x = list.absolute-position.x - root.absolute-position.x + list.viewport-x + x;
-                                root.menu-y = list.absolute-position.y - root.absolute-position.y + list.viewport-y + i * 38px + y;
+                                root.menu-x = list.absolute-position.x - root.absolute-position.x + list.content-x + x;
+                                root.menu-y = list.absolute-position.y - root.absolute-position.y + list.content-y + i * 38px + y;
                                 file-menu.show();
                             }
                         }

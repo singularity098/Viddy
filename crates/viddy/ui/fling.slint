@@ -11,8 +11,8 @@
 // bind its scroll position:
 //
 //     Fling {
-//         offset <=> list.viewport-y;
-//         range: list.viewport-height - list.visible-height;
+//         offset <=> list.content-y;
+//         range: list.content-height - list.visible-height;
 //         list := ListView { ... }
 //     }
 //
@@ -23,11 +23,11 @@
 import { Theme } from "theme.slint";
 
 export component Fling inherits SwipeGestureHandler {
-    // The child's viewport-y: 0 at the top, -range at the bottom.
+    // The child's content-y: 0 at the top, -range at the bottom.
     in-out property <length> offset;
     // How far the child scrolls (viewport height less visible height).
     in property <length> range;
-    // The scrolling box inside, if any: its viewport-y and range, and where
+    // The scrolling box inside, if any: its content-y and range, and where
     // it is (its top and height, in the Fling's coordinates).
     in-out property <length> inner-offset;
     in property <length> inner-range;

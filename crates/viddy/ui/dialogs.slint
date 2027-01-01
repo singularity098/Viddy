@@ -187,7 +187,7 @@ export component AddressDialog inherits Modal {
         border-color: Theme.border;
         clip: true;
         ScrollView {
-            viewport-width: self.visible-width;
+            content-width: self.visible-width;
             VerticalLayout {
                 padding: 6px;
                 alignment: start;
@@ -238,8 +238,8 @@ export component ExportDialog inherits Modal {
     close => { Export.shown = false; Export.closed(); }
     accept-key => { if Export.problem == "" { Export.start(); } }
     scroll := ScrollView {
-        viewport-width: self.visible-width;
-        viewport-height: body.preferred-height;
+        content-width: self.visible-width;
+        content-height: body.preferred-height;
         body := VerticalLayout {
             width: parent.visible-width;
             spacing: 6px;

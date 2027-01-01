@@ -141,7 +141,7 @@ export component ShortcutsDialog inherits Rectangle {
         }
     }
     function scroll(by: length) {
-        view.viewport-y = min(0px, max(view.height - view.viewport-height, view.viewport-y - by));
+        view.content-y = min(0px, max(view.height - view.content-height, view.content-y - by));
     }
     Rectangle {
         width: min(root.columns == 3 ? 1240px : 900px, root.width - 32px);
@@ -170,8 +170,8 @@ export component ShortcutsDialog inherits Rectangle {
             y: 60px;
             width: 100%;
             height: parent.height - 64px;
-            viewport-width: self.width;
-            viewport-height: card.preferred-height;
+            content-width: self.width;
+            content-height: card.preferred-height;
             card := HorizontalLayout {
                 padding: 26px;
                 padding-top: 4px;

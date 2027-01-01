@@ -288,8 +288,8 @@ export component SubtitlesPanel inherits Panel {
     heading: "Subtitles & Sound";
     body-height: body.preferred-height;
     ScrollView {
-        viewport-width: self.visible-width;
-        viewport-height: body.preferred-height;
+        content-width: self.visible-width;
+        content-height: body.preferred-height;
         body := VerticalLayout {
             width: parent.visible-width;
             padding-right: 14px;
@@ -367,8 +367,8 @@ export component DiscPanel inherits Panel {
     heading: "Disc";
     body-height: body.preferred-height;
     ScrollView {
-        viewport-width: self.visible-width;
-        viewport-height: body.preferred-height;
+        content-width: self.visible-width;
+        content-height: body.preferred-height;
         body := VerticalLayout {
             width: parent.visible-width;
             padding-right: 14px;
@@ -655,8 +655,8 @@ export component MotionPanel inherits Panel {
     heading: "Motion Interpolation";
     body-height: content.preferred-height;
     ScrollView {
-        viewport-width: self.visible-width;
-        viewport-height: content.preferred-height;
+        content-width: self.visible-width;
+        content-height: content.preferred-height;
         content := VerticalLayout {
             width: parent.visible-width;
             padding-right: 10px;
@@ -694,8 +694,8 @@ export component UpscalePanel inherits Panel {
     heading: "Upscaling";
     body-height: content.preferred-height;
     ScrollView {
-        viewport-width: self.visible-width;
-        viewport-height: content.preferred-height;
+        content-width: self.visible-width;
+        content-height: content.preferred-height;
         content := VerticalLayout {
             width: parent.visible-width;
             padding-right: 10px;
@@ -747,7 +747,7 @@ export component EnhancePanel inherits Panel {
     heading: "Effects";
     // The same for every tab: what is taller scrolls.
     body-height: 450px;
-    changed tab => { scroll.viewport-y = 0; }
+    changed tab => { scroll.content-y = 0; }
     switchable: true;
     switched: Enhance.enabled;
     switch(v) => { Enhance.set-enabled(v); }
@@ -764,8 +764,8 @@ export component EnhancePanel inherits Panel {
         }
     }
     scroll := ScrollView {
-        viewport-width: self.visible-width;
-        viewport-height: content.preferred-height;
+        content-width: self.visible-width;
+        content-height: content.preferred-height;
         content := VerticalLayout {
             width: parent.visible-width;
             padding-right: 16px;
