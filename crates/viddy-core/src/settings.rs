@@ -96,6 +96,8 @@ pub struct Settings {
     pub download_dir: Option<PathBuf>,
     /// Where exports go (none: beside the video).
     pub export_dir: Option<PathBuf>,
+    /// Where your own shaders are.
+    pub shader_folder: Option<PathBuf>,
 }
 
 impl Default for Settings {
@@ -141,6 +143,7 @@ impl Default for Settings {
             enhancements: Enhancements::default(),
             download_dir: None,
             export_dir: None,
+            shader_folder: None,
         }
     }
 }

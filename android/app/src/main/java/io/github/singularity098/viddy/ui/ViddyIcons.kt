@@ -269,16 +269,10 @@ object ViddyIcons {
             solidAlpha = SHADED,
         )
     }
-    val Fullscreen: ImageVector by lazy {
+    val Rotate: ImageVector by lazy {
         icon(
-            "Fullscreen",
-            line = "M 4 9 L 4 4 L 9 4 M 15 4 L 20 4 L 20 9 M 20 15 L 20 20 L 15 20 M 9 20 L 4 20 L 4 15",
-        )
-    }
-    val FullscreenExit: ImageVector by lazy {
-        icon(
-            "FullscreenExit",
-            line = "M 9 4 L 9 9 L 4 9 M 15 4 L 15 9 L 20 9 M 20 15 L 15 15 L 15 20 M 9 20 L 9 15 L 4 15",
+            "Rotate",
+            line = "M 10 4 L 20 14 L 14 20 L 4 10 Z M 15 2.5 A 7.5 7.5 0 0 1 21.5 9 M 9 21.5 A 7.5 7.5 0 0 1 2.5 15",
         )
     }
     val ChevronLeft: ImageVector by lazy {

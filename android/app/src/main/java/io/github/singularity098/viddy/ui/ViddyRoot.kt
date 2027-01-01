@@ -1,5 +1,6 @@
 package io.github.singularity098.viddy.ui
 
+import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -48,7 +49,7 @@ enum class Screen { Free, Wide, Tall }
 interface Host {
     fun moveToBack()
 
-    /** "video", "download", "export" (this one) or "exports" (all from now on). */
+    /** "video", "download", "export" (this one), "exports" (all from now on) or "shaders". */
     fun pickFolder(which: String)
 
     /** "subtitle" or "cookies". */
@@ -93,7 +94,10 @@ fun ViddyRoot(store: Store, host: Host) {
         val jobs by store.jobs.collectAsStateWithLifecycle()
         val shared by store.shared.collectAsStateWithLifecycle()
         var panel by rememberSaveable { mutableStateOf<Panel?>(null) }
-        var fullscreen by rememberSaveable { mutableStateOf(false) }
+        // Which way round a wide video has the screen (Free: none asked for),
+        // and whether the button is what asked.
+        var turn by rememberSaveable { mutableStateOf(Screen.Free) }
+        var pressed by rememberSaveable { mutableStateOf(false) }
         var address by rememberSaveable { mutableStateOf(false) }
         var export by rememberSaveable { mutableStateOf(false) }
         // A network share to add, or to sign in to.
@@ -123,32 +127,49 @@ fun ViddyRoot(store: Store, host: Host) {
                 n?.hasVideo == false && !n.buffering -> wide = false
             }
         }
-        LaunchedEffect(open) { if (!open) fullscreen = false }
-        // Opened, a wide video goes fullscreen, and the phone's screen on its
-        // side: once, so that one can leave it. (Not one opened to export it.)
+        LaunchedEffect(open) {
+            if (!open) {
+                turn = Screen.Free
+                pressed = false
+            }
+        }
+        // Opened, a wide video turns the phone's screen on its side: once, so
+        // that one can turn it back. (Not one opened to export it.)
         LaunchedEffect(now?.opened, now?.hasVideo, now?.aspect, host.small) {
             val n = now ?: return@LaunchedEffect
             if (host.small || !n.hasVideo || n.aspect <= 0 || n.opened == store.laidOut) return@LaunchedEffect
             store.laidOut = n.opened
-            if (n.aspect > 1.0 && !export) fullscreen = true
+            if (n.aspect > 1.0 && !export) {
+                turn = Screen.Wide
+                pressed = false
+            }
         }
-        // Laid on its side, the phone shows a wide video fullscreen; held
-        // upright again, not. (Unless Android's own turning is switched off:
-        // the pose isn't known then, and only the button does it.) Only as it is turned: a button pressed with
-        // the phone upright counts until then.
+        // Laid on its side, the phone turns a wide video's screen with it; held
+        // upright again, back. (Unless Android's own turning is switched off:
+        // the pose isn't known then, and only the button does it.) Only as it is
+        // turned: a button pressed with the phone upright counts until then.
         var held by remember { mutableStateOf(Pose.Unknown) }
         val small = host.small
         LaunchedEffect(host.pose, wide, small) {
             if (small) return@LaunchedEffect
-            if (host.pose == Pose.Lying && wide) fullscreen = true
-            if (host.pose == Pose.Upright && held == Pose.Lying) fullscreen = false
+            if (host.pose == Pose.Lying && wide) {
+                turn = Screen.Wide
+                if (held != Pose.Lying) pressed = false
+            }
+            if (host.pose == Pose.Upright && held == Pose.Lying) {
+                turn = Screen.Free
+                pressed = false
+            }
             held = host.pose
         }
         val phone = LocalConfiguration.current.smallestScreenWidthDp < 600
-        LaunchedEffect(wide, fullscreen, phone, small) {
+        // (Unasked, a phone is held upright, a tablet any way round.)
+        LaunchedEffect(wide, turn, phone, small) {
             if (small) return@LaunchedEffect
-            host.screen(if (!wide) Screen.Free else if (fullscreen) Screen.Wide else if (phone) Screen.Tall else Screen.Free)
+            host.screen(if (!wide) Screen.Free else if (turn == Screen.Free && phone) Screen.Tall else turn)
         }
+        // How the screen is now: what is shown follows this, not what was asked.
+        val sideways = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
         LaunchedEffect(open, now?.state, now?.hasVideo) {
             host.keepScreenOn(now?.state == PlayState.PLAYING && now?.hasVideo == true)
         }
@@ -158,10 +179,11 @@ fun ViddyRoot(store: Store, host: Host) {
                 .fillMaxSize()
                 .background(ViddyBackground),
         ) {
-            val full = open && wide && fullscreen
+            // A video on a screen on its side: none of the system's bars.
+            val full = open && sideways && (now?.hasVideo == true || now?.buffering == true)
             var controls by remember { mutableStateOf(true) }
             // (The panels and the dialogs show the bars of the system; not the
-            // panels over fullscreen, where nothing is to move for them.)
+            // panels over a screen on its side, where nothing is to move for them.)
             val bare = open && !address && !export && (full || panel == null && !controls)
             LaunchedEffect(bare) { host.immersive(bare) }
             // Watched with nothing over it, the screen goes as fast as the
@@ -175,7 +197,13 @@ fun ViddyRoot(store: Store, host: Host) {
                 host.matchRate(rate)
             }
             BackHandler(enabled = panel == null) {
-                if (full) fullscreen = false else host.moveToBack()
+                // Back undoes the button's turn; not one the phone is held in.
+                if (pressed && turn == Screen.Wide && wide && host.pose != Pose.Lying) {
+                    turn = Screen.Free
+                    pressed = false
+                } else {
+                    host.moveToBack()
+                }
             }
 
             // The panels come nearly across a phone, a strip of the player
@@ -198,21 +226,25 @@ fun ViddyRoot(store: Store, host: Host) {
 
             PlayerScreen(
                 store, now, look, jobs, full, small,
-                canTurn = wide && (phone || full || maxWidth < maxHeight),
+                canTurn = wide && (phone || !sideways || turn == Screen.Wide),
                 Modifier
                     .fillMaxSize()
                     .pullPanels(
                         pull, widthPx, { 0f }, { widthPx },
-                        enabled = !small && (panel != null || !full && look?.movable != true),
+                        enabled = !small && (panel != null || look?.movable != true),
                         done = ::letGo,
                     ),
                 onBrowser = { panel = Panel.Browser },
                 onSettings = { panel = Panel.Settings },
                 onAddress = { address = true },
                 onExport = { export = true },
-                onFullscreen = { fullscreen = !fullscreen },
+                onTurn = {
+                    turn = if (sideways) Screen.Tall else Screen.Wide
+                    pressed = true
+                },
                 onControls = { controls = it },
                 onSubtitleFile = { host.pickFile("subtitle") },
+                onChooseShaders = { host.pickFolder("shaders") },
                 onShare = host::share,
             )
 

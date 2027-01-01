@@ -165,7 +165,7 @@ fun Note(text: String, side: Dp = 20.dp) {
 
 /** How the picture is made better: the models at the top, then the sliders. */
 @Composable
-fun EnhanceSheet(store: Store, now: NowState?, onClose: () -> Unit) {
+fun EnhanceSheet(store: Store, now: NowState?, onChooseShaders: () -> Unit, onClose: () -> Unit) {
     val state by store.enhance.collectAsStateWithLifecycle()
     val e = state ?: return
     var tab by rememberSaveable { mutableStateOf(0) }
@@ -202,6 +202,35 @@ fun EnhanceSheet(store: Store, now: NowState?, onClose: () -> Unit) {
                 if (e.sliders.any { it.band && it.tab.toInt() == tab }) Equalizer(store, e)
             }
             when (tab) {
+                LOOKS -> {
+                    e.looks.forEachIndexed { i, l ->
+                        Choice(l.label, l.detail, e.look.toInt() == i) { store.send { pickLook(i.toUInt()) } }
+                    }
+                    if (e.lined) {
+                        SectionTitle("Lines")
+                        Chips(e.lineCounts.map { "$it" }, e.lineCounts.indexOf(e.lookLines)) { i ->
+                            store.send { setLookLines(e.lineCounts[i]) }
+                        }
+                    }
+                    if (e.look.toInt() == CRT) {
+                        SwitchLine("Curved screen", "The glass of an old tube", e.curved) { v -> store.send { setCurved(v) } }
+                    }
+                    SectionTitle("Your shaders")
+                    // (The folder may have changed since.)
+                    LaunchedEffect(Unit) { store.send { rescanShaders() } }
+                    e.shaders.forEachIndexed { i, s ->
+                        SwitchLine(
+                            if (s.order > 0u) "${s.order}. ${s.name}" else s.name,
+                            if (s.enabled) "" else "Needs compute shaders, which can't draw on phones",
+                            s.order > 0u,
+                        ) { if (s.enabled) store.send { toggleShader(i.toUInt()) } }
+                    }
+                    if (e.shaderNote.isNotEmpty()) Note(e.shaderNote)
+                    OutlinedButton(onClick = onChooseShaders, Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) {
+                        Text(if (e.shaderFolderSet) "Change folder…" else "Choose folder…")
+                    }
+                    Note("Looks and shaders are for watching: exports on the phone are made without them.")
+                }
                 REPAIR -> {
                     sliders()
                     if (now?.hasVideo == true) {
@@ -422,10 +451,12 @@ fun UpscaleSheet(store: Store, onClose: () -> Unit) {
 
 private const val HARD_WORK = "This works the phone hard: it gets warm, and the battery empties faster."
 
-private val EffectTabs = listOf("Picture", "Repair", "Shape", "HDR", "Sound")
-private const val REPAIR = 1
-private const val SHAPE = 2
-private const val HDR = 3
+private val EffectTabs = listOf("Picture", "Looks", "Repair", "Shape", "HDR", "Sound")
+private const val LOOKS = 1
+private const val REPAIR = 2
+private const val SHAPE = 3
+private const val HDR = 4
+private const val CRT = 1
 
 // --------------------------------------------------------------- 3D and VR
 
@@ -563,7 +594,7 @@ private fun SwitchLine(label: String, detail: String, on: Boolean, onChange: (Bo
     Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(label)
-            Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (detail.isNotEmpty()) Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Switch(on, onChange, Modifier.semantics { contentDescription = label })
     }

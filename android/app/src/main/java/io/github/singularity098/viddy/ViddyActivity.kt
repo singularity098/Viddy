@@ -63,7 +63,7 @@ import kotlin.math.roundToInt
  * Viddy's one activity: the Compose UI over the engine (which lives in
  * [ViddyApplication], so it outlasts the activity), plus what needs an
  * activity: permissions, the system's pickers, files other apps hand over,
- * fullscreen and turning the screen.
+ * hiding the system's bars and turning the screen.
  */
 class ViddyActivity : ComponentActivity(), Host {
     private companion object {
@@ -106,6 +106,7 @@ class ViddyActivity : ComponentActivity(), Host {
             "download" -> store.send { setDownloadDir(path) }
             "export" -> exportFolder = path
             "exports" -> store.send { setExportDir(path) }
+            "shaders" -> store.send { setShaderFolder(path) }
         }
     }
 
@@ -376,7 +377,11 @@ class ViddyActivity : ComponentActivity(), Host {
         elsewhere = true
         try {
             val s = store.settings.value
-            val start = if (which == "exports") s?.exportDir ?: s?.downloadDir else s?.downloadDir
+            val start = when (which) {
+                "exports" -> s?.exportDir
+                "shaders" -> s?.shaderFolder
+                else -> null
+            } ?: s?.downloadDir
             pickFolder.launch(Folders.documentUriFor(start))
         } catch (e: Exception) {
             picking = null

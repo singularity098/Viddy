@@ -90,6 +90,17 @@ mpv, FFmpeg and yt-dlp are inside the other two.
 - **Effects**, in tabs:
   - *Picture*: brightness, contrast, saturation, vibrance, color temperature,
     gamma, sharpening and random noise.
+  - *Looks*: the picture as on a screen of the past: a CRT (scanlines, colour
+    stripes, a curved glass if you like), a handheld's LCD grid, or a worn VHS
+    tape. CRT and LCD draw it in 240, 360, 480 or 576 lines. One at a time, and
+    over the picture only: subtitles and controls stay sharp.
+    Below them are **your own shaders**, from a folder chosen there or in
+    Settings (and up to three folders deep in it): files made for mpv (`.glsl`
+    or `.hook`, with `//!HOOK` lines), such as Anime4K's. Several can be on, and
+    run in the order you turn them on. RetroArch's and ReShade's are of other
+    kinds and are not listed. One that can't be compiled turns them all off, and
+    Viddy says so; a heavy one makes playback stutter. On phones those that
+    need compute shaders can't be turned on.
   - *Repair*: removal of noise (hqdn3d), of the blocks of heavy compression
     and of color bands; stabilization of a shaky picture; deinterlacing; and
     inverse telecine, which gives film shown at 30 frames a second its 24 back.
@@ -226,15 +237,16 @@ for a second, and comes back when the mouse moves.
 ### Touch (Android)
 
 A video fills the screen, black around it. The controls are hidden while it
-plays: tap for them, and they go again by themselves. A wide video opens
-fullscreen, on its side; the button leaves that, and goes back to it. With
-Android's auto-rotate switched on, turning the phone does the same; switched
-off, only the button does. On its side, the picture turns over with the phone
-either way.
+plays: tap for them, and they go again by themselves. A wide video opens with
+the screen on its side; the button turns it upright, and back. With Android's
+auto-rotate switched on, turning the phone does the same; switched off, only
+the button does. On its side, the picture turns over with the phone either way,
+and the system's bars stay hidden. Back undoes a turn the button made, unless
+the phone is held on its side.
 Two fingers zoom into any video, one then moves it about, or looks around in a
 VR video; the button at the top right shows all of it again.
-Double-tap the left or right third for 10 seconds back or on, the middle for
-fullscreen; swipe from the sides for the browser and the settings.
+Double-tap the left or right third for 10 seconds back or on, the middle to
+play or pause; swipe from the sides for the browser and the settings.
 Leave Viddy while a video plays, and it goes on in a small window
 (picture-in-picture); close that, and it pauses.
 The button with three dots has the information about the video, saving a
@@ -384,6 +396,7 @@ The desktop and Android versions do the same, except:
 | --- | --- | --- | --- |
 | RIFE | playing and exporting | no | the model is too slow for phones so far |
 | Upscaling in exports | yes | no | the FFmpeg there can't use the graphics chip for it |
+| Looks (CRT, LCD, VHS) and your shaders in exports | with Vulkan | no | they are shaders, which only the graphics chip can run in an export |
 | Real-ESRGAN | playing and exporting | no | far too much work for phones |
 | ArtCNN | yes | no | it is made of compute shaders, which can't draw pictures in the OpenGL ES of phones, which leaves them FSR 1 and NNEDI3 |
 | Saved pictures | the video's own size, or larger if shown so | the size on the screen | mpv's package for Android can't write pictures, so the screen's is copied |
@@ -396,17 +409,18 @@ The desktop and Android versions do the same, except:
 | A light version | yes | no | Android has no mpv, FFmpeg or yt-dlp of its own, and apps can't use each other's |
 | Icons for file types | yes | no | an Android app can only offer to open files, not give them icons |
 | The icon in the theme's colours | window, taskbar, and the menu if installed for you alone | launcher; it changes once Viddy is out of sight | |
-| Controls while playing | below the video, hidden in fullscreen | hidden until a tap | a phone's screen is small |
+| Controls while playing | below the video, hidden in fullscreen | over the video, hidden until a tap | a phone's screen is small |
 | Cookies | from Firefox | from a `cookies.txt` file | Android keeps apps out of each other's data |
 | Logins for network shares | your file manager's | Viddy's own, encrypted | Android has no place apps share them in |
 | Exports of a video on a network share | beside it | in the folder for downloads | shares are only read there |
 | Your own resolvers | yes | no | Android runs no programs from an app's folders |
 | Small window over other apps | – | yes | on the desktop any window can be made small |
-| Wide videos open fullscreen | – | yes | it turns the phone's screen on its side; a desktop's is wide already |
+| Wide videos open with the screen turned | – | yes | it turns the phone's screen on its side; a desktop's is wide already |
 | Picture turned over with the device | – | yes | |
 | Volume, and starting at full volume | in the window, and in Settings | the phone's keys | Viddy itself is always at full volume there |
 | Real-ESRGAN's and RIFE's own settings | yes | – | neither is there |
-| Screen refresh matched to the video | left to the system's adaptive sync (VRR) | yes: fullscreen with the controls hidden (a switch in Settings) | changing a desktop screen's mode blanks it, and Wayland lets no app do it |
+| Screen refresh matched to the video | left to the system's adaptive sync (VRR) | yes: on its side with the controls hidden (a switch in Settings) | changing a desktop screen's mode blanks it, and Wayland lets no app do it |
+| A button to turn the screen | – | yes, where fullscreen is on the desktop | a phone's app fills the screen already; a desktop's screen stays put |
 | Fullscreen, windows (also on top), single instance, Wayland, zoom, keys and their list, hovering | yes | – | no windows there |
 | Playing on in the background, sharing files, addresses shared from other apps | – | yes | the desktop does these by itself |
 

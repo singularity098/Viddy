@@ -115,9 +115,8 @@ private val TIMELINE = 48.dp
 
 /**
  * The video, over the whole window, black around it. A tap brings the
- * controls, on black (fullscreen, the picture shows through it), and they go
- * again by themselves while it plays; for music, or with nothing open, they
- * stay.
+ * controls, which the picture shows through, and they go again by themselves
+ * while it plays; for music, or with nothing open, they stay.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -126,19 +125,20 @@ fun PlayerScreen(
     now: NowState?,
     look: LookState?,
     jobs: List<JobRow>,
-    /** On its side, for a wide video. */
+    /** A video on a screen on its side. */
     full: Boolean,
     /** In the small window over other apps: nothing but the picture. */
     small: Boolean,
-    /** There is something to go fullscreen for. */
+    /** Turning the screen would suit the video. */
     canTurn: Boolean,
     modifier: Modifier,
     onBrowser: () -> Unit,
     onSettings: () -> Unit,
     onAddress: () -> Unit,
     onExport: () -> Unit,
-    onFullscreen: () -> Unit,
+    onTurn: () -> Unit,
     onSubtitleFile: () -> Unit,
+    onChooseShaders: () -> Unit,
     onShare: (String) -> Unit,
     /** Told whether the controls show. */
     onControls: (Boolean) -> Unit,
@@ -179,13 +179,12 @@ fun PlayerScreen(
     }
     val broken by store.broken.collectAsStateWithLifecycle()
     val isWatching by rememberUpdatedState(watching)
-    val turns by rememberUpdatedState(canTurn)
     val movable by rememberUpdatedState(look?.movable == true)
     val black = if (open) Modifier.background(Color.Black) else Modifier
     // (Over the picture, grey would be hard to see.)
-    val dim = if (full) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+    val dim = if (watching) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
     // (Between the buttons, a tap is no tap on the video.)
-    val bar = (if (full) Modifier.background(Color.Black.copy(alpha = 0.3f)) else black).pointerInput(Unit) { detectTapGestures { touched++ } }
+    val bar = (if (watching) Modifier.background(Color.Black.copy(alpha = 0.3f)) else black).pointerInput(Unit) { detectTapGestures { touched++ } }
 
     BoxWithConstraints(
         modifier
@@ -210,7 +209,7 @@ fun PlayerScreen(
                         when {
                             at.x < third -> store.send { seekBy(-10.0) }
                             at.x > 2 * third -> store.send { seekBy(10.0) }
-                            turns -> onFullscreen()
+                            else -> store.send { playPause() }
                         }
                     },
                     onTap = { if (isWatching) wanted = !wanted else store.send { playPause() } },
@@ -294,7 +293,7 @@ fun PlayerScreen(
                             oneRow = oneRow,
                             onTouched = { touched++ },
                             onSheet = { sheet = it },
-                            onFullscreen = onFullscreen,
+                            onTurn = onTurn,
                         )
                     }
                 }
@@ -305,7 +304,7 @@ fun PlayerScreen(
 
     if (!small) when (sheet) {
         Sheet.Subtitles -> SubtitlesSheet(store, now, onFile = onSubtitleFile, onClose = { sheet = null })
-        Sheet.Enhance -> EnhanceSheet(store, now, onClose = { sheet = null })
+        Sheet.Enhance -> EnhanceSheet(store, now, onChooseShaders = onChooseShaders, onClose = { sheet = null })
         Sheet.Motion -> MotionSheet(store, onClose = { sheet = null })
         Sheet.Upscale -> UpscaleSheet(store, onClose = { sheet = null })
         Sheet.ThreeD -> ThreeDSheet(store, onClose = { sheet = null })
@@ -442,7 +441,7 @@ private fun Controls(
     oneRow: Boolean,
     onTouched: () -> Unit,
     onSheet: (Sheet) -> Unit,
-    onFullscreen: () -> Unit,
+    onTurn: () -> Unit,
 ) {
     val look = LocalLook.current
     fun act(f: io.github.singularity098.viddy.core.Engine.() -> Unit) {
@@ -501,7 +500,7 @@ private fun Controls(
             Tool(ViddyIcons.Upscale, "Upscaling", upscale, dim, size, isSwitch = true) { onSheet(Sheet.Upscale) }
             Tool(ViddyIcons.Adjust, "Effects", enhance?.effectsOn == true, dim, size) { onSheet(Sheet.Enhance) }
             if (canTurn) {
-                Tool(if (full) ViddyIcons.FullscreenExit else ViddyIcons.Fullscreen, if (full) "Leave fullscreen" else "Fullscreen", false, dim, size, onClick = onFullscreen)
+                Tool(ViddyIcons.Rotate, "Turn the screen", false, dim, size, onClick = onTurn)
             }
         }
         BoxWithConstraints(Modifier.fillMaxWidth()) {

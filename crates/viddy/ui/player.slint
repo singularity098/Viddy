@@ -5,7 +5,7 @@ import { Theme } from "theme.slint";
 import { BigButton, Chip, Dropdown, IconButton, PlayButton, Scrubber, Toggle, Stepper, Tip, SectionTitle, MenuItem } from "widgets.slint";
 import { Icon, Icons, Spinner } from "icons.slint";
 import { ScrollView } from "scrollview.slint";
-import { Effect, Choice, JobRow } from "types.slint";
+import { Effect, Choice, JobRow, ShaderChoice } from "types.slint";
 
 export global Now {
     // The video's picture, drawn by the player (from Rust).
@@ -118,6 +118,24 @@ export global Enhance {
     callback reset-effects;
     in property <bool> eq-on;
     callback set-eq-on(bool);
+
+    in property <[Choice]> looks;
+    in property <int> look;
+    callback pick-look(int);
+    // The one picked draws in lines, and how many there may be.
+    in property <bool> lined;
+    in property <[string]> line-counts;
+    in property <int> look-lines;
+    callback set-look-lines(int);
+    in property <bool> curved;
+    callback set-curved(bool);
+    // Your own, from your folder.
+    in property <[ShaderChoice]> shaders;
+    in property <string> shader-note;
+    in property <bool> shader-folder-set;
+    callback toggle-shader(int);
+    callback rescan-shaders;
+    callback choose-shader-folder;
 
     in property <[Choice]> upscalers;
     in property <int> upscaler;
@@ -733,7 +751,7 @@ component Sliders inherits VerticalLayout {
     in property <int> tab;
     for e[i] in Enhance.effects: VerticalLayout {
         // (With auto crop it is not the sliders that cut.)
-        if e.tab == root.tab && !e.band && !(e.tab == 2 && Enhance.auto-crop): EffectRow {
+        if e.tab == root.tab && !e.band && !(e.tab == 3 && Enhance.auto-crop): EffectRow {
             effect: e;
             changed(v) => { Enhance.set-effect(i, v); }
             reset => { Enhance.reset-effect(i); }
@@ -756,11 +774,14 @@ export component EnhancePanel inherits Panel {
         spacing: 6px;
         padding-right: 10px;
         alignment: start;
-        for name[i] in ["Picture", "Repair", "Shape", "HDR", "Sound"]: Chip {
+        for name[i] in ["Picture", "Looks", "Repair", "Shape", "HDR", "Sound"]: Chip {
             height: 34px;
             text: name;
             selected: root.tab == i;
-            clicked => { root.tab = i; }
+            clicked => {
+                root.tab = i;
+                if i == 1 { Enhance.rescan-shaders(); }
+            }
         }
     }
     scroll := ScrollView {
@@ -771,13 +792,45 @@ export component EnhancePanel inherits Panel {
             padding-right: 16px;
             alignment: start;
             spacing: 2px;
-            if root.tab == 3: Row {
+            if root.tab == 4: Row {
                 text: "Scene by scene";
                 detail: "Measures how bright each scene is, where the graphics card can";
                 Toggle { y: (parent.height - self.height) / 2; checked: Enhance.peak-detect; toggled(v) => { Enhance.set-peak-detect(v); } }
             }
             Sliders { tab: root.tab; }
-            if root.tab == 3: VerticalLayout {
+            if root.tab == 1: VerticalLayout {
+                spacing: 4px;
+                for c[i] in Enhance.looks: ChoiceItem { choice: c; selected: i == Enhance.look; clicked => { Enhance.pick-look(i); } }
+                if Enhance.lined: Row {
+                    height: 44px;
+                    text: "Lines";
+                    for name[i] in Enhance.line-counts: Chip { y: (parent.height - self.height) / 2; text: name; selected: i == Enhance.look-lines; clicked => { Enhance.set-look-lines(i); } }
+                }
+                if Enhance.look == 1: Row {
+                    text: "Curved screen";
+                    Toggle { y: (parent.height - self.height) / 2; checked: Enhance.curved; toggled(v) => { Enhance.set-curved(v); } }
+                }
+                Rectangle { height: 6px; }
+                SectionTitle { text: "YOUR SHADERS"; }
+                for s[i] in Enhance.shaders: Row {
+                    height: 44px;
+                    text: s.name;
+                    detail: !s.enabled ? "Needs compute shaders, which can't draw here" : "";
+                    if s.order > 0: Text { text: s.order; color: Theme.text-dim; vertical-alignment: center; }
+                    Toggle {
+                        y: (parent.height - self.height) / 2;
+                        enabled: s.enabled;
+                        checked: s.order > 0;
+                        toggled => { Enhance.toggle-shader(i); }
+                    }
+                }
+                if Enhance.shader-note != "": Status { text: Enhance.shader-note; }
+                HorizontalLayout {
+                    alignment: start;
+                    BigButton { text: Enhance.shader-folder-set ? "Change folder…" : "Choose folder…"; icon-line: Icons.folder-line; clicked => { Enhance.choose-shader-folder(); } }
+                }
+            }
+            if root.tab == 4: VerticalLayout {
                 padding-top: 8px;
                 spacing: 8px;
                 Row {
@@ -794,8 +847,8 @@ export component EnhancePanel inherits Panel {
                 }
                 Status { text: Enhance.hdr-note; }
             }
-            if root.tab == 4: Equalizer { }
-            if root.tab == 1: VerticalLayout {
+            if root.tab == 5: Equalizer { }
+            if root.tab == 2: VerticalLayout {
                 padding-top: 8px;
                 Row {
                     text: "Deinterlacing";
@@ -816,7 +869,7 @@ export component EnhancePanel inherits Panel {
                     Toggle { y: (parent.height - self.height) / 2; checked: Enhance.ivtc; toggled(v) => { Enhance.set-ivtc(v); } }
                 }
             }
-            if root.tab == 2: VerticalLayout {
+            if root.tab == 3: VerticalLayout {
                 padding-top: 4px;
                 spacing: 4px;
                 Row {

@@ -180,7 +180,7 @@ fun SettingsScreen(
                 }
             }
             item {
-                SwitchRow("Match the screen to the video", "Fullscreen with the controls hidden, the screen refreshes in step with the video, where it has such a rate. Some screens blink as they change.", s.matchRate) {
+                SwitchRow("Match the screen to the video", "On its side with the controls hidden, the screen refreshes in step with the video, where it has such a rate. Some screens blink as they change.", s.matchRate) {
                     store.send { setFlag("match-rate", it) }
                 }
             }
@@ -234,6 +234,16 @@ fun SettingsScreen(
             if (s.exportDir != null) item {
                 TextButton(onClick = { store.send { setExportDir(null) } }, Modifier.padding(horizontal = 8.dp)) {
                     Text("Export beside the video again")
+                }
+            }
+
+            item { SectionTitle("Shaders") }
+            item {
+                ButtonRow("Shader folder", s.shaderFolder ?: "For your own shaders, made for mpv", "Choose…") { onPickFolder("shaders") }
+            }
+            if (s.shaderFolder != null) item {
+                TextButton(onClick = { store.send { setShaderFolder(null) } }, Modifier.padding(horizontal = 8.dp)) {
+                    Text("Use no shader folder")
                 }
             }
 
