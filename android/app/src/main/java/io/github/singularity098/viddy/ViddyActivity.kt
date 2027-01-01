@@ -77,7 +77,10 @@ class ViddyActivity : ComponentActivity(), Host {
     private val displays = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(id: Int) {}
         override fun onDisplayRemoved(id: Int) {}
-        override fun onDisplayChanged(id: Int) = tellRefreshRate()
+        override fun onDisplayChanged(id: Int) {
+            askForSmoothest()
+            tellRefreshRate()
+        }
     }
     private var askStorage by mutableStateOf(false)
 
@@ -205,6 +208,7 @@ class ViddyActivity : ComponentActivity(), Host {
     override fun onStart() {
         super.onStart()
         if (posing.canDetectOrientation()) posing.enable()
+        askForSmoothest()
         tellRefreshRate()
         getSystemService(DisplayManager::class.java).registerDisplayListener(displays, null)
     }
@@ -474,6 +478,22 @@ class ViddyActivity : ComponentActivity(), Host {
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
             notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    /**
+     * Asks for the screen's highest refresh rate at the resolution it has:
+     * some phones hold an app that doesn't ask at 60 Hz, and lists then
+     * scroll less smoothly than in other apps.
+     */
+    private fun askForSmoothest() {
+        val screen = display() ?: return
+        val now = screen.mode
+        val best = screen.supportedModes
+            .filter { it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight }
+            .maxByOrNull { it.refreshRate } ?: return
+        if (window.attributes.preferredDisplayModeId != best.modeId) {
+            window.attributes = window.attributes.apply { preferredDisplayModeId = best.modeId }
         }
     }
 

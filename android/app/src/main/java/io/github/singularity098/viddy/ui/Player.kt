@@ -490,9 +490,9 @@ private fun Controls(
         // transport, or to its left and right.
         val enhance by store.enhance.collectAsStateWithLifecycle()
         val choices = @Composable { size: Dp ->
-            Tool(ViddyIcons.Subs, "Subtitles and sound", (now?.subtitle ?: -1) >= 0, dim, size) { onSheet(Sheet.Subtitles) }
-            Tool(ViddyIcons.Speed, "Speed and pitch", now?.speed != 1.0 || now.pitch != 0, dim, size) { onSheet(Sheet.Speed) }
+            Tool(ViddyIcons.SubsSound, "Subtitles and sound", (now?.subtitle ?: -1) >= 0, dim, size) { onSheet(Sheet.Subtitles) }
             Tool(ViddyIcons.Glasses, "3D and VR", threeD, dim, size) { onSheet(Sheet.ThreeD) }
+            Tool(ViddyIcons.Speed, "Speed and pitch", now?.speed != 1.0 || now.pitch != 0, dim, size) { onSheet(Sheet.Speed) }
         }
         val better = @Composable { size: Dp ->
             val motion = enhance?.motionOn == true

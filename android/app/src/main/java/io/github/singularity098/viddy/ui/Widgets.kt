@@ -1,5 +1,6 @@
 package io.github.singularity098.viddy.ui
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -20,6 +21,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -51,6 +55,21 @@ fun PaintedIcon(icon: ImageVector, modifier: Modifier = Modifier, contentDescrip
         modifier.paintWith(LocalLook.current.paint()),
         tint = Color.White,
     )
+}
+
+/** A bar at the right edge, while there is more than fits: where in it one is. */
+fun Modifier.scrollbar(state: ScrollState, color: Color): Modifier = drawWithContent {
+    drawContent()
+    val more = state.maxValue
+    // (Int.MAX_VALUE until it has been measured.)
+    if (more > 0 && more != Int.MAX_VALUE) {
+        val long = size.height * size.height / (size.height + more)
+        val top = (size.height - long) * state.value / more
+        drawRoundRect(
+            color.copy(alpha = 0.6f), Offset(size.width - 7.dp.toPx(), top),
+            Size(3.dp.toPx(), long), CornerRadius(1.5.dp.toPx()),
+        )
+    }
 }
 
 /** A section's title in a list of settings. */

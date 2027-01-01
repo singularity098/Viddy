@@ -75,7 +75,7 @@ import kotlin.math.abs
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun LowSheet(onClose: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+private fun LowSheet(onClose: () -> Unit, fixed: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     val height = LocalConfiguration.current.let { if (it.screenHeightDp > it.screenWidthDp) it.screenHeightDp * 0.55f else it.screenHeightDp * 0.8f }
     ModalBottomSheet(
         onDismissRequest = onClose,
@@ -83,7 +83,9 @@ private fun LowSheet(onClose: () -> Unit, content: @Composable ColumnScope.() ->
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.96f),
         scrimColor = Color.Transparent,
     ) {
-        Column(Modifier.fillMaxWidth().heightIn(max = height.dp).navigationBarsPadding(), content = content)
+        // (Fixed: as tall with little in it as with much.)
+        val tall = if (fixed) Modifier.height(height.dp) else Modifier.heightIn(max = height.dp)
+        Column(Modifier.fillMaxWidth().then(tall).navigationBarsPadding(), content = content)
     }
 }
 
@@ -167,7 +169,7 @@ fun EnhanceSheet(store: Store, now: NowState?, onClose: () -> Unit) {
     val state by store.enhance.collectAsStateWithLifecycle()
     val e = state ?: return
     var tab by rememberSaveable { mutableStateOf(0) }
-    LowSheet(onClose) {
+    LowSheet(onClose, fixed = true) {
         Title("Effects") {
             Switch(
                 e.enabled, { v -> store.send { setEnhanced(v) } },
@@ -184,6 +186,8 @@ fun EnhanceSheet(store: Store, now: NowState?, onClose: () -> Unit) {
         val scroll = remember(tab) { ScrollState(0) }
         Column(
             Modifier
+                .weight(1f)
+                .scrollbar(scroll, MaterialTheme.colorScheme.onSurfaceVariant)
                 .verticalScroll(scroll)
                 .graphicsLayer(alpha = if (e.enabled) 1f else 0.5f)
                 .padding(vertical = 8.dp),
@@ -222,15 +226,16 @@ fun EnhanceSheet(store: Store, now: NowState?, onClose: () -> Unit) {
                     }
                 }
                 HDR -> {
-                    Note(e.hdrNote)
-                    SectionTitle("Tone mapping")
-                    e.toneCurves.forEachIndexed { i, c ->
-                        Choice(c.label, c.detail, e.toneCurve.toInt() == i) { store.send { setToneCurve(i.toUInt()) } }
-                    }
                     SwitchLine("Scene by scene", "Measures how bright each scene is, where the phone can", e.peakDetect) { v ->
                         store.send { setPeakDetect(v) }
                     }
                     sliders()
+                    DropdownLine(
+                        "Tone mapping", e.toneCurves.map { it.label }, e.toneCurve.toInt(),
+                        notes = e.toneCurves.map { it.detail },
+                    ) { i -> store.send { setToneCurve(i.toUInt()) } }
+                    e.toneCurves.getOrNull(e.toneCurve.toInt())?.let { Note(it.detail) }
+                    Note(e.hdrNote)
                 }
                 else -> sliders()
             }
