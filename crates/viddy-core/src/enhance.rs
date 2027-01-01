@@ -307,6 +307,8 @@ pub struct Enhancements {
     pub dialogue: f32,
     /// The equalizer's bands (`EQ_BANDS`), -12..12 dB.
     pub eq: [f32; 10],
+    /// The equalizer is in use: off, its bands are kept but not heard.
+    pub eq_on: bool,
     /// -100..100.
     pub brightness: f32,
     pub contrast: f32,
@@ -370,6 +372,7 @@ impl Default for Enhancements {
             night: 0.0,
             dialogue: 0.0,
             eq: [0.0; 10],
+            eq_on: true,
             brightness: 0.0,
             contrast: 0.0,
             saturation: 0.0,
@@ -444,7 +447,7 @@ pub const SLIDERS: &[(&str, &str, f32, f32, u8)] = &[
 ];
 
 /// Which band of the equalizer a slider is.
-fn band(id: &str) -> Option<usize> {
+pub fn band(id: &str) -> Option<usize> {
     let i = id.strip_prefix("eq-")?.parse().ok()?;
     (i < EQ_BANDS.len()).then_some(i)
 }
@@ -542,6 +545,11 @@ impl Enhancements {
         } = v;
     }
 
+    /// A slider that does something: not a band of an equalizer that is off.
+    fn counts(&self, id: &str) -> bool {
+        self.get(id) != 0.0 && (self.eq_on || band(id).is_none())
+    }
+
     /// A slider back where it starts.
     pub fn reset(&mut self, id: &str) {
         self.set(id, Enhancements::default().get(id));
@@ -598,7 +606,7 @@ impl Enhancements {
     pub fn effects(&self) -> Vec<String> {
         let mut out: Vec<String> = SLIDERS
             .iter()
-            .filter(|s| self.get(s.0) != 0.0)
+            .filter(|s| self.counts(s.0))
             .map(|s| {
                 let of = if s.0.starts_with("eq-") {
                     "Equalizer "
@@ -628,7 +636,7 @@ impl Enhancements {
 
     /// Any of the standard effects is on.
     pub fn effects_on(&self) -> bool {
-        SLIDERS.iter().any(|s| self.get(s.0) != 0.0) || !self.choices_on().is_empty()
+        SLIDERS.iter().any(|s| self.counts(s.0)) || !self.choices_on().is_empty()
     }
 
     pub fn ai_on(&self) -> bool {
@@ -1153,7 +1161,8 @@ impl Enhancements {
         if e.hiss > 0.0 {
             out.push(format!("afftdn=nr={:.1}:nf=-40:tn=1", 1.0 + e.hiss * 0.29));
         }
-        for (i, &gain) in e.eq.iter().enumerate() {
+        let eq = if e.eq_on { e.eq } else { [0.0; 10] };
+        for (i, &gain) in eq.iter().enumerate() {
             if gain != 0.0 {
                 out.push(format!("equalizer=f={}:t=o:w=1:g={gain:.0}", EQ_BANDS[i]));
             }
@@ -1189,7 +1198,7 @@ impl Enhancements {
                 1.0 + 2.5 * n
             ));
         }
-        if e.dialogue > 0.0 || e.night > 0.0 || e.eq.iter().any(|&g| g > 0.0) {
+        if e.dialogue > 0.0 || e.night > 0.0 || eq.iter().any(|&g| g > 0.0) {
             // (What was raised must not clip.)
             out.push("alimiter=limit=0.95:level=0".into());
         }
@@ -1806,6 +1815,17 @@ mod tests {
             .any(|f| f.starts_with("colorchannelmixer=rr=1.0000:gg=0.8500")));
         assert!(out.iter().any(|f| f == "vibrance=intensity=0.500"));
         assert_eq!(e.for_export().tone_curve, ToneCurve::Auto);
+    }
+
+    #[test]
+    fn an_equalizer_that_is_off_is_not_heard() {
+        let mut e = Enhancements::default();
+        e.set("eq-0", 6.0);
+        assert!(e.effects_on() && e.sound_filters(2).contains("equalizer"));
+        e.eq_on = false;
+        assert!(!e.effects_on() && e.effects().is_empty());
+        assert_eq!(e.sound_filters(2), "");
+        assert_eq!(e.get("eq-0"), 6.0);
     }
 
     #[test]

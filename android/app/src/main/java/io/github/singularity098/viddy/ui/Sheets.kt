@@ -1,14 +1,18 @@
 package io.github.singularity098.viddy.ui
 
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -36,16 +40,24 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -179,12 +191,11 @@ fun EnhanceSheet(store: Store, now: NowState?, onClose: () -> Unit) {
             val sliders = @Composable {
                 e.sliders.forEachIndexed { i, s ->
                     // (With auto crop it is not the sliders that cut.)
-                    if (s.tab.toInt() == tab && !(tab == SHAPE && e.autoCrop)) {
-                        // (The equalizer's bands go from the low to the high.)
-                        if (s.label == "31 Hz") SectionTitle("Equalizer")
+                    if (s.tab.toInt() == tab && !s.band && !(tab == SHAPE && e.autoCrop)) {
                         SliderLine(store, i, s)
                     }
                 }
+                if (e.sliders.any { it.band && it.tab.toInt() == tab }) Equalizer(store, e)
             }
             when (tab) {
                 REPAIR -> {
@@ -264,6 +275,88 @@ private fun SliderLine(store: Store, i: Int, s: io.github.singularity098.viddy.c
             ),
             modifier = Modifier.semantics { contentDescription = s.label },
         )
+    }
+}
+
+/** The equalizer: its switch, and its bands side by side, low to high. */
+@Composable
+private fun Equalizer(store: Store, e: io.github.singularity098.viddy.core.EnhanceState) {
+    Row(Modifier.fillMaxWidth().padding(end = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) { SectionTitle("Equalizer") }
+        Switch(e.eqOn, { v -> store.send { setEqOn(v) } }, Modifier.semantics { contentDescription = "Equalizer" })
+    }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).graphicsLayer(alpha = if (e.eqOn) 1f else 0.45f)) {
+        e.sliders.forEachIndexed { i, s ->
+            if (s.band) EqBar(store, i, s, Modifier.weight(1f))
+        }
+    }
+    Note("Double tap a bar to set it back to 0.")
+}
+
+/** One band: the value, a bar from its rest up or down, and the frequency. */
+@Composable
+private fun EqBar(store: Store, i: Int, s: io.github.singularity098.viddy.core.Slider, modifier: Modifier) {
+    val look = LocalLook.current
+    val changed = abs(s.value - s.rest) > 0.001f
+    // The finger's place, until the engine has caught up.
+    var moving by remember { mutableStateOf<Float?>(null) }
+    val rest by rememberUpdatedState(s.rest)
+    val words = MaterialTheme.typography.labelSmall
+    val dim = MaterialTheme.colorScheme.onSurfaceVariant
+    val thumb = look.accent
+    val paint = look.paintB
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        // (The "dB" does not fit: every bar has it.)
+        Text(s.text.removeSuffix(" dB"), style = words, color = if (changed) look.accent else dim, maxLines = 1)
+        Canvas(
+            Modifier
+                .fillMaxWidth()
+                .height(140.dp)
+                .padding(vertical = 8.dp)
+                .semantics {
+                    contentDescription = s.label
+                    stateDescription = s.text
+                    progressBarRangeInfo = ProgressBarRangeInfo(s.value, 0f..1f, 23)
+                    setProgress { v ->
+                        store.send { setSlider(i.toUInt(), v) }
+                        true
+                    }
+                }
+                .pointerInput(i) {
+                    fun at(y: Float) {
+                        var v = (1f - y / size.height).coerceIn(0f, 1f)
+                        if (abs(v - rest) < 0.03f) v = rest
+                        moving = v
+                        store.send { setSlider(i.toUInt(), v) }
+                    }
+                    detectVerticalDragGestures(
+                        onDragStart = { at(it.y) },
+                        onDragEnd = { moving = null },
+                        onDragCancel = { moving = null },
+                    ) { change, _ ->
+                        change.consume()
+                        at(change.position.y)
+                    }
+                }
+                .pointerInput(i) {
+                    detectTapGestures(
+                        onDoubleTap = { store.send { resetSlider(i.toUInt()) } },
+                        onTap = {
+                            val v = (1f - it.y / size.height).coerceIn(0f, 1f)
+                            store.send { setSlider(i.toUInt(), v) }
+                        },
+                    )
+                },
+        ) {
+            val v = moving ?: s.value
+            val x = size.width / 2
+            val y = { at: Float -> size.height * (1f - at) }
+            val wide = 8.dp.toPx()
+            drawLine(Color.White.copy(alpha = 0.1f), Offset(x, 0f), Offset(x, size.height), wide, StrokeCap.Round)
+            if (abs(v - s.rest) > 0.001f) drawLine(paint, Offset(x, y(s.rest)), Offset(x, y(v)), wide)
+            drawLine(thumb, Offset(x - 10.dp.toPx(), y(v)), Offset(x + 10.dp.toPx(), y(v)), 6.dp.toPx(), StrokeCap.Round)
+        }
+        Text(s.label.removeSuffix(" Hz").replace(" kHz", "k"), style = words, color = dim, maxLines = 1)
     }
 }
 

@@ -89,7 +89,9 @@ mpv, FFmpeg and yt-dlp are inside the other two.
     it follows each scene, and how bright it comes out. Exports stay HDR, so
     these are for watching only.
   - *Sound*: night mode (quiet parts louder, loud ones held back), dialogue
-    boost, removal of hiss, and a ten-band equalizer.
+    boost, removal of hiss, and a ten-band equalizer: ten upright bars, low to
+    high, with a switch of its own that leaves where they stand. A double click
+    (a double tap) sets a bar back to 0.
   - All of these, and motion and upscaling, are off again each time Viddy
     starts; one switch turns them off and on together.
   - Stabilization works in 8 bits a color, so a 10-bit video loses the other two

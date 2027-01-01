@@ -389,6 +389,8 @@ impl App {
         });
         on!(app, e, on_reset_effect, |a, i: i32| a
             .enhance(|e| e.reset(SLIDERS[i.max(0) as usize].0)));
+        on!(app, e, on_set_eq_on, |a, v: bool| a
+            .enhance(|e| e.eq_on = v));
         on!(app, e, on_reset_effects, |a| a
             .enhance(|e| e.reset_effects()));
         on!(app, e, on_pick_upscaler, |a, i: i32| a
@@ -1638,6 +1640,7 @@ impl App {
         let g = ui.global::<Enhance>();
         let e = self.session.settings.enhancements;
         g.set_enabled(e.enabled);
+        g.set_eq_on(e.eq_on);
         g.set_effects_on(e.enabled && e.effects_on());
         g.set_motion_on(e.enabled && e.interpolation != Interpolation::Off);
         g.set_upscale_on(e.enabled && e.upscaler != Upscaler::Off);
@@ -1656,6 +1659,7 @@ impl App {
                     step: slider_step(i),
                     on: v != rest.get(s.0),
                     tab: s.4 as i32,
+                    band: enhance::band(s.0).is_some(),
                 }
             })
             .collect();

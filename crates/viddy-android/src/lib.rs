@@ -128,6 +128,8 @@ pub struct Slider {
     pub text: String,
     /// Which tab of the effects it is on.
     pub tab: u32,
+    /// A band of the equalizer: a bar standing up.
+    pub band: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -140,6 +142,8 @@ pub struct OptionRow {
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct EnhanceState {
     pub enabled: bool,
+    /// The equalizer is in use.
+    pub eq_on: bool,
     pub sliders: Vec<Slider>,
     pub upscalers: Vec<OptionRow>,
     pub upscaler: u32,
@@ -911,6 +915,9 @@ impl Engine {
     pub fn reset_slider(&self, i: u32) {
         self.with(|s| s.enhance(|e| e.reset(SLIDERS[i as usize].0)));
     }
+    pub fn set_eq_on(&self, on: bool) {
+        self.with(|s| s.enhance(|e| e.eq_on = on));
+    }
     pub fn reset_effects(&self) {
         self.with(|s| s.enhance(|e| e.reset_effects()));
     }
@@ -1467,6 +1474,7 @@ impl Inner {
         };
         EnhanceState {
             enabled: e.enabled,
+            eq_on: e.eq_on,
             sliders: SLIDERS
                 .iter()
                 .enumerate()
@@ -1476,6 +1484,7 @@ impl Inner {
                     rest: slider_at(i, rest.get(s.0)),
                     text: enhance::value_label(s.0, e.get(s.0)),
                     tab: s.4 as u32,
+                    band: enhance::band(s.0).is_some(),
                 })
                 .collect(),
             upscalers: options(s.upscalers()),
