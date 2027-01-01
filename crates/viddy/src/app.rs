@@ -12,8 +12,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use viddy_core::disc::{self, Part};
 use viddy_core::enhance::{
-    self, Aspect, Deinterlace, Interpolation, ToneCurve, Upscaler, INTERPOLATION_HEIGHTS, SLIDERS,
-    UPSCALE_HEIGHTS,
+    self, Aspect, Deinterlace, Interpolation, ToneCurve, Upscaler, INTERPOLATION_HEIGHTS,
+    LOOK_LINES, SLIDERS, UPSCALE_HEIGHTS,
 };
 use viddy_core::export::{Container, VideoCodec, HEIGHTS, QUALITIES};
 use viddy_core::online::{Cookies, SAVE_AS};
@@ -31,7 +31,7 @@ use crate::pills::Pills;
 use crate::window::{self, WinPhase};
 use crate::{
     About, Address, Browser, Choice, Discs, Effect, Enhance, Export, Info, InfoRow, InfoSection,
-    JobRow, Jobs, Look, MainWindow, Now, Panels, Prefs, Subs, Theme,
+    JobRow, Jobs, Look, MainWindow, Now, Panels, Prefs, ShaderChoice, Subs, Theme,
 };
 
 #[derive(Default)]
@@ -396,6 +396,22 @@ impl App {
             .enhance(|e| e.eq_on = v));
         on!(app, e, on_reset_effects, |a| a
             .enhance(|e| e.reset_effects()));
+        on!(app, e, on_pick_look, |a, i: i32| a
+            .enhance(|e| e.look = enhance::Look::ALL[i.max(0) as usize]));
+        on!(app, e, on_set_look_lines, |a, i: i32| a
+            .enhance(|e| e.look_lines = LOOK_LINES[i.max(0) as usize]));
+        on!(app, e, on_set_curved, |a, v: bool| a
+            .enhance(|e| e.curved = v));
+        on!(app, e, on_toggle_shader, |a, i: i32| {
+            a.session.toggle_shader(i.max(0) as usize);
+            a.sync_enhance();
+            a.sync_now()
+        });
+        on!(app, e, on_choose_shader_folder, |a| a.pick("shaders"));
+        on!(app, e, on_rescan_shaders, |a| {
+            a.session.rescan_shaders();
+            a.sync_enhance()
+        });
         on!(app, e, on_pick_upscaler, |a, i: i32| {
             a.session.pick_upscaler(i.max(0) as usize);
             a.sync_enhance();
@@ -609,6 +625,11 @@ impl App {
             a.session.set_export_dir(None);
             a.sync_prefs()
         });
+        on!(app, p, on_clear_shader_folder, |a| {
+            a.session.set_shader_folder(None);
+            a.sync_enhance();
+            a.sync_prefs()
+        });
         on!(app, p, on_choose_dir, |a, which: SharedString| a
             .pick(&which));
         on!(app, p, on_set_theme, |a, i: i32| {
@@ -795,6 +816,17 @@ impl App {
             })));
         let e = ui.global::<Enhance>();
         e.set_aspects(list(Aspect::ALL.map(|a| a.label())));
+        e.set_line_counts(list(LOOK_LINES.map(|n| n.to_string())));
+        e.set_looks(ModelRc::new(VecModel::from(
+            enhance::Look::ALL
+                .map(|l| Choice {
+                    label: ss(l.label()),
+                    detail: ss(l.detail()),
+                    enabled: true,
+                    versions: ModelRc::default(),
+                })
+                .to_vec(),
+        )));
         e.set_tone_curves(ModelRc::new(VecModel::from(
             ToneCurve::ALL
                 .map(|c| Choice {
@@ -1140,6 +1172,10 @@ impl App {
                 let s = &self.session.settings;
                 s.save_dir(&s.export_dir)
             }
+            "shaders" => {
+                let s = &self.session.settings;
+                s.save_dir(&s.shader_folder)
+            }
             _ => self.files.dir.clone(),
         };
         std::thread::spawn(move || {
@@ -1188,6 +1224,11 @@ impl App {
             "exports" => {
                 self.session.set_export_dir(Some(p));
                 self.sync_prefs();
+            }
+            "shaders" => {
+                self.session.set_shader_folder(Some(p));
+                self.sync_prefs();
+                self.sync_enhance();
             }
             _ => {
                 self.session.settings.download_dir = Some(p);
@@ -1255,6 +1296,11 @@ impl App {
             Some(d) if smb::is_remote(d) => d.clone(),
             _ => s.save_dir(&s.download_dir),
         })));
+        p.set_shader_folder_set(s.shader_folder.is_some());
+        p.set_shader_folder(ss(s
+            .shader_folder
+            .as_deref()
+            .map_or_else(|| "For your own shaders, made for mpv".into(), tilde)));
         p.set_exports_set(s.export_dir.is_some());
         p.set_export_dir(ss(match &s.export_dir {
             Some(d) if smb::is_remote(d) || d.is_dir() => tilde(d),
@@ -1711,6 +1757,24 @@ impl App {
             g.set_interpolations(choices(interpolations));
         }
         let (family, version) = e.upscaler.place();
+        g.set_look(e.look as i32);
+        g.set_lined(e.look.lined());
+        let lines = LOOK_LINES.iter().position(|n| *n == e.look_lines);
+        g.set_look_lines(lines.map_or(-1, |i| i as i32));
+        g.set_curved(e.curved);
+        let shaders: Vec<ShaderChoice> = self
+            .session
+            .shader_rows()
+            .into_iter()
+            .map(|s| ShaderChoice {
+                name: ss(s.name),
+                order: s.order as i32,
+                enabled: s.enabled,
+            })
+            .collect();
+        g.set_shaders(ModelRc::new(VecModel::from(shaders)));
+        g.set_shader_note(ss(self.session.shader_note()));
+        g.set_shader_folder_set(self.session.settings.shader_folder.is_some());
         g.set_upscaler(family as i32);
         g.set_upscaler_version(version as i32);
         g.set_upscaler_sized(e.upscaler.filters());

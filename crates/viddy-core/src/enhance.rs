@@ -229,6 +229,43 @@ impl Deinterlace {
     }
 }
 
+/// A screen or a tape of the past, for the picture to look as if on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Look {
+    #[default]
+    Off,
+    Crt,
+    Lcd,
+    Vhs,
+}
+
+impl Look {
+    pub const ALL: [Look; 4] = [Look::Off, Look::Crt, Look::Lcd, Look::Vhs];
+    pub fn label(self) -> &'static str {
+        match self {
+            Look::Off => "None",
+            Look::Crt => "CRT",
+            Look::Lcd => "LCD grid",
+            Look::Vhs => "VHS",
+        }
+    }
+    pub fn detail(self) -> &'static str {
+        match self {
+            Look::Off => "The picture as it is.",
+            Look::Crt => "A picture tube: scanlines and stripes of colour.",
+            Look::Lcd => "A handheld's screen: square pixels with gaps between.",
+            Look::Vhs => "A worn video tape: smeared colour, noise, bad tracking.",
+        }
+    }
+    /// It draws the picture in lines, and how many is a choice.
+    pub fn lined(self) -> bool {
+        matches!(self, Look::Crt | Look::Lcd)
+    }
+}
+
+/// How many lines a look may draw the picture in.
+pub const LOOK_LINES: [u32; 4] = [240, 360, 480, 576];
+
 /// How HDR's brightness is fitted to an ordinary screen: the curves mpv's
 /// renderer has.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -380,6 +417,14 @@ pub struct Enhancements {
     pub eq: [f32; 10],
     /// The equalizer is in use: off, its bands are kept but not heard.
     pub eq_on: bool,
+    pub look: Look,
+    /// How many shaders of your own are on (the session knows which).
+    #[serde(skip)]
+    pub own: u32,
+    /// For the looks that are `lined`: one of `LOOK_LINES`.
+    pub look_lines: u32,
+    /// The CRT's glass is bent.
+    pub curved: bool,
     /// -100..100.
     pub brightness: f32,
     pub contrast: f32,
@@ -444,6 +489,10 @@ impl Default for Enhancements {
             dialogue: 0.0,
             eq: [0.0; 10],
             eq_on: false,
+            look: Look::Off,
+            own: 0,
+            look_lines: LOOK_LINES[0],
+            curved: true,
             brightness: 0.0,
             contrast: 0.0,
             saturation: 0.0,
@@ -474,11 +523,12 @@ impl Default for Enhancements {
 
 /// The tabs the sliders and choices are sorted into.
 pub const PICTURE: u8 = 0;
-pub const REPAIR: u8 = 1;
-pub const SHAPE: u8 = 2;
-pub const HDR: u8 = 3;
-pub const SOUND: u8 = 4;
-pub const TABS: [&str; 5] = ["Picture", "Repair", "Shape", "HDR", "Sound"];
+pub const LOOKS: u8 = 1;
+pub const REPAIR: u8 = 2;
+pub const SHAPE: u8 = 3;
+pub const HDR: u8 = 4;
+pub const SOUND: u8 = 5;
+pub const TABS: [&str; 6] = ["Picture", "Looks", "Repair", "Shape", "HDR", "Sound"];
 
 /// The equalizer's bands, in Hz.
 pub const EQ_BANDS: [u32; 10] = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
@@ -646,6 +696,14 @@ impl Enhancements {
     /// The choices that are not as they were, in words.
     fn choices_on(&self) -> Vec<String> {
         let mut out = Vec::new();
+        if self.look != Look::Off {
+            out.push(format!("{} look", self.look.label()));
+        }
+        match self.own {
+            0 => {}
+            1 => out.push("1 shader of yours".into()),
+            n => out.push(format!("{n} shaders of yours")),
+        }
         if self.rotate != 0 {
             out.push(format!("Rotated {}°", self.rotate));
         }
@@ -951,7 +1009,33 @@ impl Enhancements {
                 code: fill(include_str!("../shaders/noise.glsl"), self.noise_strays()),
             });
         }
+        // Last: a screen shows all that came before.
+        out.extend(self.look_shader());
         out
+    }
+
+    fn look_shader(&self) -> Option<Shader> {
+        let code = match self.look {
+            Look::Off => return None,
+            Look::Crt => include_str!("../shaders/crt.glsl"),
+            Look::Lcd => include_str!("../shaders/lcd.glsl"),
+            Look::Vhs => include_str!("../shaders/vhs.glsl"),
+        };
+        let (mut name, mut code) = (format!("look-{:?}", self.look), code.to_string());
+        if self.look.lined() {
+            let lines = self.look_lines.clamp(120, 1080);
+            name += &format!("-{lines}");
+            code = code.replace("float(LINES)", &format!("{lines}.0"));
+        }
+        if self.look == Look::Crt {
+            let curved = self.curved as u8;
+            name += &format!("-{curved}");
+            code = code.replace("#if CURVED", &format!("#if {curved}"));
+        }
+        Some(Shader {
+            name: name + ".glsl",
+            code,
+        })
     }
 
     /// How far the noise strays (its standard deviation), of black to white.
@@ -1354,7 +1438,7 @@ impl Enhancements {
                     e.deband_threshold() / 16.384
                 );
             }
-            if !e.shaders(true).is_empty() {
+            if !e.shaders(true).is_empty() || e.own > 0 {
                 f += &format!(":custom_shader_path={}", escape(&shader.to_string_lossy()));
             }
             out.push(f);
@@ -1402,17 +1486,27 @@ impl Enhancements {
         out
     }
 
-    /// The shaders of an export, as one file.
-    pub fn export_shader(&self) -> String {
+    /// The shaders of an export, as one file; `own` are yours.
+    pub fn export_shader(&self, own: &[Shader]) -> String {
         if !self.enabled {
             return String::new();
         }
         // (libplacebo, by Vulkan.)
-        self.shaders(true)
+        let mut shaders = self.shaders(true);
+        add_own(&mut shaders, own);
+        shaders
             .into_iter()
             .map(|s| s.code + "\n")
             .collect::<String>()
     }
+}
+
+/// Puts your own shaders in their place: after all but the look, which is
+/// the screen they are seen on.
+pub fn add_own(shaders: &mut Vec<Shader>, own: &[Shader]) {
+    let at = shaders.iter().position(|s| s.name.starts_with("look-"));
+    let at = at.unwrap_or(shaders.len());
+    shaders.splice(at..at, own.iter().cloned());
 }
 
 /// A slider's value as it reads: "40", "+12", "10 %".
@@ -1977,6 +2071,41 @@ mod tests {
     }
 
     #[test]
+    fn looks_come_last() {
+        let mut e = Enhancements {
+            noise: 10.0,
+            upscaler: Upscaler::Fsr1,
+            ..Default::default()
+        };
+        for look in Look::ALL {
+            e.look = look;
+            let p = e.playback(&HD, FULL);
+            assert_eq!(p.shaders.len(), 2 + (look != Look::Off) as usize);
+            let last = p.shaders.last().unwrap();
+            assert_eq!(look != Look::Off, last.name.starts_with("look-"));
+            // Nothing is left to be filled in.
+            assert!(!last.code.contains("LINES)") && !last.code.contains("#if CURVED"));
+        }
+        // Each form of a look has a file of its own.
+        e.look = Look::Crt;
+        let name = |e: &Enhancements| e.playback(&HD, FULL).shaders[2].name.clone();
+        let bent = name(&e);
+        e.curved = false;
+        assert_ne!(name(&e), bent);
+        e.look_lines = 480;
+        assert!(e.playback(&HD, FULL).shaders[2].code.contains("480.0"));
+        assert!(e.effects_on() && e.effects() == ["Noise 10", "CRT look"]);
+        let own = Shader {
+            name: "own-1.glsl".into(),
+            code: "// mine\n".into(),
+        };
+        let all = e.export_shader(std::slice::from_ref(&own));
+        assert!(all.find("// mine").unwrap() < all.find("Viddy CRT look").unwrap());
+        e.reset_effects();
+        assert_eq!(e.look, Look::Off);
+    }
+
+    #[test]
     fn switched_off_is_off() {
         let mut e = Enhancements {
             enabled: false,
@@ -1989,7 +2118,7 @@ mod tests {
         assert_eq!(prop(&e.playback(&HD, FULL), "video-crop"), "");
         e.enabled = true;
         assert_eq!(e.playback(&HD, FULL).shaders.len(), 2);
-        assert!(!e.export_shader().contains("AMOUNT"));
+        assert!(!e.export_shader(&[]).contains("AMOUNT"));
     }
 
     #[test]

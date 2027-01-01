@@ -1,7 +1,7 @@
 //! Exporting what is open: into another container as it is (a remux: quick,
 //! nothing lost), or re-encoded with the enhancements that are on.
 
-use crate::enhance::{Caps, Enhancements, Interpolation, Upscaler, VideoShape};
+use crate::enhance::{Caps, Enhancements, Interpolation, Look, Shader, Upscaler, VideoShape};
 use crate::probe::{Probe, Stream};
 use crate::process::{self, Cancel};
 use crate::tools;
@@ -264,6 +264,8 @@ pub struct Encode {
     /// 0: the video's own.
     pub height: u32,
     pub enhancements: Enhancements,
+    /// Your own shaders that are on.
+    pub own_shaders: Vec<Shader>,
     /// The player saw that the video is interlaced (not every file says so).
     pub interlaced: bool,
     pub speed: f64,
@@ -735,8 +737,15 @@ impl Plan {
         if e.enhancements.active() {
             if gpu_filters_work() {
                 let f = TempFile::new("glsl");
-                std::fs::write(&f.0, e.enhancements.export_shader())?;
+                std::fs::write(&f.0, e.enhancements.export_shader(&e.own_shaders))?;
                 plan.shader = Some(f);
+            } else if e.enhancements.enabled
+                && (e.enhancements.look != Look::Off || e.enhancements.own > 0)
+            {
+                plan.note = Some(
+                    "The looks and shaders were left out: they need FFmpeg with Vulkan, which isn't available here"
+                        .to_string(),
+                );
             } else if e.enhancements.upscaler != Upscaler::Off && !e.enhancements.upscaler.filters()
             {
                 plan.note = Some(
@@ -912,6 +921,7 @@ mod tests {
             height: 0,
             interlaced: false,
             enhancements: Enhancements::default(),
+            own_shaders: Vec::new(),
             speed: 1.0,
             pitch: 0,
             caps: Caps {

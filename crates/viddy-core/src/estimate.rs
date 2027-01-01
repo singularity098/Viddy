@@ -354,6 +354,7 @@ mod tests {
                 height: 0,
                 interlaced: false,
                 enhancements: Enhancements::default(),
+                own_shaders: Vec::new(),
                 speed: 1.0,
                 pitch: 0,
                 caps: Caps::default(),

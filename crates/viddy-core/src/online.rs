@@ -573,6 +573,7 @@ pub fn save(s: &Save, cancel: &Cancel, mut progress: impl FnMut(SaveProgress)) -
         height: 0,
         interlaced: false,
         enhancements: Default::default(),
+        own_shaders: Vec::new(),
         speed: 1.0,
         pitch: 0,
         caps: Default::default(),

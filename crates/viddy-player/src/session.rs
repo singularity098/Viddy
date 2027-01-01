@@ -13,12 +13,13 @@ use viddy_core::camera::{self, Camera, Sphere};
 #[cfg(not(target_os = "android"))]
 use viddy_core::disc::{self, Disc, Part};
 use viddy_core::enhance::{
-    self, Caps, Deinterlace, Enhancements, Interpolation, Upscaler, VideoShape,
+    self, Caps, Deinterlace, Enhancements, Interpolation, Shader, Upscaler, VideoShape,
     INTERPOLATION_HEIGHTS, UPSCALE_HEIGHTS,
 };
 use viddy_core::estimate;
 use viddy_core::export::{self, Container, Encode, Job, Source, VideoCodec};
 use viddy_core::online::{self, Cookies, Media, Save, Subtitle};
+use viddy_core::own_shaders::{self, OwnShader};
 use viddy_core::probe::{Probe, Stream};
 use viddy_core::process::Cancel;
 use viddy_core::settings::{ReplayGain, Settings};
@@ -136,6 +137,16 @@ enum Bars {
     Found(Option<[f32; 4]>),
 }
 
+/// One of your own shaders, as it is listed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShaderRow {
+    pub name: String,
+    /// Its place among those on, from 1; 0 where it is off.
+    pub order: u32,
+    /// It can run here.
+    pub enabled: bool,
+}
+
 const SWITCHED_OFF: &str = "All enhancements are switched off, in the Effects.";
 
 /// What the export dialog holds.
@@ -209,6 +220,9 @@ pub struct Session {
     caps_known: bool,
     /// How fast Real-ESRGAN is, is being tried.
     trying: bool,
+    /// The shaders in your folder, and those of them that are on, in order.
+    own_found: Vec<OwnShader>,
+    own_on: Vec<PathBuf>,
     address: Address,
     estimate: Estimate,
     jobs: Vec<JobInfo>,
@@ -287,6 +301,8 @@ impl Session {
             gpu: Err(String::new()),
             caps_known: true,
             trying: false,
+            own_found: Vec::new(),
+            own_on: Vec::new(),
             address: Address::default(),
             estimate: Estimate::default(),
             jobs: Vec::new(),
@@ -1146,6 +1162,10 @@ impl Session {
 
     pub fn enhance(&mut self, f: impl FnOnce(&mut Enhancements)) {
         f(&mut self.settings.enhancements);
+        // (Reset, or forgotten.)
+        if self.settings.enhancements.own == 0 {
+            self.own_on.clear();
+        }
         self.tell_enhancements();
         self.changed();
     }
@@ -1292,7 +1312,86 @@ impl Session {
         if untried {
             e.upscaler = Upscaler::Off;
         }
+        e.own = self.own_on.len() as u32;
+        self.player.set_own_shaders(self.own_shaders());
         self.player.set_enhancements(&e);
+    }
+
+    // ----------------------------------------------------- your own shaders
+
+    /// The folder looked in (none: not chosen).
+    pub fn set_shader_folder(&mut self, dir: Option<PathBuf>) {
+        self.settings.shader_folder = dir;
+        self.own_on.clear();
+        self.rescan_shaders();
+        self.changed();
+    }
+
+    /// Looks in the folder again. (Only when asked: it may be on a share.)
+    pub fn rescan_shaders(&mut self) {
+        self.own_found = self
+            .settings
+            .shader_folder
+            .as_deref()
+            .map_or_else(Vec::new, own_shaders::find);
+        let found = &self.own_found;
+        self.own_on.retain(|p| found.iter().any(|s| s.path == *p));
+        self.tell_own();
+    }
+
+    fn tell_own(&mut self) {
+        self.settings.enhancements.own = self.own_on.len() as u32;
+        self.tell_enhancements();
+    }
+
+    /// Those that are on, in the order they were turned on.
+    fn own_shaders(&self) -> Vec<Shader> {
+        self.own_on
+            .iter()
+            .filter_map(|p| own_shaders::load(p))
+            .collect()
+    }
+
+    pub fn shader_rows(&self) -> Vec<ShaderRow> {
+        let computes = self.caps.compute && self.player.computes();
+        self.own_found
+            .iter()
+            .map(|s| ShaderRow {
+                name: s.name.clone(),
+                order: self
+                    .own_on
+                    .iter()
+                    .position(|p| *p == s.path)
+                    .map_or(0, |i| i as u32 + 1),
+                enabled: computes || !s.computes,
+            })
+            .collect()
+    }
+
+    pub fn toggle_shader(&mut self, i: usize) {
+        let Some(path) = self.own_found.get(i).map(|s| s.path.clone()) else {
+            return;
+        };
+        match self.own_on.iter().position(|p| *p == path) {
+            Some(at) => {
+                self.own_on.remove(at);
+            }
+            None if self.shader_rows()[i].enabled => self.own_on.push(path),
+            None => return,
+        }
+        self.tell_own();
+    }
+
+    /// What is to be said below them.
+    pub fn shader_note(&self) -> String {
+        match &self.settings.shader_folder {
+            None => "Choose a folder with shaders made for mpv, here or in Settings.".into(),
+            Some(d) if self.own_found.is_empty() => {
+                format!("No shaders made for mpv in {}.", d.display())
+            }
+            Some(_) if self.own_on.len() > 1 => "They run in the order of their numbers.".into(),
+            Some(_) => String::new(),
+        }
     }
 
     /// Real-ESRGAN is on, and how fast it is here is not known yet.
@@ -1918,6 +2017,11 @@ impl Session {
                 quality: c.quality,
                 hardware: c.hardware,
                 height: export::HEIGHTS[c.height.min(export::HEIGHTS.len() - 1)],
+                own_shaders: if enhancements.enabled {
+                    self.own_shaders()
+                } else {
+                    Vec::new()
+                },
                 enhancements,
                 interlaced: self.player.state().shape.interlaced,
                 speed: self.speed,
@@ -2079,6 +2183,14 @@ impl Session {
                     ));
                 }
                 Event::Trouble(why) => out.push(Notice::Toast(why, true)),
+                Event::ShaderFailed => {
+                    self.own_on.clear();
+                    self.tell_own();
+                    out.push(Notice::Toast(
+                        "Your shaders are off: one of them doesn't work here".into(),
+                        true,
+                    ));
+                }
             }
         }
         self.settle_sphere();

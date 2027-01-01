@@ -138,6 +138,7 @@ fun PlayerScreen(
     onExport: () -> Unit,
     onTurn: () -> Unit,
     onSubtitleFile: () -> Unit,
+    onChooseShaders: () -> Unit,
     onShare: (String) -> Unit,
     /** Told whether the controls show. */
     onControls: (Boolean) -> Unit,
@@ -303,7 +304,7 @@ fun PlayerScreen(
 
     if (!small) when (sheet) {
         Sheet.Subtitles -> SubtitlesSheet(store, now, onFile = onSubtitleFile, onClose = { sheet = null })
-        Sheet.Enhance -> EnhanceSheet(store, now, onClose = { sheet = null })
+        Sheet.Enhance -> EnhanceSheet(store, now, onChooseShaders = onChooseShaders, onClose = { sheet = null })
         Sheet.Motion -> MotionSheet(store, onClose = { sheet = null })
         Sheet.Upscale -> UpscaleSheet(store, onClose = { sheet = null })
         Sheet.ThreeD -> ThreeDSheet(store, onClose = { sheet = null })

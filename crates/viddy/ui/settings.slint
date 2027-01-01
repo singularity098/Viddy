@@ -30,6 +30,10 @@ export global Prefs {
     in property <bool> exports-set;
     in property <string> export-dir;
     callback clear-export-dir;
+    // Where your own shaders are, if chosen.
+    in property <bool> shader-folder-set;
+    in property <string> shader-folder;
+    callback clear-shader-folder;
     // Its version, or what its update says.
     in property <string> ytdlp;
     in property <bool> ytdlp-busy;
@@ -289,6 +293,15 @@ export component SettingsPanel inherits Rectangle {
                                 spacing: 8px;
                                 if Prefs.exports-set: BigButton { y: (parent.height - self.height) / 2; text: "Beside the video"; tip: "Each export goes into the folder of its video again"; clicked => { root.interacted(); Prefs.clear-export-dir(); } }
                                 BigButton { y: (parent.height - self.height) / 2; text: "Choose…"; icon-line: Icons.folder-line; clicked => { root.interacted(); Prefs.choose-dir("exports"); } }
+                            }
+                        }
+                        SettingRow {
+                            label: "Shader folder";
+                            detail: Prefs.shader-folder;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                if Prefs.shader-folder-set: BigButton { y: (parent.height - self.height) / 2; text: "None"; tip: "Stop listing the shaders in it"; clicked => { root.interacted(); Prefs.clear-shader-folder(); } }
+                                BigButton { y: (parent.height - self.height) / 2; text: "Choose…"; icon-line: Icons.folder-line; clicked => { root.interacted(); Prefs.choose-dir("shaders"); } }
                             }
                         }
                     }

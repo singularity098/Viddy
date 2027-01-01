@@ -87,3 +87,11 @@ export struct InfoSection {
     title: string,
     rows: [InfoRow],
 }
+
+// One of your own shaders.
+export struct ShaderChoice {
+    name: string,
+    // Its place among those on, from 1; 0 where it is off.
+    order: int,
+    enabled: bool,
+}

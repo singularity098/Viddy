@@ -237,6 +237,16 @@ fun SettingsScreen(
                 }
             }
 
+            item { SectionTitle("Shaders") }
+            item {
+                ButtonRow("Shader folder", s.shaderFolder ?: "For your own shaders, made for mpv", "Choose…") { onPickFolder("shaders") }
+            }
+            if (s.shaderFolder != null) item {
+                TextButton(onClick = { store.send { setShaderFolder(null) } }, Modifier.padding(horizontal = 8.dp)) {
+                    Text("Use no shader folder")
+                }
+            }
+
             item { SectionTitle("File browser") }
             item {
                 SwitchRow("Show every file", "Not only folders, video and music.", s.showAll) {

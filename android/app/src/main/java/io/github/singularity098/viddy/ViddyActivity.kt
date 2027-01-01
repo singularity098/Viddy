@@ -106,6 +106,7 @@ class ViddyActivity : ComponentActivity(), Host {
             "download" -> store.send { setDownloadDir(path) }
             "export" -> exportFolder = path
             "exports" -> store.send { setExportDir(path) }
+            "shaders" -> store.send { setShaderFolder(path) }
         }
     }
 
@@ -376,7 +377,11 @@ class ViddyActivity : ComponentActivity(), Host {
         elsewhere = true
         try {
             val s = store.settings.value
-            val start = if (which == "exports") s?.exportDir ?: s?.downloadDir else s?.downloadDir
+            val start = when (which) {
+                "exports" -> s?.exportDir
+                "shaders" -> s?.shaderFolder
+                else -> null
+            } ?: s?.downloadDir
             pickFolder.launch(Folders.documentUriFor(start))
         } catch (e: Exception) {
             picking = null

@@ -30,7 +30,7 @@ use viddy_core::enhance::{Caps, Enhancements, Interpolation, Playback, VideoShap
 use viddy_core::export::{Source, DOLBY_VISION};
 use viddy_core::settings::ReplayGain;
 use viddy_core::view::{self, View};
-use viddy_core::{enhance::Shader, lang};
+use viddy_core::{enhance, enhance::Shader, lang};
 
 /// What makes a picture smaller, as after a network that doubled it. mpv's
 /// flat kernels (mitchell, hermite, ...) come with weights it never set
@@ -167,6 +167,8 @@ impl State {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
+    /// One of your own shaders could not be compiled.
+    ShaderFailed,
     /// Opened, and about to play.
     Loaded,
     /// Played to its end.
@@ -216,6 +218,10 @@ pub struct Player {
     hardware: bool,
     shader_dir: PathBuf,
     enhancements: Enhancements,
+    /// Your own shaders that are on.
+    own_shaders: Vec<Shader>,
+    /// One of them did not compile, and that is not told yet.
+    own_failed: bool,
     view: View,
     /// This libmpv's shaders take the values that say where one looks.
     can_view: bool,
@@ -525,6 +531,8 @@ impl Player {
             hardware: o.hardware_decoding,
             shader_dir: o.shader_dir,
             enhancements: Enhancements::default(),
+            own_shaders: Vec::new(),
+            own_failed: false,
             view: View::default(),
             can_view,
             moved: None,
@@ -1067,6 +1075,12 @@ impl Player {
         self.apply();
     }
 
+    /// For the next `set_enhancements`.
+    pub fn set_own_shaders(&mut self, own: Vec<Shader>) {
+        self.own_shaders = own;
+        self.own_failed = false;
+    }
+
     pub fn set_caps(&mut self, caps: Caps) {
         self.caps = caps;
         self.apply();
@@ -1202,6 +1216,9 @@ impl Player {
         // mpv keeps a shader file's text by its path, so each text has its
         // own file.
         let mut shaders = shaders;
+        if self.enhancements.enabled {
+            enhance::add_own(&mut shaders, &self.own_shaders);
+        }
         if in_view {
             // After the upscaling, before what is done at the screen's size.
             let at = shaders.iter().take_while(|s| s.name.starts_with("up-"));
@@ -1386,6 +1403,13 @@ impl Player {
                     let (from, text) = unsafe { (mpv::text(l.prefix), mpv::text(l.text)) };
                     let text = text.trim();
                     log::warn!("mpv {from}: {text}");
+                    // (What the graphics driver says of a shader it refuses.)
+                    if l.log_level <= 20
+                        && !self.own_shaders.is_empty()
+                        && text.contains("(status=0)")
+                    {
+                        self.own_failed = true;
+                    }
                     if l.log_level <= 20 && self.last_error.is_empty() {
                         self.last_error = text.to_string();
                     }
@@ -1467,6 +1491,9 @@ impl Player {
                 }
                 _ => {}
             }
+        }
+        if std::mem::take(&mut self.own_failed) {
+            out.push(Event::ShaderFailed);
         }
         out
     }

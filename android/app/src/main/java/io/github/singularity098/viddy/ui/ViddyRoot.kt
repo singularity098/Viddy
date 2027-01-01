@@ -49,7 +49,7 @@ enum class Screen { Free, Wide, Tall }
 interface Host {
     fun moveToBack()
 
-    /** "video", "download", "export" (this one) or "exports" (all from now on). */
+    /** "video", "download", "export" (this one), "exports" (all from now on) or "shaders". */
     fun pickFolder(which: String)
 
     /** "subtitle" or "cookies". */
@@ -244,6 +244,7 @@ fun ViddyRoot(store: Store, host: Host) {
                 },
                 onControls = { controls = it },
                 onSubtitleFile = { host.pickFile("subtitle") },
+                onChooseShaders = { host.pickFolder("shaders") },
                 onShare = host::share,
             )
 

@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use viddy_core::enhance::{
-    self, Aspect, Caps, Deinterlace, Interpolation, ToneCurve, Upscaler, INTERPOLATION_HEIGHTS,
-    SLIDERS,
+    self, Aspect, Caps, Deinterlace, Interpolation, Look, ToneCurve, Upscaler,
+    INTERPOLATION_HEIGHTS, LOOK_LINES, SLIDERS,
 };
 use viddy_core::export::{Container, VideoCodec, HEIGHTS, QUALITIES};
 use viddy_core::formats::{self, Kind};
@@ -143,6 +143,15 @@ pub struct OptionRow {
     pub versions: Vec<String>,
 }
 
+/// One of your own shaders.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct ShaderChoice {
+    pub name: String,
+    /// Its place among those on, from 1; 0 where it is off.
+    pub order: u32,
+    pub enabled: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct EnhanceState {
     pub enabled: bool,
@@ -156,6 +165,16 @@ pub struct EnhanceState {
     pub effects_on: bool,
     pub motion_on: bool,
     pub upscale_on: bool,
+    pub looks: Vec<OptionRow>,
+    pub look: u32,
+    /// The look picked draws in lines, and how many there may be.
+    pub lined: bool,
+    pub line_counts: Vec<u32>,
+    pub look_lines: u32,
+    pub curved: bool,
+    pub shaders: Vec<ShaderChoice>,
+    pub shader_note: String,
+    pub shader_folder_set: bool,
     pub tone_curves: Vec<OptionRow>,
     pub tone_curve: u32,
     pub peak_detect: bool,
@@ -283,6 +302,8 @@ pub struct SettingsState {
     pub download_dir: String,
     /// None: exports go beside the video.
     pub export_dir: Option<String>,
+    /// Where your own shaders are, if chosen.
+    pub shader_folder: Option<String>,
     pub version: String,
     pub config_path: String,
 }
@@ -934,6 +955,19 @@ impl Engine {
     pub fn pick_interpolation(&self, i: u32) {
         self.with(|s| s.enhance(|e| e.interpolation = Interpolation::ALL[i as usize]));
     }
+    pub fn pick_look(&self, i: u32) {
+        if let Some(l) = Look::ALL.get(i as usize) {
+            self.with(|s| s.enhance(|e| e.look = *l));
+        }
+    }
+    pub fn set_look_lines(&self, lines: u32) {
+        if LOOK_LINES.contains(&lines) {
+            self.with(|s| s.enhance(|e| e.look_lines = lines));
+        }
+    }
+    pub fn set_curved(&self, on: bool) {
+        self.with(|s| s.enhance(|e| e.curved = on));
+    }
     pub fn set_tone_curve(&self, i: u32) {
         if let Some(c) = ToneCurve::ALL.get(i as usize) {
             self.with(|s| s.enhance(|e| e.tone_curve = *c));
@@ -1209,6 +1243,19 @@ impl Engine {
     /// None: beside the video.
     pub fn set_export_dir(&self, dir: Option<String>) {
         self.with(|s| s.set_export_dir(dir.map(PathBuf::from)));
+    }
+
+    /// None: no folder of shaders.
+    pub fn set_shader_folder(&self, dir: Option<String>) {
+        self.with(|s| s.set_shader_folder(dir.map(PathBuf::from)));
+    }
+
+    pub fn toggle_shader(&self, i: u32) {
+        self.with(|s| s.toggle_shader(i as usize));
+    }
+
+    pub fn rescan_shaders(&self) {
+        self.with(|s| s.rescan_shaders());
     }
 
     pub fn add_video_dir(&self, dir: String) {
@@ -1503,6 +1550,30 @@ impl Inner {
             effects_on: e.enabled && e.effects_on(),
             motion_on: e.enabled && e.interpolation != Interpolation::Off,
             upscale_on: e.enabled && e.upscaler != Upscaler::Off,
+            looks: Look::ALL
+                .map(|l| OptionRow {
+                    label: l.label().into(),
+                    detail: l.detail().into(),
+                    enabled: true,
+                    versions: Vec::new(),
+                })
+                .to_vec(),
+            look: e.look as u32,
+            lined: e.look.lined(),
+            line_counts: LOOK_LINES.to_vec(),
+            look_lines: e.look_lines,
+            curved: e.curved,
+            shaders: s
+                .shader_rows()
+                .into_iter()
+                .map(|r| ShaderChoice {
+                    name: r.name,
+                    order: r.order,
+                    enabled: r.enabled,
+                })
+                .collect(),
+            shader_note: s.shader_note(),
+            shader_folder_set: s.settings.shader_folder.is_some(),
             tone_curves: ToneCurve::ALL
                 .map(|c| OptionRow {
                     label: c.label().into(),
@@ -1648,6 +1719,10 @@ impl Inner {
             download_dir: s.save_dir(&s.download_dir).to_string_lossy().into_owned(),
             export_dir: s
                 .export_dir
+                .as_ref()
+                .map(|d| d.to_string_lossy().into_owned()),
+            shader_folder: s
+                .shader_folder
                 .as_ref()
                 .map(|d| d.to_string_lossy().into_owned()),
             version: viddy_core::version_line(),
