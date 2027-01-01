@@ -128,15 +128,16 @@ fun PaintedCircle(
 
 /** Fills the width with a message, for empty lists. */
 @Composable
-fun EmptyMessage(icon: ImageVector, title: String, detail: String, modifier: Modifier = Modifier, action: (@Composable () -> Unit)? = null) {
+fun EmptyMessage(icon: ImageVector, title: String, detail: String, modifier: Modifier = Modifier, tight: Boolean = false, action: (@Composable () -> Unit)? = null) {
     androidx.compose.foundation.layout.Column(
         modifier
             .fillMaxWidth()
-            .padding(32.dp),
+            .padding(horizontal = 32.dp, vertical = if (tight) 4.dp else 32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        PaintedIcon(icon, Modifier.size(56.dp).graphicsLayer(alpha = 0.7f))
+        // (Tight: where there is little height.)
+        if (!tight) PaintedIcon(icon, Modifier.size(56.dp).graphicsLayer(alpha = 0.7f))
         Text(title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
         if (detail.isNotEmpty()) {
             Text(

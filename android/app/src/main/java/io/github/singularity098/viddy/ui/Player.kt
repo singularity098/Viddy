@@ -116,7 +116,8 @@ private val TIMELINE = 48.dp
 /**
  * The video, over the whole window, black around it. A tap brings the
  * controls, which the picture shows through, and they go again by themselves
- * while it plays; for music, or with nothing open, they stay.
+ * while it plays; for music, or with nothing open, they stay (what needs
+ * something open is greyed out till there is).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -254,7 +255,7 @@ fun PlayerScreen(
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 when {
                     broken != null -> EmptyMessage(ViddyIcons.Info, "Viddy can't play", broken.orEmpty())
-                    !open -> EmptyMessage(ViddyIcons.Film, "Nothing is open", "Choose a video from your folders, or give the address of one online.") {
+                    !open -> EmptyMessage(ViddyIcons.Film, "Nothing is open", "Choose a video from your folders, or give the address of one online.", tight = low) {
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Button(onClick = onBrowser) { Text("Your videos") }
                             OutlinedButton(onClick = onAddress) { Text("An address") }
@@ -283,13 +284,13 @@ fun PlayerScreen(
                 val direction = LocalLayoutDirection.current
                 val side = with(density) { maxOf(beneath.getLeft(this, direction), beneath.getRight(this, direction)).toDp() }
                 Column {
-                    if (open) Timeline(store, now, dim, bar, side, onTouched = { touched++ }, onDragging = { dragging = it })
+                    Timeline(store, now, dim, bar, side, onTouched = { touched++ }, onDragging = { dragging = it })
                     Column(bar.windowInsetsPadding(beneath.only(WindowInsetsSides.Bottom)).padding(horizontal = side)) {
                         Jobs(store, jobs, onShare)
-                        if (open) Controls(
+                        Controls(
                             store, now, full, canTurn, dim,
                             threeD = look?.on == true,
-                            title = !low,
+                            title = open && !low,
                             oneRow = oneRow,
                             onTouched = { touched++ },
                             onSheet = { sheet = it },
@@ -444,6 +445,7 @@ private fun Controls(
     onTurn: () -> Unit,
 ) {
     val look = LocalLook.current
+    val open = now != null && now.state != PlayState.CLOSED
     fun act(f: io.github.singularity098.viddy.core.Engine.() -> Unit) {
         onTouched()
         store.send(f)
@@ -461,14 +463,14 @@ private fun Controls(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 val ab = if (now?.b != null) "A to B repeats" else if (now?.a != null) "A is set: set B" else "Repeat from A to B"
-                IconButton(onClick = { act { cycleAb() } }, Modifier.size(SMALL).semantics { stateDescription = ab }) {
+                IconButton(onClick = { act { cycleAb() } }, Modifier.size(SMALL).semantics { stateDescription = ab }, enabled = open) {
                     Icon(
                         ViddyIcons.Ab, ab,
-                        tint = if (now?.b != null) look.accent else if (now?.a != null) look.paintB else dim,
+                        tint = if (now?.b != null) look.accent else if (now?.a != null) look.paintB else if (open) dim else dim.copy(alpha = 0.38f),
                     )
                 }
-                Small(ViddyIcons.Previous, "The video before") { act { previous() } }
-                Small(ViddyIcons.FramePrev, "One frame back") { act { stepFrame(true) } }
+                Small(ViddyIcons.Previous, "The video before", open) { act { previous() } }
+                Small(ViddyIcons.FramePrev, "One frame back", open) { act { stepFrame(true) } }
                 PaintedCircle(
                     if (oneRow) PLAY_LOW else 64.dp,
                     onClick = { act { playPause() } },
@@ -478,8 +480,8 @@ private fun Controls(
                         Icon(if (on) ViddyIcons.Pause else ViddyIcons.Play, null, Modifier.size(28.dp), tint = Color.Black)
                     }
                 }
-                Small(ViddyIcons.FrameNext, "One frame on") { act { stepFrame(false) } }
-                Small(ViddyIcons.Next, "The next video") { act { next() } }
+                Small(ViddyIcons.FrameNext, "One frame on", open) { act { stepFrame(false) } }
+                Small(ViddyIcons.Next, "The next video", open) { act { next() } }
                 IconButton(onClick = { act { toggleRepeat() } }, Modifier.size(SMALL)) {
                     Icon(ViddyIcons.Repeat, "Repeat the video", tint = if (now?.repeat == true) look.accent else dim)
                 }
@@ -491,7 +493,7 @@ private fun Controls(
         val choices = @Composable { size: Dp ->
             Tool(ViddyIcons.SubsSound, "Subtitles and sound", (now?.subtitle ?: -1) >= 0, dim, size) { onSheet(Sheet.Subtitles) }
             Tool(ViddyIcons.Glasses, "3D and VR", threeD, dim, size) { onSheet(Sheet.ThreeD) }
-            Tool(ViddyIcons.Speed, "Speed and pitch", now?.speed != 1.0 || now.pitch != 0, dim, size) { onSheet(Sheet.Speed) }
+            Tool(ViddyIcons.Speed, "Speed and pitch", now != null && (now.speed != 1.0 || now.pitch != 0), dim, size) { onSheet(Sheet.Speed) }
         }
         val better = @Composable { size: Dp ->
             val motion = enhance?.motionOn == true
@@ -530,8 +532,8 @@ private fun Controls(
 }
 
 @Composable
-private fun Small(icon: ImageVector, label: String, onClick: () -> Unit) {
-    IconButton(onClick = onClick, Modifier.size(SMALL)) { Icon(icon, label, Modifier.size(26.dp)) }
+private fun Small(icon: ImageVector, label: String, enabled: Boolean, onClick: () -> Unit) {
+    IconButton(onClick = onClick, Modifier.size(SMALL), enabled = enabled) { Icon(icon, label, Modifier.size(26.dp)) }
 }
 
 @Composable

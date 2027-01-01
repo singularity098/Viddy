@@ -792,6 +792,11 @@ export component EnhancePanel inherits Panel {
             padding-right: 16px;
             alignment: start;
             spacing: 2px;
+            HorizontalLayout {
+                padding-bottom: 8px;
+                alignment: end;
+                BigButton { text: "Reset the effects"; clicked => { Enhance.reset-effects(); } }
+            }
             if root.tab == 4: Row {
                 text: "Scene by scene";
                 detail: "Measures how bright each scene is, where the graphics card can";
@@ -890,11 +895,6 @@ export component EnhancePanel inherits Panel {
                     detail: Enhance.auto-crop ? Enhance.crop-note : "Finds black bars and cuts them off";
                     Toggle { y: (parent.height - self.height) / 2; checked: Enhance.auto-crop; toggled(v) => { Enhance.set-auto-crop(v); } }
                 }
-            }
-            HorizontalLayout {
-                padding-top: 8px;
-                alignment: end;
-                BigButton { text: "Reset the effects"; clicked => { Enhance.reset-effects(); } }
             }
         }
     }

@@ -192,6 +192,10 @@ fun EnhanceSheet(store: Store, now: NowState?, onChooseShaders: () -> Unit, onCl
                 .graphicsLayer(alpha = if (e.enabled) 1f else 0.5f)
                 .padding(vertical = 8.dp),
         ) {
+            OutlinedButton(
+                onClick = { store.send { resetEffects() } },
+                Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+            ) { Text("Reset the effects") }
             val sliders = @Composable {
                 e.sliders.forEachIndexed { i, s ->
                     // (With auto crop it is not the sliders that cut.)
@@ -268,10 +272,6 @@ fun EnhanceSheet(store: Store, now: NowState?, onChooseShaders: () -> Unit, onCl
                 }
                 else -> sliders()
             }
-            OutlinedButton(
-                onClick = { store.send { resetEffects() } },
-                Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-            ) { Text("Reset the effects") }
         }
     }
 }
