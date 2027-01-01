@@ -393,9 +393,11 @@ impl App {
             .enhance(|e| e.eq_on = v));
         on!(app, e, on_reset_effects, |a| a
             .enhance(|e| e.reset_effects()));
-        on!(app, e, on_pick_upscaler, |a, i: i32| a
-            .session
-            .pick_upscaler(i.max(0) as usize));
+        on!(app, e, on_pick_upscaler, |a, i: i32| {
+            a.session.pick_upscaler(i.max(0) as usize);
+            a.sync_enhance();
+            a.sync_now()
+        });
         on!(app, e, on_set_upscale_height, |a, i: i32| a
             .session
             .enhance(

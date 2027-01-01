@@ -16,8 +16,13 @@ pub enum Upscaler {
     Off,
     /// AMD FidelityFX Super Resolution 1: not a network, very light.
     Fsr1,
+    /// NNEDI3, with 32 and 128 neurons: a small network that doubles the
+    /// brightness, one way and then the other. It draws no compute shaders, so
+    /// phones can run it.
+    Nnedi3,
     /// ArtCNN, small and large: networks for film and drawn video alike.
     ArtCnn,
+    Nnedi3Hq,
     ArtCnnHq,
     /// Real-ESRGAN's compact networks, for drawn video and for film: they
     /// restore the picture too, and need a graphics card with Vulkan.
@@ -27,10 +32,12 @@ pub enum Upscaler {
 
 impl Upscaler {
     /// What asks the least of the GPU first.
-    pub const ALL: [Upscaler; 6] = [
+    pub const ALL: [Upscaler; 8] = [
         Upscaler::Off,
         Upscaler::Fsr1,
+        Upscaler::Nnedi3,
         Upscaler::ArtCnn,
+        Upscaler::Nnedi3Hq,
         Upscaler::ArtCnnHq,
         Upscaler::EsrganDrawn,
         Upscaler::EsrganFilm,
@@ -41,7 +48,9 @@ impl Upscaler {
         match self {
             Upscaler::Off => "Off",
             Upscaler::Fsr1 => "AMD FSR 1",
+            Upscaler::Nnedi3 => "NNEDI3",
             Upscaler::ArtCnn => "ArtCNN",
+            Upscaler::Nnedi3Hq => "NNEDI3 HQ",
             Upscaler::ArtCnnHq => "ArtCNN HQ",
             Upscaler::EsrganFilm => "Real-ESRGAN (film)",
             Upscaler::EsrganDrawn => "Real-ESRGAN (drawn)",
@@ -60,6 +69,8 @@ impl Upscaler {
             Upscaler::Fsr1 => {
                 "Edge-aware upscaling and sharpening. The lightest: runs on anything."
             }
+            Upscaler::Nnedi3 => "A small neural network: smooth, clean edges, true to the video.",
+            Upscaler::Nnedi3Hq => "The same with four times the neurons, for a fast GPU.",
             Upscaler::ArtCnn => "A neural network for film and animation alike, then sharpening.",
             Upscaler::ArtCnnHq => "The larger network: finer lines, for a fast GPU.",
             Upscaler::EsrganFilm => "Redraws film and TV, and cleans it up. For a strong GPU.",
@@ -76,10 +87,18 @@ impl Upscaler {
     pub fn filters(self) -> bool {
         matches!(self, Upscaler::EsrganFilm | Upscaler::EsrganDrawn)
     }
-    fn shader(self) -> Option<&'static str> {
+    /// With `gather`, in the form that reads the picture four pixels at a
+    /// time, which is quicker: only where the graphics can (OpenGL 4, Vulkan).
+    fn shader(self, gather: bool) -> Option<&'static str> {
         match self {
             Upscaler::Off | Upscaler::EsrganFilm | Upscaler::EsrganDrawn => None,
             Upscaler::Fsr1 => Some(include_str!("../shaders/fsr1.glsl")),
+            Upscaler::Nnedi3 if gather => Some(include_str!("../shaders/nnedi3_nns32_gather.glsl")),
+            Upscaler::Nnedi3 => Some(include_str!("../shaders/nnedi3_nns32_plain.glsl")),
+            Upscaler::Nnedi3Hq if gather => {
+                Some(include_str!("../shaders/nnedi3_nns128_gather.glsl"))
+            }
+            Upscaler::Nnedi3Hq => Some(include_str!("../shaders/nnedi3_nns128_plain.glsl")),
             Upscaler::ArtCnn => Some(include_str!("../shaders/ArtCNN_C4F16.glsl")),
             Upscaler::ArtCnnHq => Some(include_str!("../shaders/ArtCNN_C4F32.glsl")),
         }
@@ -836,12 +855,13 @@ impl Enhancements {
         (cw.min(w - x), ch.min(h - y), x, y)
     }
 
-    fn shaders(&self) -> Vec<Shader> {
+    fn shaders(&self, gather: bool) -> Vec<Shader> {
         let mut out = Vec::new();
         let fill = |code: &str, amount: f32| code.replace("float(AMOUNT)", &format!("{amount:.5}"));
-        if let Some(code) = self.upscaler.shader() {
+        if let Some(code) = self.upscaler.shader(gather) {
+            let form = if gather { "-gather" } else { "" };
             out.push(Shader {
-                name: format!("up-{:?}.glsl", self.upscaler),
+                name: format!("up-{:?}{form}.glsl", self.upscaler),
                 code: code.to_string(),
             });
         }
@@ -1089,7 +1109,8 @@ impl Enhancements {
                 String::new()
             },
         ));
-        let mut shaders = e.shaders();
+        // (Where compute shaders draw, textureGather does too.)
+        let mut shaders = e.shaders(caps.compute);
         let (flip_x, flip_y) = e.frame_flips();
         if flip_x || flip_y {
             let axis = |on: bool, a: &str| {
@@ -1281,7 +1302,7 @@ impl Enhancements {
                     e.deband_threshold() / 16.384
                 );
             }
-            if !e.shaders().is_empty() {
+            if !e.shaders(true).is_empty() {
                 f += &format!(":custom_shader_path={}", escape(&shader.to_string_lossy()));
             }
             out.push(f);
@@ -1334,7 +1355,8 @@ impl Enhancements {
         if !self.enabled {
             return String::new();
         }
-        self.shaders()
+        // (libplacebo, by Vulkan.)
+        self.shaders(true)
             .into_iter()
             .map(|s| s.code + "\n")
             .collect::<String>()
@@ -1569,7 +1591,7 @@ mod tests {
             };
             let has = |c: Caps| !e.playback(&HD, c).shaders.is_empty();
             assert_eq!(has(FULL), u != Upscaler::Off && !u.filters());
-            let compute = u.shader().is_some_and(|s| s.contains("//!COMPUTE"));
+            let compute = u.shader(true).is_some_and(|s| s.contains("//!COMPUTE"));
             assert_eq!(compute, u.computes());
             assert_eq!(has(Caps::default()), has(FULL) && !compute);
         }
@@ -1577,13 +1599,45 @@ mod tests {
 
     #[test]
     fn shaders_work_from_where_they_say() {
-        for u in Upscaler::ALL {
-            let Some(code) = u.shader() else { continue };
-            let when = code.lines().find(|l| l.starts_with("//!WHEN")).unwrap();
-            assert!(
-                when.contains(&Upscaler::WORKS_FROM.to_string()),
-                "{u:?}: {when}"
-            );
+        for (u, gather) in Upscaler::ALL.iter().flat_map(|&u| [(u, false), (u, true)]) {
+            let Some(code) = u.shader(gather) else {
+                continue;
+            };
+            for when in code.lines().filter(|l| l.starts_with("//!WHEN")) {
+                assert!(
+                    when.contains(&Upscaler::WORKS_FROM.to_string()),
+                    "{u:?}: {when}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_list_is_in_order() {
+        // (The interfaces find the one chosen by its number.)
+        for (i, u) in Upscaler::ALL.iter().enumerate() {
+            assert_eq!(*u as usize, i);
+        }
+    }
+
+    #[test]
+    fn nnedi3_in_the_form_that_runs_here() {
+        for u in [Upscaler::Nnedi3, Upscaler::Nnedi3Hq] {
+            let e = Enhancements {
+                upscaler: u,
+                ..Default::default()
+            };
+            // (Phones have neither compute shaders nor, for certain,
+            // textureGather.)
+            let code = |compute| {
+                let caps = Caps { compute, ..FULL };
+                let p = e.playback(&HD, caps);
+                assert_eq!(p.shaders.len(), 1);
+                p.shaders[0].code.clone()
+            };
+            assert!(!code(false).contains("textureGatherOffset"));
+            assert!(code(false).contains("precision highp float;"));
+            assert!(code(true).contains("textureGatherOffset"));
         }
     }
 

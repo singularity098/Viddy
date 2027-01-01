@@ -70,7 +70,7 @@ mpv, FFmpeg and yt-dlp are inside the other two.
     or MVTools' motion estimation, which is much lighter and needs no graphics
     card.
   - *Resolution upscaling*: AMD's FSR 1, which is no neural network but very
-    quick, or the networks ArtCNN and Real-ESRGAN.
+    quick, or the networks NNEDI3, ArtCNN and Real-ESRGAN.
   - Each of those lists starts with what asks the least of the computer.
   - What makes the picture larger or smoother is told beside its size and
     frame rate: "1920×1080 ArtCNN · 30→60 fps RIFE · H.264"; and below
@@ -294,6 +294,17 @@ processor if the chip gets it wrong or is slower. Around
 things that move quickly the edges may waver a little, more than with RIFE. If it
 stutters, choose a smaller *Largest picture*.
 
+NNEDI3 is a small network long used for upscaling and deinterlacing; here it
+upscales (deinterlacing is still FFmpeg's bwdif). It doubles the brightness of
+the picture, one way and then the other, keeping every line the video has, and
+is lighter than ArtCNN and truer to the video, without its sharpening. *NNEDI3
+HQ* has four times the neurons (128 for 32) and costs several times as much,
+for little gain on most videos. Both run on phones, where FSR 1 is lighter
+still. The shaders are from
+[mpv-prescalers](https://github.com/bjin/mpv-prescalers), under the
+[LGPL 3](licenses/LGPL-3.0.txt). Where a video is shown at exactly twice its
+size, mpv moves it by half a pixel of the screen to keep it crisp.
+
 Real-ESRGAN needs such a card too, and works it harder than anything else here.
 It does not only enlarge the video but redraws it, twice the size, and cleans up
 what compression left. *Film* is for what was filmed, *Drawn* for anime and
@@ -358,7 +369,7 @@ The desktop and Android versions do the same, except:
 | RIFE | playing and exporting | no | the model is too slow for phones so far |
 | Upscaling in exports | yes | no | the FFmpeg there can't use the graphics chip for it |
 | Real-ESRGAN | playing and exporting | no | far too much work for phones |
-| ArtCNN | yes | no | it is made of compute shaders, which can't draw pictures in the OpenGL ES of phones, which leaves them FSR 1 |
+| ArtCNN | yes | no | it is made of compute shaders, which can't draw pictures in the OpenGL ES of phones, which leaves them FSR 1 and NNEDI3 |
 | Saved pictures | the video's own size, or larger if shown so | the size on the screen | mpv's package for Android can't write pictures, so the screen's is copied |
 | Filling the screen | in steps | on or off; two fingers do what is between | |
 | Dragging the video, the wheel on sliders | moves the window; moves the slider | – | no windows and no wheel there; a tap shows the controls |

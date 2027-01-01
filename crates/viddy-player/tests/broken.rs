@@ -632,12 +632,17 @@ impl Worker {
         self.pump(Duration::from_millis(600), |_| false);
         self.call("no more", |s| s.player.clear_ab());
 
-        let (motion, upscaler) = (c.below(2), c.below(3));
+        let (motion, upscaler) = (c.below(2), c.below(4));
         self.call("enhance", |s| {
             s.enhance(|e| {
                 e.auto_crop = true;
                 e.interpolation = [Interpolation::Motion, Interpolation::Off][motion];
-                e.upscaler = [Upscaler::Fsr1, Upscaler::ArtCnn, Upscaler::Off][upscaler];
+                e.upscaler = [
+                    Upscaler::Fsr1,
+                    Upscaler::ArtCnn,
+                    Upscaler::Nnedi3,
+                    Upscaler::Off,
+                ][upscaler];
                 e.deinterlace = Deinterlace::On;
                 e.denoise = 40.0;
                 e.deblock = 40.0;
