@@ -180,7 +180,7 @@ fun SettingsScreen(
                 }
             }
             item {
-                SwitchRow("Match the screen to the video", "Fullscreen with the controls hidden, the screen refreshes in step with the video, where it has such a rate. Some screens blink as they change.", s.matchRate) {
+                SwitchRow("Match the screen to the video", "On its side with the controls hidden, the screen refreshes in step with the video, where it has such a rate. Some screens blink as they change.", s.matchRate) {
                     store.send { setFlag("match-rate", it) }
                 }
             }

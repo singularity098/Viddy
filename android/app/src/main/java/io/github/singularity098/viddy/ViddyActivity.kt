@@ -63,7 +63,7 @@ import kotlin.math.roundToInt
  * Viddy's one activity: the Compose UI over the engine (which lives in
  * [ViddyApplication], so it outlasts the activity), plus what needs an
  * activity: permissions, the system's pickers, files other apps hand over,
- * fullscreen and turning the screen.
+ * hiding the system's bars and turning the screen.
  */
 class ViddyActivity : ComponentActivity(), Host {
     private companion object {
