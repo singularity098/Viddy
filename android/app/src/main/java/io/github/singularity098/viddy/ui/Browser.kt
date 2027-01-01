@@ -53,6 +53,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -61,6 +62,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -85,6 +87,11 @@ private fun FileKind.icon() = when (this) {
     FileKind.SOUND -> ViddyIcons.Note
     FileKind.SUBTITLE -> ViddyIcons.Subs
     FileKind.OTHER -> ViddyIcons.File
+}
+
+/** Ctrl+F on a keyboard: the browser is opened and its search box typed in. */
+object Find {
+    var wanted by mutableStateOf(false)
 }
 
 /** The folders of the device: a tap opens a folder or plays a file, a long press offers more. */
@@ -203,6 +210,8 @@ fun BrowserScreen(
         words = ""
         focus.clearFocus()
     }
+    // Ctrl+F: home, ready for a search of it (the search box takes it next).
+    LaunchedEffect(Find.wanted) { if (Find.wanted) go(home) }
     // What is typed goes along to the other, at once.
     fun mode(filter: Boolean) {
         if (filter == filtering) return
@@ -303,7 +312,7 @@ fun BrowserScreen(
         // (Not the last folder's files while a share is asked for this one's.)
         val folder = folder?.takeIf { it.path == path }
         val rows = (if (words.isBlank()) folder?.files else found).orEmpty()
-            .filter { text.isBlank() || it.name.contains(text.trim(), ignoreCase = true) }
+            .filter { r -> text.split(' ').filter { it.isNotBlank() }.all { r.name.contains(it, ignoreCase = true) } }
         PullToRefreshBox(
             refreshing,
             {
@@ -405,7 +414,18 @@ fun BrowserScreen(
 private fun SearchBox(value: String, hint: String, filtering: Boolean, onMode: (Boolean) -> Unit, onChange: (String) -> Unit) {
     val focus = LocalFocusManager.current
     val here = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
     var focused by remember { mutableStateOf(false) }
+    // Ctrl+F: to searching, and typing.
+    LaunchedEffect(Find.wanted) {
+        if (!Find.wanted) return@LaunchedEffect
+        onMode(false)
+        // (Once the box is searching again, and laid out.)
+        withFrameNanos { }
+        here.requestFocus()
+        keyboard?.show()
+        Find.wanted = false
+    }
     OutlinedTextField(
         value,
         onChange,

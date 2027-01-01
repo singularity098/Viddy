@@ -17,6 +17,11 @@ const SEARCH_LIMIT: usize = 2000;
 #[derive(Default)]
 pub(crate) struct Files {
     pub(crate) dir: PathBuf,
+    /// Ctrl+F is on its way home: what is typed meanwhile is kept.
+    finding: bool,
+    /// The file last opened from the search results: the browser goes to its
+    /// folder once the search is cleared.
+    found_open: Option<PathBuf>,
     entries: Vec<Entry>,
     /// Indices into `entries` that pass the filter, as listed.
     shown: Vec<usize>,
@@ -136,7 +141,19 @@ impl App {
         self.go_to(dir, Way::On);
     }
 
+    /// Ctrl+F: the home folder, ready for a search of it.
+    pub(crate) fn find(&mut self) {
+        self.files.found_open = None;
+        self.ui().global::<Browser>().set_search(ss(""));
+        self.set_search("");
+        let home = self.session.settings.home_dir();
+        self.navigate(&home);
+        // (A share has yet to answer.)
+        self.files.finding = smb::is_remote(&home);
+    }
+
     fn go_to(&mut self, dir: &Path, way: Way) {
+        self.files.finding = false;
         if smb::is_remote(dir) {
             self.reach(dir, move |a, at, there| match there {
                 There::Folder(entries) => a.show_folder(&at, entries, way),
@@ -163,6 +180,7 @@ impl App {
             return;
         }
         self.end_search();
+        self.files.found_open = None;
         let f = &mut self.files;
         let from = std::mem::replace(&mut f.dir, dir.to_path_buf());
         match way {
@@ -176,7 +194,12 @@ impl App {
         }
         f.entries = entries;
         f.filter.clear();
-        f.search.clear();
+        let typed = std::mem::take(&mut f.search);
+        let typed = if std::mem::take(&mut f.finding) {
+            typed
+        } else {
+            String::new()
+        };
         self.relist();
         // Coming up out of a folder: select the folder we left.
         let sel = self
@@ -187,10 +210,15 @@ impl App {
         let ui = self.ui();
         let b = ui.global::<Browser>();
         b.set_filter(ss(""));
-        b.set_search(ss(""));
+        if typed.is_empty() {
+            b.set_search(ss(""));
+        }
         b.set_selected(sel.map_or(-1, |i| i as i32));
         b.set_folder_serial(b.get_folder_serial() + 1);
         self.sync_dirs();
+        if !typed.is_empty() {
+            self.set_search(&typed);
+        }
     }
 
     pub(crate) fn refresh(&mut self) {
@@ -278,6 +306,9 @@ impl App {
         if e.kind == Kind::Folder && (smb::is_remote(&e.path) || !disc::is_folder(&e.path)) {
             self.navigate(&e.path);
         } else {
+            if self.files.in_results {
+                self.files.found_open = Some(e.path.clone());
+            }
             self.play_any(&e.path);
             let ui = self.ui();
             if ui.get_left_pos() > 0.0 {
@@ -288,20 +319,27 @@ impl App {
 
     /// Opens the folder of a file, with the file selected.
     pub(crate) fn reveal(&mut self, file: &Path) {
-        let Some(dir) = file.parent() else { return };
-        if dir != self.files.dir || self.files.in_results {
-            if smb::is_remote(dir) {
-                let file = file.to_path_buf();
-                self.reach(dir, move |a, at, there| {
-                    if let There::Folder(entries) = there {
-                        a.show_folder(&at, entries, Way::On);
-                        a.select(&file);
-                    }
-                });
-                return;
-            }
-            self.navigate(dir);
+        if file.parent() != Some(&self.files.dir) || self.files.in_results {
+            self.show_file(file);
+        } else {
+            self.select(file);
         }
+    }
+
+    /// Lists the folder of `file`, anew if need be, and selects it.
+    fn show_file(&mut self, file: &Path) {
+        let Some(dir) = file.parent() else { return };
+        if smb::is_remote(dir) {
+            let file = file.to_path_buf();
+            self.reach(dir, move |a, at, there| {
+                if let There::Folder(entries) = there {
+                    a.show_folder(&at, entries, Way::On);
+                    a.select(&file);
+                }
+            });
+            return;
+        }
+        self.navigate(dir);
         self.select(file);
     }
 
@@ -325,7 +363,10 @@ impl App {
         self.files.search = t.trim().to_string();
         if self.files.search.is_empty() {
             self.end_search();
-            self.refresh();
+            match self.files.found_open.take() {
+                Some(file) => self.show_file(&file),
+                None => self.refresh(),
+            }
         } else {
             self.files.due = Some(Instant::now() + Duration::from_millis(250));
         }

@@ -239,8 +239,10 @@ pub fn root_of<'a>(dir: &'a Path, folders: &[PathBuf]) -> Option<&'a Path> {
     dir.ancestors().nth(levels(dir) - levels(f))
 }
 
-/// Everything playable below `dir` whose name has all of the words, handed
-/// over as it is found; at most `max`.
+/// Everything playable below `dir` that has all of the words, in any order, in
+/// its name or those of the folders down to it from `dir`, and one at least
+/// in its name (so a folder found doesn't bring all that is in it); handed
+/// over as it is found, at most `max`.
 pub fn search(dir: &Path, words: &str, max: usize, cancel: &Cancel, mut found: impl FnMut(Entry)) {
     let words: Vec<String> = words.split_whitespace().map(str::to_lowercase).collect();
     if words.is_empty() {
@@ -249,8 +251,8 @@ pub fn search(dir: &Path, words: &str, max: usize, cancel: &Cancel, mut found: i
     let mut left = max;
     // Nearest folders first. Folders that are links are not followed (they
     // may lead back up).
-    let mut queue = std::collections::VecDeque::from([dir.to_path_buf()]);
-    while let Some(d) = queue.pop_front() {
+    let mut queue = std::collections::VecDeque::from([(dir.to_path_buf(), String::new())]);
+    while let Some((d, folders)) = queue.pop_front() {
         let Ok(entries) = list(&d, false) else {
             continue;
         };
@@ -260,9 +262,13 @@ pub fn search(dir: &Path, words: &str, max: usize, cancel: &Cancel, mut found: i
             }
             let name = e.name.to_lowercase();
             if e.kind == Kind::Folder && !e.link {
-                queue.push_back(e.path.clone());
+                queue.push_back((e.path.clone(), format!("{folders}/{name}")));
             }
-            if words.iter().all(|w| name.contains(w)) {
+            if words.iter().any(|w| name.contains(w))
+                && words
+                    .iter()
+                    .all(|w| name.contains(w) || folders.contains(w))
+            {
                 left -= 1;
                 found(e);
             }
@@ -327,6 +333,15 @@ mod tests {
         let mut hits = Vec::new();
         search(d, "pilot EP", 9, &Cancel::default(), |e| hits.push(e.name));
         assert_eq!(hits, ["Ep 1 Pilot.mkv"]);
+        // Words of its folders count too, beside one of its own.
+        let found = |words: &str| {
+            let mut hits = Vec::new();
+            search(d, words, 9, &Cancel::default(), |e| hits.push(e.name));
+            hits
+        };
+        assert_eq!(found("pilot shows"), ["Ep 1 Pilot.mkv"]);
+        assert_eq!(found("s1 shows"), ["S1"]);
+        assert_eq!(found("shows"), ["Shows"]);
         let folders = [d.to_path_buf(), d.join("Shows")];
         assert_eq!(root_of(&d.join("Shows/S1"), &folders), Some(&*folders[1]));
         assert_eq!(root_of(&d.join("Other"), &folders), Some(d));

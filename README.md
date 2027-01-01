@@ -64,7 +64,9 @@ mpv, FFmpeg and yt-dlp are inside the other two.
   into text to edit, with suggestions to finish it (on the desktop Tab takes
   one, and the arrows pick another). The search looks through the whole video folder you are
   in, not only below the folder shown; outside your video folders, only below
-  it.
+  it. Its words may come in any order, in the name or in the folders it is in,
+  at least one of them in the name: "finale season 2" finds `Show/Season
+  2/Finale.mkv`.
 - **Subtitles**: a button lists all there are (in the file, beside it, online,
   or from a file you choose), with their size and delay; also the sound tracks.
   TTML (.ttml, .dfxp) is converted to SRT, without its colours and places.
@@ -201,7 +203,8 @@ shortcuts*. Most are mpv's.
 
 | Files and window | |
 | --- | --- |
-| B or Tab, Ctrl+F | file browser (again to close), its search |
+| B or Tab | file browser (again to close) |
+| Ctrl+F | search: the file browser opens at your home folder, typing in its search box (on Android too, with a keyboard) |
 | Ctrl+O, Ctrl+U, Ctrl+D | open a file, an address, a disc |
 | Shift+D | the videos on the disc, and its menu |
 | arrows, Enter, or the mouse | in a disc's own menu |

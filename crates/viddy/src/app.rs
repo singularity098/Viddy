@@ -230,6 +230,7 @@ impl App {
         on!(app, b, on_forward, |a| a.go_history(1));
         on!(app, b, on_up, |a| a.go_up());
         on!(app, b, on_refresh, |a| a.refresh());
+        on!(app, b, on_find, |a| a.find());
         on!(app, b, on_home, |a| {
             let h = a.session.settings.home_dir();
             a.navigate(&h)

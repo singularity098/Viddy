@@ -373,7 +373,7 @@ export component MainWindow inherits Window {
             if e.text == "u" || e.text == "U" { Now.open-address(); return accept; }
             if e.text == "d" || e.text == "D" { Discs.open-disc(); return accept; }
             if e.text == "e" || e.text == "E" { Now.export(); return accept; }
-            if e.text == "f" || e.text == "F" { root.open-left(); browser-panel.focus-search(); return accept; }
+            if e.text == "f" || e.text == "F" { root.open-left(); Browser.find(); browser-panel.focus-search(); return accept; }
             if e.text == "," { root.toggle-right(); return accept; }
             if e.text == "q" || e.text == "Q" { root.close-window(); return accept; }
             return reject;

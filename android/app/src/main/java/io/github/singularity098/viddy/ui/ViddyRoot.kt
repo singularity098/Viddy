@@ -104,6 +104,8 @@ fun ViddyRoot(store: Store, host: Host) {
         val arrivals by store.arrivals.collectAsStateWithLifecycle()
         LaunchedEffect(arrivals) { if (arrivals > 0) panel = null }
         LaunchedEffect(shared) { if (shared != null) address = true }
+        // Ctrl+F: the browser's search box takes it from there.
+        LaunchedEffect(Find.wanted) { if (Find.wanted) panel = Panel.Browser }
         val open = now != null && now?.state != PlayState.CLOSED
         // A video wider than it is high. (While the next one loads, as the
         // one before it: the screen doesn't turn back and forth.)

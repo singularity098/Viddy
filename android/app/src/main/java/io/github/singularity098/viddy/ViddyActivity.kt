@@ -14,6 +14,7 @@ import android.os.Environment
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.util.Rational
+import android.view.KeyEvent
 import android.view.OrientationEventListener
 import android.view.WindowManager
 import android.webkit.MimeTypeMap
@@ -39,6 +40,7 @@ import androidx.lifecycle.lifecycleScope
 import io.github.singularity098.viddy.core.Engine
 import io.github.singularity098.viddy.core.PlayState
 import io.github.singularity098.viddy.core.isAddress
+import io.github.singularity098.viddy.ui.Find
 import io.github.singularity098.viddy.ui.Host
 import io.github.singularity098.viddy.ui.Pose
 import io.github.singularity098.viddy.ui.Screen
@@ -127,6 +129,14 @@ class ViddyActivity : ComponentActivity(), Host {
     }
 
     private val notifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_F && event.isCtrlPressed && event.action == KeyEvent.ACTION_DOWN) {
+            Find.wanted = true
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val dark = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
