@@ -419,7 +419,7 @@ The desktop and Android versions do the same, except:
 | Picture turned over with the device | – | yes | |
 | Volume, and starting at full volume | in the window, and in Settings | the phone's keys | Viddy itself is always at full volume there |
 | Real-ESRGAN's and RIFE's own settings | yes | – | neither is there |
-| Screen refresh matched to the video | left to the system's adaptive sync (VRR) | yes: on its side with the controls hidden (a switch in Settings) | changing a desktop screen's mode blanks it, and Wayland lets no app do it |
+| Screen refresh matched to the video | left to the system's adaptive sync (VRR) | yes: with the controls hidden (a switch in Settings) | changing a desktop screen's mode blanks it, and Wayland lets no app do it |
 | A button to turn the screen | – | yes, where fullscreen is on the desktop | a phone's app fills the screen already; a desktop's screen stays put |
 | Fullscreen, windows (also on top), single instance, Wayland, zoom, keys and their list, hovering | yes | – | no windows there |
 | Playing on in the background, sharing files, addresses shared from other apps | – | yes | the desktop does these by itself |

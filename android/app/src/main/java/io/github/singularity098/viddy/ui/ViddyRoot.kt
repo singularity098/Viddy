@@ -188,8 +188,8 @@ fun ViddyRoot(store: Store, host: Host) {
             LaunchedEffect(bare) { host.immersive(bare) }
             // Watched with nothing over it, the screen goes as fast as the
             // video. (Not one that a finger moves about: that is to be smooth.)
-            val still = full && !small && !controls && panel == null && pull.value == 0f &&
-                !address && !export && share == null && look?.movable != true
+            val still = bare && !small && !controls && panel == null && pull.value == 0f &&
+                now?.hasVideo == true && !address && !export && share == null && look?.movable != true
             val rate = if (still && settings?.matchRate == true) now?.fps ?: 0.0 else 0.0
             LaunchedEffect(rate) {
                 // (Lowered once the controls have faded; raised at once.)

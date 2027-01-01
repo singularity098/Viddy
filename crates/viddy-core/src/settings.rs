@@ -81,8 +81,8 @@ pub struct Settings {
     pub hardware_decoding: bool,
     /// Android: a video plays on (its sound) with another app in front.
     pub play_in_background: bool,
-    /// Android: fullscreen with the controls hidden, the screen refreshes in
-    /// step with the video.
+    /// Android: with the controls hidden, the screen refreshes in step with
+    /// the video.
     pub match_refresh_rate: bool,
     pub subtitle_size: f32,
     /// As in `lang`: chosen where the video has it ("": the video's own
