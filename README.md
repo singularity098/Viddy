@@ -343,11 +343,14 @@ RIFE* does so at full size.
 
 *Motion (CPU)* is much lighter: it follows blocks of the picture from one frame to
 the next (with MVTools) and moves them part of the way, on all the processor's
-cores. Four older cores double the frames of a 1080p video as it plays. Where
+cores. It looks for the motion at half the size, which takes a quarter of the work and
+comes as close to the real frames. Four older cores double the frames of a 1080p video as it plays. Where
 there is a graphics chip with Vulkan, that draws the new pictures, about half of the
 work or more, while the processor still finds the motion. The pictures are the
 same to the last bit: Viddy compares the first one, and leaves it to the
-processor if the chip gets it wrong or is slower. Around
+processor if the chip gets it wrong or is slower. Titles and logos
+that stand still on a moving picture are left alone where they can be told apart, and
+where another scene begins the picture just changes. Around
 things that move quickly the edges may waver a little, more than with RIFE. If it
 stutters, choose a smaller *Largest picture*.
 

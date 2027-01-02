@@ -65,10 +65,23 @@ namespace {
 // More threads than this gain nothing with so few frames under way.
 const int MOST_WORKERS = 12;
 
-// Blocks of 16 pixels that overlap by half, followed to half a pixel: what came
-// closest to the real frames for the time it takes.
-const int BLOCK = 16;
+// The motion is looked for in the picture at half the size, as that is a quarter
+// of the work and comes as close to the real frames, or closer: there, blocks of
+// 8 pixels (16 of the picture) that overlap by half, followed to half a pixel (a
+// whole one of the picture).
+const int SMALLER = 2;
+const int BLOCK = 8;
 const int PEL = 2;
+// From MVTools' numbers to half pixels of the picture.
+const int UNIT = 2 * SMALLER / PEL;
+// How much blocks are held to what those around them do: half more than
+// MVTools' own choice, as so small ones are easily led astray.
+const int COHERENCE = 1500 * BLOCK * BLOCK / 64;
+// How much faster than MVTools' default things must part for what is between
+// them to count as hidden.
+const double PARTING = 200;
+// Pictures that differ by less, for each pixel, are the same one again.
+const float STILL = 0.3f;
 
 std::mutex users_lock;
 int users = 0;
@@ -78,20 +91,17 @@ struct Interpolator {
     int n = 2, delay = 6;
 
     VSCore core;
-    // The pictures; how bright they are; that in all the sizes the motion is
+    // The pictures; how bright they are, at half the size; that in all the sizes the motion is
     // looked for in; the motion from each to the next, and to the one before; and
     // the pictures made.
     VSNode *source = nullptr, *light = nullptr, *sizes = nullptr, *back = nullptr,
            *forth = nullptr, *flow = nullptr;
     MVAnalysisData blocks{};
-    int64_t changed = MV_DEFAULT_SCD1;
-    int changes = MV_DEFAULT_SCD2;
     bool failed = false;
 
     // The frames so far, without repeats; and what came last.
     int frames = 0;
     int k = 0;
-    std::vector<uint32_t> last_in;
 
     // What each picture taken is to become: frame `at` of the interpolated ones.
     std::deque<int64_t> slots;
@@ -110,7 +120,7 @@ struct Interpolator {
     std::vector<std::thread> workers;
     std::unique_ptr<Gpu> gpu;
 
-    Interpolator(int w, int h) : w(w), h(h), last_in((size_t)w * h) {}
+    Interpolator(int w, int h) : w(w), h(h) {}
     ~Interpolator() {
         {
             std::lock_guard<std::mutex> l(lock);
@@ -167,6 +177,7 @@ struct Interpolator {
                                     {"blksize", BLOCK},
                                     {"overlap", BLOCK / 2},
                                     {"chroma", 0},
+                                    {"lambda", COHERENCE},
                                     {"truemotion", 1}}),
                               why);
         };
@@ -175,7 +186,6 @@ struct Interpolator {
         if (forth) {
             char error[512] = "";
             adataFromVectorClip(&blocks, back, "viddy_motion", "back", vs, error, sizeof error);
-            scaleThSCD(&changed, &changes, &blocks, "viddy_motion", error, sizeof error);
             if (*error)
                 why = error;
             else
@@ -195,7 +205,11 @@ struct Interpolator {
     // What MVTools found out about a picture's blocks.
     struct Found {
         FakeGroupOfPlanes all;
-        bool usable;
+        // (Not beyond the first picture.)
+        bool valid;
+        // How much the pictures still differ once moved, for each pixel; and how
+        // much of them by more than 6, and by more than 12.
+        float differ = 0, some = 0, much = 0;
 
         Found(const Interpolator& i, VSNode* node, int n, VSFrameContext* c) {
             const VSAPI* vs = host::api();
@@ -205,18 +219,49 @@ struct Interpolator {
                 f ? vs->mapGetData(vs->getFramePropertiesRO(f), prop_MVTools_vectors, 0, nullptr)
                   : nullptr;
             if (data) fgopUpdate(&all, (const uint8_t*)data);
-            // (Not across a change of scene, nor beyond the first picture.)
-            usable = data && fgopIsUsable(&all, i.changed, i.changes);
+            valid = data && fgopIsValid(&all);
             vs->freeFrame(f);
+            if (!valid) return;
+            const int count = i.blocks.nBlkX * i.blocks.nBlkY, pixels = BLOCK * BLOCK;
+            int64_t sum = 0;
+            int over_6 = 0, over_12 = 0;
+            for (int b = 0; b < count; b++) {
+                const int64_t sad = fgopGetBlock(&all, 0, b)->vector.sad;
+                sum += sad;
+                over_6 += sad > 6 * pixels;
+                over_12 += sad > 12 * pixels;
+            }
+            differ = (float)sum / (float)((int64_t)count * pixels);
+            some = (float)over_6 / count;
+            much = (float)over_12 / count;
         }
         ~Found() { fgopDeinit(&all); }
+
+        // Far more than `usual` is left over: nothing was followed there.
+        bool jumps(float usual) const { return differ > 3 * usual + 2; }
 
         void motion(Between::Motion& m, int across, int down) const {
             m.x.resize((size_t)across * down);
             m.y.resize((size_t)across * down);
             MakeVectorSmallMasks(&all, across, down, m.x.data(), across, m.y.data(), across);
+            m.settle(across, down, UNIT);
         }
     };
+
+    // Does another scene begin between two pictures? Then more is left over than
+    // between those before and after them, be the scene dark or full of motion.
+    static bool cut(const Found& to_left, const Found& to_right, const Found& before,
+                    const Found& after) {
+        if (!to_left.valid || !to_right.valid) return true;
+        if (std::max(to_left.much, to_right.much) > 0.5f) return true;
+        // Where nothing happens before and after, that says nothing: so it is at
+        // each step of a cartoon that shows its drawings twice.
+        float usual = 0;
+        for (const Found* f : {&before, &after})
+            if (f->valid) usual = std::max(usual, f->differ);
+        if (usual < STILL) return std::max(to_left.some, to_right.some) > 0.4f;
+        return to_left.jumps(usual) && to_right.jumps(usual);
+    }
 
     static const VSFrame* VS_CC make(int n, int why, void* data, void**, VSFrameContext* c,
                                      VSCore*, const VSAPI* vs) {
@@ -226,13 +271,14 @@ struct Interpolator {
         const int l = at / n, r = l + 1;
         if (why == arInitial) {
             for (int i : {l, r})
-                for (VSNode* v : {source, back, forth}) vs->requestFrameFilter(i, v, c);
+                for (VSNode* v : {source, light, back, forth}) vs->requestFrameFilter(i, v, c);
             return nullptr;
         }
         const VSFrame* left = vs->getFrameFilter(l, source, c);
         const Found to_left(*this, forth, r, c), to_right(*this, back, l, c);
+        const Found before(*this, forth, l, c), after(*this, back, r, c);
         // (Another scene: the picture just changes.)
-        if (!left || !to_left.usable || !to_right.usable) return left;
+        if (!left || cut(to_left, to_right, before, after)) return left;
         const VSFrame* right = vs->getFrameFilter(r, source, c);
 
         Between b;
@@ -245,18 +291,25 @@ struct Interpolator {
         b.down = blocks.nBlkY;
         to_left.motion(b.to_left, b.across, b.down);
         to_right.motion(b.to_right, b.across, b.down);
-        const Found before(*this, forth, l, c), after(*this, back, r, c);
-        if (before.usable && after.usable) {
+        const float usual = std::min(to_left.differ, to_right.differ);
+        const auto usable = [&](const Found& f) {
+            return f.valid && f.much <= 0.5f && !f.jumps(usual);
+        };
+        if (usable(before) && usable(after)) {
             before.motion(b.before, b.across, b.down);
             after.motion(b.after, b.across, b.down);
         } else {
             b.before = b.to_left;
             b.after = b.to_right;
         }
+        const VSFrame *dim = vs->getFrameFilter(l, light, c), *dim_right = vs->getFrameFilter(r, light, c);
+        b.stay(vs->getReadPtr(dim, 0), vs->getReadPtr(dim_right, 0), w / SMALLER, h / SMALLER);
+        vs->freeFrame(dim);
+        vs->freeFrame(dim_right);
         auto hidden = [&](const Found& f, bool backwards, int time) {
             std::vector<uint8_t> m((size_t)b.across * b.down);
-            MakeVectorOcclusionMaskTime(&f.all, backwards, b.across, b.down, 100, 1, PEL, m.data(),
-                                        b.across, time, BLOCK / 2, BLOCK / 2);
+            MakeVectorOcclusionMaskTime(&f.all, backwards, b.across, b.down, PARTING, 1, PEL,
+                                        m.data(), b.across, time, BLOCK / 2, BLOCK / 2);
             return m;
         };
         b.hidden_left = hidden(to_left, false, b.time);
@@ -274,18 +327,13 @@ struct Interpolator {
     void take(const uint32_t* in) {
         if (!source) {
             source = host::source(&core, 4 * w, h);
-            light = host::source(&core, w, h);
+            light = host::source(&core, w / SMALLER, h / SMALLER);
         }
         const VSAPI* vs = host::api();
         VSFrame* f = host::new_frame(4 * w, h);
         memcpy(vs->getWritePtr(f, 0), in, (size_t)w * h * 4);
-        VSFrame* g = host::new_frame(w, h);
-        for (int y = 0; y < h; y++) {
-            const uint8_t* s = (const uint8_t*)(in + (size_t)y * w);
-            uint8_t* d = vs->getWritePtr(g, 0) + y * vs->getStride(g, 0);
-            for (int x = 0; x < w; x++)
-                d[x] = (uint8_t)((s[4 * x] + 2 * s[4 * x + 1] + s[4 * x + 2] + 2) >> 2);
-        }
+        VSFrame* g = host::new_frame(w / SMALLER, h / SMALLER);
+        dim(in, w, h, vs->getWritePtr(g, 0));
         const int c = frames++;
         host::put(source, c, f);
         host::put(light, c, g);
@@ -313,16 +361,23 @@ struct Interpolator {
         vs->freeFrame(f);
     }
 
+    // Is this the last frame once more?
+    bool repeated(const uint32_t* in) const {
+        const VSFrame* last = host::get(source, frames - 1);
+        const bool same = !memcmp(in, host::api()->getReadPtr(last, 0), (size_t)w * h * 4);
+        host::api()->freeFrame(last);
+        return same;
+    }
+
     void update(const uint32_t* in, uint32_t* o) {
         const size_t bytes = (size_t)w * h * 4;
         if (n < 2) {
             memcpy(o, in, bytes);
             return;
         }
-        if (frames && k < n - 1 && !memcmp(in, last_in.data(), bytes)) {
+        if (frames && k < n - 1 && repeated(in)) {
             k++;
         } else {
-            memcpy(last_in.data(), in, bytes);
             k = 0;
             take(in);
         }

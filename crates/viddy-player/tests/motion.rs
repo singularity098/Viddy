@@ -99,7 +99,8 @@ fn follows_what_moves() {
         let out = ffmpeg
             .command()
             .env("VIDDY_MOTION_GPU", chip)
-            .args(["-v", "error", "-i"])
+            // (Long enough for the chip to start meanwhile.)
+            .args(["-v", "error", "-stream_loop", "15", "-i"])
             .arg(&file)
             .args(["-vf", &filters.join(","), "-f", "rawvideo", "-"])
             .output()
@@ -145,4 +146,93 @@ fn follows_what_moves() {
         );
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+/// A title that stands still on a moving picture stays as it is, and where
+/// another scene begins the picture changes at once.
+#[test]
+fn leaves_titles_and_cuts() {
+    let _ = env_logger::try_init();
+    viddy_player::prepare();
+    let (caps, _) = viddy_player::find_caps();
+    if !caps.motion {
+        let must = std::env::var_os("VIDDY_NEEDS_ALL").is_some();
+        assert!(!must, "the motion filter does not work here");
+        return eprintln!("skipped: no motion filter");
+    }
+    const W: usize = 320;
+    const H: usize = 192;
+    const CUT: usize = 10;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("clip.mkv");
+    let ffmpeg = viddy_core::tools::get().ffmpeg.expect("ffmpeg");
+    // Patches that go 20 pixels to the left in each picture, a title on them;
+    // then something else.
+    let made = ffmpeg
+        .command()
+        .args(["-v", "error", "-f", "lavfi", "-i"])
+        .args(["nullsrc=s=40x24:r=10:d=0.1,geq=lum='random(1)*160':cb=128:cr=128"])
+        .args(["-f", "lavfi", "-i", "testsrc2=s=128x32:r=10:d=0.1"])
+        .args(["-f", "lavfi", "-i", "smptebars=s=320x192:r=10:d=1"])
+        .args([
+            "-filter_complex",
+            "[0]scale=640:384:flags=bicubic,loop=9:1,setpts=N/10/TB,fps=10,\
+             crop=320:192:n*20:90[moving];[1]loop=9:1,setpts=N/10/TB,fps=10[title];\
+             [moving][title]overlay=96:128,format=yuv444p,setsar=1[a];\
+             [2]format=yuv444p,setsar=1[b];[a][b]concat",
+        ])
+        .args(["-c:v", "ffv1"])
+        .arg(&file)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let e = Enhancements {
+        interpolation: Interpolation::Motion,
+        ..Default::default()
+    };
+    let shape = VideoShape {
+        width: W as u32,
+        height: H as u32,
+        fps: 10.0,
+        interlaced: false,
+    };
+    let filters = e.export_filters(&shape, (W as u32, H as u32), caps, None, false);
+    let grey = |filters: &str| {
+        let out = ffmpeg
+            .command()
+            .args(["-v", "error", "-i"])
+            .arg(&file)
+            .args(["-vf", &format!("{filters},format=gray")])
+            .args(["-fps_mode", "passthrough", "-f", "rawvideo", "-"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{:?}", out);
+        out.stdout
+            .chunks(W * H)
+            .map(<[u8]>::to_vec)
+            .collect::<Vec<_>>()
+    };
+    let (own, all) = (grey("null"), grey(&filters.join(",")));
+    assert_eq!(own.len(), 2 * CUT);
+    let apart = |a: &[u8], b: &[u8], x: std::ops::Range<usize>, y: std::ops::Range<usize>| {
+        let size = (x.len() * y.len()) as f64;
+        y.flat_map(|y| x.clone().map(move |x| y * W + x))
+            .map(|i| a[i].abs_diff(b[i]) as f64)
+            .sum::<f64>()
+            / size
+    };
+    // (The picture after the video's own one `i`.)
+    let after = |i: usize| &all[i * 2 + 2];
+    let mut title = 0.0;
+    for (i, own) in own.iter().enumerate().take(CUT - 2).skip(2) {
+        title += apart(after(i), own, 96..224, 128..160) / (CUT - 4) as f64;
+        // (Around it, things do move.)
+        let moved = apart(after(i), own, 0..W, 0..96);
+        assert!(moved > 4.0, "{moved}");
+    }
+    assert!(title < 4.0, "the title is {title} off");
+    let (left, right) = (&own[CUT - 1], &own[CUT]);
+    assert!(apart(left, right, 0..W, 0..H) > 20.0);
+    let off = apart(after(CUT - 1), left, 0..W, 0..H);
+    assert!(off < 2.0, "morphs across a cut: {off}");
 }
