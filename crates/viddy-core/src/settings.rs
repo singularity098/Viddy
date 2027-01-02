@@ -105,6 +105,8 @@ pub struct Settings {
     pub shader_folder: Option<PathBuf>,
     /// Where RetroArch's shader presets are.
     pub preset_folder: Option<PathBuf>,
+    /// Where your VapourSynth scripts are.
+    pub script_folder: Option<PathBuf>,
 }
 
 impl Default for Settings {
@@ -154,6 +156,7 @@ impl Default for Settings {
             export_dir: None,
             shader_folder: None,
             preset_folder: None,
+            script_folder: None,
         }
     }
 }

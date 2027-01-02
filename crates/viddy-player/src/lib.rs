@@ -504,6 +504,7 @@ pub fn find_caps() -> (Caps, std::result::Result<String, String>) {
         esrgan_speed: [0; 2],
         compute: true,
         dolby_vision: placebo.join().unwrap_or(false),
+        vapoursynth: find_vapoursynth(),
     };
     (caps, gpu)
 }
@@ -522,6 +523,9 @@ pub fn try_esrgan(drawn: bool) -> u32 {
     );
     ((speed / 1000.0) as u32).max(1)
 }
+
+#[cfg(not(target_os = "android"))]
+pub use mpv::try_script;
 
 /// It is one of the drivers that have the processor do a GPU's work.
 pub(crate) fn is_cpu(gpu: &str) -> bool {
@@ -544,6 +548,15 @@ fn find_motion() -> bool {
         || viddy_core::export::motion_works()
             .inspect_err(|e| log::warn!("the motion filter in the system's FFmpeg: {e}"))
             .is_ok()
+}
+
+#[cfg(not(target_os = "android"))]
+fn find_vapoursynth() -> bool {
+    viddy_core::tools::bundle_dir().is_some_and(|b| b.join("lib/viddy_vapoursynth.so").is_file())
+        && (!viddy_core::tools::from_system()
+            || viddy_core::export::vapoursynth_works()
+                .inspect_err(|e| log::warn!("VapourSynth's filter in the system's FFmpeg: {e}"))
+                .is_ok())
 }
 
 #[cfg(not(target_os = "android"))]
@@ -1273,7 +1286,7 @@ impl Player {
         let e = &self.enhancements;
         let mut shape = self.state.shape;
         if self.caps.filters {
-            shape = e.deinterlaced(&shape);
+            shape = e.prepared(&shape);
         }
         let made = if e.moves(&shape, self.caps) {
             e.factor.clamp(2, 4) as f64
@@ -1614,7 +1627,9 @@ impl Player {
                     ));
                 }
                 mpv::EVENT_SET_PROPERTY_REPLY if e.error < 0 && e.userdata == VF => {
-                    out.push(Event::Trouble(if self.enhancements.upscaler.on() {
+                    out.push(Event::Trouble(if self.enhancements.scripted.is_some() {
+                        "The VapourSynth script could not be turned on".into()
+                    } else if self.enhancements.upscaler.on() {
                         "Real-ESRGAN could not be turned on".into()
                     } else if self.interpolating() {
                         "The motion interpolation could not be turned on".into()

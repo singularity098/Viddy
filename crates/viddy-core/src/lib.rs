@@ -27,6 +27,7 @@ pub mod subs;
 pub mod time;
 pub mod tools;
 pub mod ttml;
+pub mod vapoursynth;
 pub mod view;
 
 /// "Version 0.1.0 · Build 12 · Dev", as About shows it: CI's build number

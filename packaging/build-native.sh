@@ -9,6 +9,7 @@
 #                   used only where the system lacks them; `order` lists them
 #   lib/viddy_rife.so, models/rife   the RIFE motion interpolation filter
 #   lib/viddy_esrgan.so, models/esrgan   the Real-ESRGAN upscaling filter
+#   lib/viddy_vapoursynth.so   the filter that runs VapourSynth scripts, shut in
 #   lib/libviddy_motion.so   the motion filter for the processor (MVTools)
 #   bin/            ffmpeg, ffprobe, yt-dlp, and qjs (QuickJS, which yt-dlp
 #                   needs for YouTube)
@@ -145,6 +146,10 @@ build_motion() {
     -DVAPOURSYNTH_INCLUDE="$WORK/motion/vapoursynth/include"
   ninja -C "$WORK/motion-build" viddy_motion
 }
+build_vapoursynth() {
+  cmake -S "$ROOT/native/vapoursynth" -B "$WORK/vapoursynth-build" -G Ninja -DCMAKE_BUILD_TYPE=Release
+  ninja -C "$WORK/vapoursynth-build" viddy_vapoursynth
+}
 get_esrgan() { # name file checksum
   mkdir -p "$WORK/esrgan"
   [ -f "$WORK/esrgan/$1.pth" ] || fetch "$ESRGAN_URL/$2" "$WORK/esrgan/$1.pth"
@@ -167,6 +172,7 @@ echo "== Real-ESRGAN"; build_esrgan
 get_esrgan film realesr-general-x4v3.pth "$ESRGAN_FILM_SHA"
 get_esrgan drawn realesr-animevideov3.pth "$ESRGAN_DRAWN_SHA"
 echo "== motion"; build_motion
+echo "== VapourSynth"; build_vapoursynth
 echo "== tools"; get_tools
 
 # ------------------------------------------------------------------ gather
@@ -179,7 +185,8 @@ for l in avcodec avdevice avfilter avformat avutil swresample swscale; do
   cp -L "$so" "$OUT/lib/"
 done
 cp "$WORK/rife-build/viddy_rife.so" "$WORK/esrgan-build/viddy_esrgan.so" \
-  "$WORK/motion-build/libviddy_motion.so" "$OUT/lib/"
+  "$WORK/motion-build/libviddy_motion.so" \
+  "$WORK/vapoursynth-build/viddy_vapoursynth.so" "$OUT/lib/"
 cp -r "$WORK/rife/models/rife-v4.6" "$OUT/models/rife"
 cp "$WORK/rife/LICENSE" "$OUT/models/rife/LICENSE"
 mkdir "$OUT/models/esrgan"

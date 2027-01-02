@@ -24,6 +24,7 @@ use viddy_core::presets;
 use viddy_core::probe::{Probe, Stream};
 use viddy_core::process::Cancel;
 use viddy_core::settings::{ReplayGain, Settings};
+use viddy_core::vapoursynth::{self, Script, Scripted};
 use viddy_core::view::{self, Layout, Projection, ThreeD, View};
 use viddy_core::{browse, files, formats, lang, smb, subs, time, ttml};
 
@@ -121,6 +122,9 @@ enum JobNews {
     /// How fast Real-ESRGAN is, the network for drawn video or for film.
     #[cfg_attr(target_os = "android", allow(dead_code))]
     Speed(bool, u32),
+    /// What came of trying the script, and the number of that try.
+    #[cfg_attr(target_os = "android", allow(dead_code))]
+    Script(u32, std::result::Result<Scripted, String>),
     /// The video opened as this one is interlaced.
     Interlaced(u32),
     Picture(Result<PathBuf, String>),
@@ -148,7 +152,7 @@ pub struct ShaderRow {
     pub enabled: bool,
 }
 
-/// One of the four kinds the shaders and the upscaling are sorted into.
+/// One of the five kinds the shaders and the upscaling are sorted into.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ShaderGroup {
     pub label: &'static str,
@@ -255,6 +259,12 @@ pub struct Session {
     presets_at: String,
     presets_search: String,
     preset_on: Option<String>,
+    /// Your VapourSynth scripts, the one on, and what it was last tried with (its
+    /// video's size and rate) under which number.
+    scripts_found: Vec<Script>,
+    script_on: Option<PathBuf>,
+    script_tried: Option<(PathBuf, (u32, u32), f64)>,
+    script_number: u32,
     address: Address,
     estimate: Estimate,
     jobs: Vec<JobInfo>,
@@ -340,6 +350,10 @@ impl Session {
             presets_at: String::new(),
             presets_search: String::new(),
             preset_on: None,
+            scripts_found: Vec::new(),
+            script_on: None,
+            script_tried: None,
+            script_number: 0,
             address: Address::default(),
             estimate: Estimate::default(),
             jobs: Vec::new(),
@@ -1258,6 +1272,9 @@ impl Session {
         if !self.settings.enhancements.preset {
             self.preset_on = None;
         }
+        if !self.settings.enhancements.script {
+            self.script_on = None;
+        }
         self.tell_enhancements();
         self.changed();
     }
@@ -1282,8 +1299,8 @@ impl Session {
 
     /// The upscaling and the shaders by kind, in the order they are applied
     /// in: the upscaling is a filter of the decoded picture, the rest follow
-    /// as it is drawn.
-    pub fn shader_groups(&self) -> [ShaderGroup; 4] {
+    /// as it is drawn. Last, though it comes first of all, VapourSynth.
+    pub fn shader_groups(&self) -> [ShaderGroup; 5] {
         let e = &self.settings.enhancements;
         let group = |label, detail: String| ShaderGroup {
             label,
@@ -1313,6 +1330,10 @@ impl Session {
             group(
                 "RetroArch Shaders",
                 preset.map_or(String::new(), |p| file_stem(Path::new(p))),
+            ),
+            group(
+                "VapourSynth",
+                self.script_on.as_deref().map_or(String::new(), file_stem),
             ),
         ]
     }
@@ -1349,7 +1370,7 @@ impl Session {
     pub(crate) fn shape(&self) -> VideoShape {
         let shape = self.player.state().shape;
         if self.caps.filters {
-            self.settings.enhancements.deinterlaced(&shape)
+            self.settings.enhancements.prepared(&shape)
         } else {
             shape
         }
@@ -1451,6 +1472,8 @@ impl Session {
     /// first wanted, and it starts once that is known.
     fn tell_enhancements(&mut self) {
         self.revision += 1;
+        self.settings.enhancements.script = self.script_on.is_some();
+        self.try_script();
         let mut e = self.with_bars();
         let untried = self.untried();
         #[cfg(not(target_os = "android"))]
@@ -1588,6 +1611,17 @@ impl Session {
         let found = &self.own_found;
         self.own_on.retain(|p| found.iter().any(|s| s.path == *p));
         self.tell_own();
+        self.scripts_found = self
+            .settings
+            .script_folder
+            .as_deref()
+            .filter(|_| !cfg!(target_os = "android"))
+            .map_or_else(Vec::new, vapoursynth::find);
+        let found = &self.scripts_found;
+        let gone = |p: &PathBuf| !found.iter().any(|s| s.path == *p);
+        if self.script_on.as_ref().is_some_and(gone) {
+            self.set_script(None);
+        }
         self.rescan_presets();
     }
 
@@ -1645,6 +1679,133 @@ impl Session {
             Some(_) if self.own_on.len() > 1 => "They run in the order of their numbers.".into(),
             Some(_) => String::new(),
         }
+    }
+
+    // ------------------------------------------------------- VapourSynth scripts
+
+    /// The folder they are in (none: not chosen). Nothing in it is run before it
+    /// is picked.
+    pub fn set_script_folder(&mut self, dir: Option<PathBuf>) {
+        self.settings.script_folder = dir;
+        self.set_script(None);
+        self.rescan_shaders();
+        self.changed();
+    }
+
+    fn set_script(&mut self, script: Option<PathBuf>) {
+        self.script_on = script;
+        // (Also the same again: it may have been changed.)
+        self.script_tried = None;
+        self.settings.enhancements.scripted = None;
+        self.tell_enhancements();
+        self.changed();
+    }
+
+    /// Scripts can be run here.
+    fn runs_scripts(&self) -> bool {
+        self.caps.vapoursynth && !cfg!(target_os = "android")
+    }
+
+    /// Their names, and which is on.
+    pub fn script_rows(&self) -> Vec<(String, bool)> {
+        self.scripts_found
+            .iter()
+            .map(|s| (s.name.clone(), self.script_on.as_ref() == Some(&s.path)))
+            .collect()
+    }
+
+    /// Turns it on, and the one before off; or off again.
+    pub fn pick_script(&mut self, i: usize) {
+        let Some(path) = self.scripts_found.get(i).map(|s| s.path.clone()) else {
+            return;
+        };
+        let off = self.script_on.as_ref() == Some(&path);
+        if off || self.runs_scripts() {
+            self.set_script((!off).then_some(path));
+        }
+    }
+
+    /// What is to be said below them.
+    pub fn script_note(&self) -> String {
+        if cfg!(target_os = "android") {
+            return "On the desktop only: there is no VapourSynth for phones, nor its plugins."
+                .into();
+        }
+        if !self.caps_known {
+            return String::new();
+        }
+        if !self.caps.vapoursynth {
+            return "Its filter is missing from Viddy's package, or FFmpeg can't run it.".into();
+        }
+        const SHUT_IN: &str = "Scripts are programs. Viddy runs them shut in: they can't reach the network, change anything, or read your files outside this folder.";
+        let e = &self.settings.enhancements;
+        let Some(dir) = &self.settings.script_folder else {
+            return format!("Choose a folder with VapourSynth scripts (.vpy). {SHUT_IN}");
+        };
+        if let Some(why) = vapoursynth::folder_problem(dir) {
+            return why;
+        }
+        if self.scripts_found.is_empty() {
+            return format!("No .vpy scripts in {}.", dir.display());
+        }
+        match (self.script_on.is_some(), e.scripted) {
+            (true, _) if !e.enabled => SWITCHED_OFF.into(),
+            (true, None) if self.script_tried.is_some() => "Starting the script…".into(),
+            (true, None) => "It starts with the next video.".into(),
+            (true, Some(s)) => {
+                let ((w, h), (ow, oh)) = (s.input, s.output);
+                let mut out = vec!["The script is running".to_string()];
+                if (w, h) != (ow, oh) {
+                    out.push(format!("{w}×{h} → {ow}×{oh}"));
+                }
+                if s.factor > 1 {
+                    out.push(format!("{}× the frames", s.factor));
+                }
+                out.join(" · ")
+            }
+            (false, _) => SHUT_IN.into(),
+        }
+    }
+
+    /// Tries the script that is on with the video that is open, once for each
+    /// size and rate: what it makes has to be known before it can be played.
+    fn try_script(&mut self) {
+        let e = &self.settings.enhancements;
+        let shape = e.deinterlaced(&self.player.state().shape);
+        let wanted = self
+            .script_on
+            .clone()
+            .filter(|_| e.enabled && self.runs_scripts() && shape.fps > 0.0)
+            .zip(vapoursynth::input_size(&shape))
+            .map(|(path, size)| (path, size, shape.fps));
+        // (Nothing open, or switched off: what is known may be of use again.)
+        if wanted.is_none() && self.script_on.is_some() || wanted == self.script_tried {
+            return;
+        }
+        self.script_tried = wanted.clone();
+        self.script_number += 1;
+        self.settings.enhancements.scripted = None;
+        #[cfg(not(target_os = "android"))]
+        if let Some(((path, size, fps), folder)) = wanted.zip(self.settings.script_folder.clone()) {
+            let number = self.script_number;
+            let (tx, wake) = (self.news_tx.clone(), self.wake.clone());
+            std::thread::spawn(move || {
+                let r = vapoursynth::what(&folder, &path, fps).and_then(|what| {
+                    let said = crate::mpv::try_script(what, size)?;
+                    Scripted::new(what, size, fps, &said)
+                });
+                let _ = tx.send(JobNews::Script(number, r));
+                wake();
+            });
+        }
+    }
+
+    /// The script is off, as it does not work.
+    fn script_failed(&mut self, why: &str) -> Notice {
+        let name = self.script_on.as_deref().map_or(String::new(), file_stem);
+        self.set_script(None);
+        let why: String = why.chars().take(200).collect();
+        Notice::Toast(format!("The script {name} is off: {why}"), true)
     }
 
     /// Real-ESRGAN is on, and how fast it is here is not known yet.
@@ -2230,6 +2391,8 @@ impl Session {
         let cur = self.current.as_ref().context("Nothing is open")?;
         let mut enhancements = self.with_bars().for_export();
         enhancements.enabled = c.enhance;
+        // (For the script, which is to get the frame as it does in playing.)
+        enhancements.turned = self.player.state().turned;
         // (The crop is of the frame as the file holds it; an export gets it
         // turned already.)
         let e = enhancements;
@@ -2454,6 +2617,18 @@ impl Session {
             self.player.go_on();
         }
         self.settle_3d();
+        // (Another video, or its size is known by now.)
+        let tried = self.script_number;
+        self.try_script();
+        if tried != self.script_number {
+            self.tell_enhancements();
+        }
+        #[cfg(not(target_os = "android"))]
+        if self.settings.enhancements.scripted.is_some() {
+            if let Some(why) = crate::mpv::script_trouble() {
+                out.push(self.script_failed(&why));
+            }
+        }
         self.ask_fields();
         self.ask_bars();
         if !self.told_colours
@@ -2478,6 +2653,16 @@ impl Session {
                     self.tell_enhancements();
                     self.player.go_on();
                 }
+                JobNews::Script(n, r) if n == self.script_number && self.script_on.is_some() => {
+                    match r {
+                        Ok(s) => {
+                            self.settings.enhancements.scripted = Some(s);
+                            self.tell_enhancements();
+                        }
+                        Err(why) => out.push(self.script_failed(&why)),
+                    }
+                }
+                JobNews::Script(..) => {}
                 JobNews::Interlaced(n) if n == self.opened => self.player.saw_interlaced(),
                 JobNews::Interlaced(_) => {}
                 JobNews::Bars(n, found) if n == self.opened => {
@@ -2619,6 +2804,9 @@ impl Session {
                 } else {
                     format!("{fps} fps")
                 });
+            }
+            if e.runs_script(&e.deinterlaced(&s.shape)) {
+                parts.push("VapourSynth".into());
             }
             if self.deinterlacing() {
                 parts.push("deinterlaced".into());

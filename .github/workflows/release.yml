@@ -104,7 +104,7 @@ jobs:
       - name: The system's packages
         run: |
           pacman -Syu --noconfirm --needed base-devel git rust mpv ffmpeg yt-dlp quickjs-ng \
-            vulkan-icd-loader vulkan-swrast
+            vulkan-icd-loader vulkan-swrast vapoursynth
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
         with:

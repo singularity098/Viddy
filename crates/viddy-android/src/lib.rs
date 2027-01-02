@@ -189,7 +189,7 @@ pub struct EnhanceState {
     pub upscale_on: bool,
     /// The upscaling or a shader is on.
     pub shaders_on: bool,
-    /// In the order they are applied in.
+    /// In the order they are applied in; VapourSynth, for the desktop, last.
     pub shader_groups: Vec<ShaderGroup>,
     pub looks: Vec<OptionRow>,
     /// Which of these filters are on: any number of them.
@@ -208,6 +208,8 @@ pub struct EnhanceState {
     pub presets_at: String,
     pub presets_search: String,
     pub preset_folder_set: bool,
+    /// Why there are no VapourSynth scripts here.
+    pub script_note: String,
     pub tone_curves: Vec<OptionRow>,
     pub tone_curve: u32,
     pub peak_detect: bool,
@@ -1670,6 +1672,7 @@ impl Inner {
             presets_at: s.presets_at().trim_end_matches('/').into(),
             presets_search: s.presets_search().into(),
             preset_folder_set: s.settings.preset_folder.is_some(),
+            script_note: s.script_note(),
             tone_curves: ToneCurve::ALL
                 .map(|c| OptionRow {
                     label: c.label().into(),

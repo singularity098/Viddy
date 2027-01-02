@@ -6,6 +6,7 @@
 //! runs as an FFmpeg filter (`native/esrgan`), as RIFE's motion interpolation
 //! does (`native/rife`).
 
+use crate::vapoursynth::Scripted;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -310,6 +311,9 @@ pub struct Caps {
     pub compute: bool,
     /// Filters can make usual colours of Dolby Vision's own (on the GPU).
     pub dolby_vision: bool,
+    /// The filter that runs VapourSynth scripts is there. (Whether VapourSynth
+    /// is, shows when one is turned on.)
+    pub vapoursynth: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -350,6 +354,12 @@ pub struct Enhancements {
     /// How many shaders of your own are on (the session knows which).
     #[serde(skip)]
     pub own: u32,
+    /// A VapourSynth script is on (the session knows which), and once it was
+    /// tried with the video, what to run.
+    #[serde(skip)]
+    pub script: bool,
+    #[serde(skip)]
+    pub scripted: Option<Scripted>,
     /// For the looks that are `lined`: one of `LOOK_LINES`.
     pub look_lines: u32,
     /// The CRT's glass is bent.
@@ -423,6 +433,8 @@ impl Default for Enhancements {
             vhs: false,
             preset: false,
             own: 0,
+            script: false,
+            scripted: None,
             look_lines: LOOK_LINES[0],
             curved: true,
             brightness: 0.0,
@@ -627,6 +639,8 @@ impl Enhancements {
             look_lines: self.look_lines,
             preset: self.preset,
             own: self.own,
+            script: self.script,
+            scripted: self.scripted,
             interpolation: self.interpolation,
             factor: self.factor,
             rife_full: self.rife_full,
@@ -660,11 +674,16 @@ impl Enhancements {
         self.own = 0;
         (self.vhs, self.lcd, self.crt) = (false, false, false);
         self.preset = false;
+        self.script = false;
+        self.scripted = None;
     }
 
     /// The shaders that are on, in words, in the order they are applied in.
     fn shaders_words(&self) -> Vec<String> {
         let mut out = Vec::new();
+        if self.script {
+            out.push("VapourSynth script".into());
+        }
         match self.own {
             0 => {}
             1 => out.push("1 mpv shader".into()),
@@ -822,6 +841,63 @@ impl Enhancements {
             interlaced: v.interlaced && !self.deinterlaces(v),
             ..*v
         }
+    }
+
+    /// The same once a script of yours has been at it, which comes right after.
+    pub fn prepared(&self, v: &VideoShape) -> VideoShape {
+        let v = self.deinterlaced(v);
+        match self.scripted.filter(|_| self.enabled) {
+            Some(s) => s.shape(&v),
+            None => v,
+        }
+    }
+
+    /// A script of yours is at work on this video.
+    pub fn runs_script(&self, v: &VideoShape) -> bool {
+        self.enabled
+            && self
+                .scripted
+                .is_some_and(|s| !s.filters(v, false).is_empty())
+    }
+
+    /// The size of an export's frames after the script, which gets them as the
+    /// file holds them, not `turned` as the rest does.
+    pub(crate) fn exported(&self, v: &VideoShape) -> VideoShape {
+        let on_side = self.turned % 180 == 90;
+        let swap = |v: VideoShape| VideoShape {
+            width: if on_side { v.height } else { v.width },
+            height: if on_side { v.width } else { v.height },
+            ..v
+        };
+        swap(self.prepared(&swap(*v)))
+    }
+
+    /// The filters for that.
+    fn export_script(&self, v: &VideoShape) -> Vec<String> {
+        let Some(s) = self.scripted.filter(|_| self.enabled) else {
+            return Vec::new();
+        };
+        let (back, again) = match self.turned {
+            90 => ("transpose=cclock", "transpose=clock"),
+            180 => ("hflip,vflip", "hflip,vflip"),
+            270 => ("transpose=clock", "transpose=cclock"),
+            _ => return s.filters(v, true),
+        };
+        let mut held = *v;
+        if self.turned != 180 {
+            (held.width, held.height) = (v.height, v.width);
+        }
+        let mut out = s.filters(&held, true);
+        if !out.is_empty() {
+            out.insert(0, back.into());
+            out.push(again.into());
+        }
+        out
+    }
+
+    /// A script is on, but can't be run for this export.
+    pub(crate) fn lacks_script(&self, v: &VideoShape) -> bool {
+        self.enabled && self.script && self.export_script(&self.deinterlaced(v)).is_empty()
     }
 
     /// Whether film is taken out of this video's 30 pictures a second. (Of
@@ -1176,6 +1252,10 @@ impl Enhancements {
         if caps.filters {
             vf.extend(e.field_filters(video));
             shape = e.deinterlaced(video);
+            if let Some(s) = e.scripted {
+                vf.extend(s.filters(&shape, false));
+                shape = s.shape(&shape);
+            }
             vf.extend(e.repair_filters());
             vf.extend(e.upscale_filters(&shape, caps));
             if let Some((w, h)) = e.redrawn(&shape, caps) {
@@ -1364,14 +1444,15 @@ impl Enhancements {
         ten_bit: bool,
     ) -> Vec<String> {
         let mut e = self.applied();
-        // (An export's frames come turned already, as the file says.)
-        e.turned = 0;
         if e.upscale_height == 0 {
             // (There is time.)
             e.upscale_height = UPSCALE_EXPORT;
         }
         let mut out = e.field_filters(video);
-        let video = &e.deinterlaced(video);
+        out.extend(e.export_script(&e.deinterlaced(video)));
+        let video = &e.exported(video);
+        // (An export's frames come turned already, as the file says.)
+        e.turned = 0;
         let mut shape = *video;
         if e.cropped() {
             let (w, h, x, y) = e.in_the_frame().crop_rect(video.width, video.height);
@@ -1557,6 +1638,7 @@ mod tests {
         esrgan_speed: [0; 2],
         compute: true,
         dolby_vision: true,
+        vapoursynth: true,
     };
 
     fn prop(p: &Playback, name: &str) -> String {
@@ -2095,6 +2177,39 @@ mod tests {
         assert_eq!(e.summary(), "Gamma −5 · RIFE (AI) 2×");
         e.enabled = false;
         assert_eq!(e.summary(), "");
+    }
+
+    #[test]
+    fn scripts_come_first_and_get_the_frame_as_it_is_held() {
+        let s = Scripted::new("00", (1920, 1080), 23.976, "960 540 24000 1001").unwrap();
+        let mut e = Enhancements {
+            script: true,
+            scripted: Some(s),
+            denoise: 50.0,
+            ..Default::default()
+        };
+        let vf = e.playback(&HD, FULL).vf;
+        let at = |s: &str| vf.find(s).unwrap();
+        assert!(at("viddy_vapoursynth") < at("crop=960:540") && at("crop=960:540") < at("hqdn3d"));
+        // A phone's video, which an export gets upright.
+        e.turned = 90;
+        let upright = VideoShape {
+            width: 1080,
+            height: 1920,
+            ..HD
+        };
+        let out = e.export_filters(&upright, (540, 960), FULL, None, false);
+        assert_eq!(out[0], "transpose=cclock");
+        assert!(out.contains(&"transpose=clock".to_string()));
+        let after = e.exported(&upright);
+        assert_eq!((after.width, after.height), (540, 960));
+        assert!(!e.lacks_script(&upright) && e.lacks_script(&HD));
+        // Off with the rest, and by itself.
+        e.enabled = false;
+        assert!(e.playback(&HD, FULL).vf.is_empty() && !e.lacks_script(&HD));
+        e.enabled = true;
+        e.shaders_off();
+        assert!(!e.shaders_on() && e.scripted.is_none());
     }
 
     #[test]

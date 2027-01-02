@@ -638,6 +638,8 @@ fun ShadersSheet(
                     AI -> AiUpscaling(store, e)
                     MPV -> MpvShaders(store, e, onChooseShaders)
                     FILTERS -> Filters(store, e)
+                    // (Listed as on the desktop, to say why it is not here.)
+                    VAPOURSYNTH -> Note(e.scriptNote)
                     else -> {
                         LaunchedEffect(Unit) { store.send { rescanShaders() } }
                         Lines(store, e)
@@ -716,6 +718,7 @@ private const val HDR = 3
 private const val AI = 1
 private const val MPV = 2
 private const val FILTERS = 3
+private const val VAPOURSYNTH = 5
 
 /** Among the filters. */
 private const val CRT = 2

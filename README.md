@@ -38,8 +38,9 @@ Files are named `Viddy-<version>-<platform>-<architecture>`:
       sudo pacman -S --needed mpv ffmpeg yt-dlp quickjs-ng
 
   Then unpack it and run it or `./install.sh`, as above. RIFE,
-  Real-ESRGAN and the motion filter are inside, as no distribution has them. What else works is up to those packages: Viddy wants
-  mpv 0.42 or newer, and an FFmpeg with frei0r (for those three) and libplacebo (for
+  Real-ESRGAN, the motion filter and the one for VapourSynth scripts are inside,
+  as no distribution has them. What else works is up to those packages: Viddy wants
+  mpv 0.42 or newer, and an FFmpeg with frei0r (for those four) and libplacebo (for
   exporting Dolby Vision profile 5).
 - **Android** 8 or newer (`…-android-arm64.apk`).
 
@@ -82,11 +83,12 @@ mpv, FFmpeg and yt-dlp are inside the other two.
   - *Motion interpolation*: more frames a second, by RIFE, a neural network,
     or MVTools' motion estimation, which is much lighter and needs no graphics
     card.
-  - *Shaders & Upscaling*: four kinds, listed in the order they are applied in,
-    each with a page of its own behind it. A mark beside each tells whether
+  - *Shaders & Upscaling*: five kinds, listed in the order they are applied in (but
+    for VapourSynth, last in the list and first at the picture), each with a page
+    of its own behind it. A mark beside each tells whether
     something in it is on, and what is on stands at its right. The effects'
     sharpening, colors and noise come in after the first. "Turn all off" turns
-    off all four.
+    off all five.
     - **AI Upscaling**: Real-ESRGAN, a neural network that redraws the picture
       larger. Not on phones.
     - **MPV Shaders** are your own, from a folder chosen there or in Settings
@@ -116,6 +118,9 @@ mpv, FFmpeg and yt-dlp are inside the other two.
       On a phone, copy the folder to its storage; while a preset is on, Viddy
       draws the video itself with OpenGL ES, and Dolby Vision that it can't
       convert is shown without the preset.
+    - **VapourSynth** runs scripts (`.vpy`) from a folder of yours, which is
+      chosen there or in Settings. They are programs, and Viddy shuts them in.
+      On the desktop only. See [VapourSynth scripts](#vapoursynth-scripts).
   - The list of motion interpolation starts with what asks the least of the
     computer. What comes in several versions is one entry, with the versions
     below it once it is picked.
@@ -374,6 +379,51 @@ come out smoother than it was.
 - **AMD FSR 4** (and FSR 2 and 3) needs each picture's motion vectors and depth
   from a game's engine, which a video does not have.
 
+## VapourSynth scripts
+
+[VapourSynth](https://www.vapoursynth.com) filters video with scripts in Python.
+It does not come with Viddy. Install it from your distribution (on Arch and the
+like `sudo pacman -S vapoursynth`), or in a Python of its own in the folder of
+your scripts, which Viddy uses first (Python 3.12 or newer):
+
+    python3 -m venv ~/scripts/.venv
+    ~/scripts/.venv/bin/pip install vapoursynth
+
+Then choose the folder in *Shaders & Upscaling › VapourSynth*, and a script in it.
+Scripts are written as for mpv: the video is `video_in`, and what is to be shown
+gets `set_output()`:
+
+    from vapoursynth import core
+    core.std.BoxBlur(video_in, hradius=2, vradius=2).set_output()
+
+`container_fps`, `display_fps` (always 60), `display_res`, `video_in_dw` and
+`video_in_dh` are there too. One script runs at a time, right after the
+deinterlacing, and in exports as well. It may change the size, and make 2, 3 or 4
+pictures of each. The video comes as YUV420P10, made of 8 bits a color, so HDR
+loses some of its finer steps. A script can look 6 pictures ahead; beyond that it
+gets the newest again.
+
+**A script is a program**, often a stranger's, so Viddy does not trust it:
+
+- Nothing in the folder is run until you pick it, and every start of Viddy is
+  with none.
+- It runs in a process of its own, never in Viddy's (as mpv would have it), and
+  the kernel holds it there (Landlock and seccomp). It **can't reach the
+  network** or other programs, start programs, or **change, make or delete any
+  file**. It can read only its folder, the system's programs, and Python's and
+  VapourSynth's own folders, not the rest of your files. Nor does it get Viddy's
+  environment.
+- Where that can't be done, no script is run: it takes Linux 6.2 or newer with
+  Landlock, which most distributions have switched on.
+- It can use the graphics card, as many plugins need it, and as much of the
+  processor and memory as it likes. A hole in the kernel or a graphics driver
+  could let it out, so still prefer scripts from people you trust.
+- As it can read all of its folder, keep only scripts and what they need there.
+  Viddy refuses your home folder.
+
+Plugins that keep files beside them (compiled networks, say) can't write these
+here: run them once outside Viddy. Nor can scripts open videos elsewhere.
+
 ## Network shares
 
 A video folder can be on a network share (Windows, Samba, a NAS), and videos
@@ -419,6 +469,7 @@ The desktop and Android versions do the same, except:
 | Shaders (CRT, LCD, VHS, mpv shaders) in exports | with Vulkan | no | they are shaders, which only the graphics chip can run in an export |
 | RetroArch presets in exports | no | no | FFmpeg, which exports, can't run them |
 | AI Upscaling (Real-ESRGAN) | playing and exporting | listed, but can't be chosen | far too much work for phones |
+| VapourSynth scripts | playing and exporting | listed, but can't be used | there is no VapourSynth for Android, nor its plugins |
 | Saved pictures | the video's own size, or larger if shown so | the size on the screen | mpv's package for Android can't write pictures, so the screen's is copied |
 | Filling the screen | in steps | on or off; two fingers do what is between | |
 | Dragging the video, the wheel on sliders | moves the window; moves the slider | – | no windows and no wheel there; a tap shows the controls |
@@ -461,6 +512,7 @@ videos can't be exported.
     native/rife            RIFE (ncnn, Vulkan) as a filter for FFmpeg
     native/motion          MVTools as one, without VapourSynth (also for Android)
     native/esrgan          Real-ESRGAN, the same way (with a newer ncnn)
+    native/vapoursynth     runs VapourSynth scripts, shut in (`sandbox.cpp`)
 
 `viddy_player::session::Session` knows nothing of windows, mice or touch, and
 the player draws into whatever OpenGL texture it is given (`render.rs`): a VR

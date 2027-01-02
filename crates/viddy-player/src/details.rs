@@ -250,7 +250,7 @@ impl Session {
                 "{}: {} → {} fps, on the CPU",
                 e.deinterlace.label(),
                 fps_label(s.shape.fps),
-                fps_label(shape.fps)
+                fps_label(e.deinterlaced(&s.shape).fps)
             )
         } else {
             match e.deinterlace {
@@ -258,6 +258,16 @@ impl Session {
                 Deinterlace::Off => "Off".into(),
                 _ => "Can't run here".into(),
             }
+        };
+        let script = if e.runs_script(&e.deinterlaced(&s.shape)) {
+            format!(
+                "{}×{}, {} fps",
+                shape.width,
+                shape.height,
+                fps_label(shape.fps)
+            )
+        } else {
+            off(e.script)
         };
         let u = e.upscaler;
         let upscaling = match upscaling {
@@ -281,6 +291,7 @@ impl Session {
         let effects = e.effects();
         vec![
             ("Deinterlacing", deinterlacing),
+            ("VapourSynth", script),
             ("Upscaling", upscaling),
             ("Motion", motion),
             (

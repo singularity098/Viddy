@@ -125,7 +125,8 @@ export global Enhance {
     callback set-eq-on(bool);
     callback flatten-eq;
 
-    // The upscaling and the shaders by kind, in the order they are applied in.
+    // The upscaling and the shaders by kind, in the order they are applied in
+    // (but for VapourSynth, which is the first to be).
     in property <[ShaderGroup]> shader-groups;
     // Something in them is chosen, also while all is switched off.
     in property <bool> any-shader;
@@ -160,6 +161,12 @@ export global Enhance {
     callback presets-up;
     callback search-presets(string);
     callback choose-preset-folder;
+    // VapourSynth scripts, from your folder.
+    in property <[PresetRow]> scripts;
+    in property <string> script-note;
+    in property <bool> script-folder-set;
+    callback pick-script(int);
+    callback choose-script-folder;
 
     in property <[Choice]> upscalers;
     in property <int> upscaler;
@@ -826,7 +833,7 @@ export component ShadersPanel inherits Panel {
     animate slid { duration: Theme.slide; easing: ease-out; }
     function enter(i: int) {
         // (Its folder may have changed since.)
-        if i == 2 || i == 4 { Enhance.rescan-shaders(); }
+        if i == 2 || i >= 4 { Enhance.rescan-shaders(); }
         root.kind = i;
         scroll.content-y = 0;
         root.page = i;
@@ -834,7 +841,7 @@ export component ShadersPanel inherits Panel {
     init => {
         root.kind = root.page;
         scroll.content-y = root.place;
-        if root.page == 2 || root.page == 4 { Enhance.rescan-shaders(); }
+        if root.page == 2 || root.page >= 4 { Enhance.rescan-shaders(); }
     }
     width: 500px;
     heading: root.page > 0 && root.page <= Enhance.shader-groups.length ? Enhance.shader-groups[root.page - 1].label : "Shaders & Upscaling";
@@ -842,7 +849,7 @@ export component ShadersPanel inherits Panel {
     back => { root.page = 0; root.returned(); }
     // A page does not grow with what is turned on in it, which would move
     // the row clicked.
-    body-height: root.page == 0 ? kinds.preferred-height : root.page == 2 || root.page == 4 ? 560px : 360px;
+    body-height: root.page == 0 ? kinds.preferred-height : root.page == 2 || root.page >= 4 ? 560px : 360px;
     animate body-height { duration: Theme.slide; easing: ease-out; }
     switchable: true;
     switched: Enhance.enabled;
@@ -962,6 +969,19 @@ export component ShadersPanel inherits Panel {
                     HorizontalLayout {
                         alignment: start;
                         BigButton { text: Enhance.preset-folder-set ? "Change folder…" : "Choose folder…"; icon-line: Icons.folder-line; clicked => { Enhance.choose-preset-folder(); } }
+                    }
+                }
+                if root.kind == 5: VerticalLayout {
+                    spacing: 4px;
+                    for s[k] in Enhance.scripts: PresetItem {
+                        name: s.name;
+                        on: s.on;
+                        clicked => { Enhance.pick-script(k); }
+                    }
+                    if Enhance.script-note != "": Status { text: Enhance.script-note; }
+                    HorizontalLayout {
+                        alignment: start;
+                        BigButton { text: Enhance.script-folder-set ? "Change folder…" : "Choose folder…"; icon-line: Icons.folder-line; clicked => { Enhance.choose-script-folder(); } }
                     }
                 }
                 Rectangle { height: 4px; }

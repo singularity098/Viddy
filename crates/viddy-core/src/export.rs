@@ -352,6 +352,8 @@ pub fn free_name(dir: &Path, stem: &str, ext: &str) -> PathBuf {
 /// The size a re-encoded video comes out at.
 pub fn output_size(e: &Encode, v: &VideoShape, sar: f64) -> (u32, u32) {
     let x = &e.enhancements;
+    // (As tall as a script makes it, if one is on.)
+    let v = &x.exported(v);
     let ((mut w, mut h), mut sar) = if x.enabled {
         let (w, h, _, _) = x.crop_rect(v.width, v.height);
         // (The shape chosen is the whole picture's, as shown.)
@@ -385,7 +387,7 @@ pub fn output_size(e: &Encode, v: &VideoShape, sar: f64) -> (u32, u32) {
 /// The frames a second it comes out with, about.
 pub(crate) fn output_fps(e: &Encode, v: &VideoShape) -> f64 {
     let x = &e.enhancements;
-    let fps = x.deinterlaced(v).fps;
+    let fps = x.exported(v).fps;
     let more = if x.enabled && x.interpolation != Default::default() {
         x.factor as f64
     } else {
@@ -455,6 +457,11 @@ pub fn motion_works() -> Result<(), String> {
 /// The same with this FFmpeg.
 pub fn motion_works_in(ffmpeg: Option<tools::Tool>) -> Result<(), String> {
     filter_works(ffmpeg, "libviddy_motion:filter_params=2|10")
+}
+
+/// The same for the one that runs VapourSynth scripts.
+pub fn vapoursynth_works() -> Result<(), String> {
+    filter_works(tools::get().ffmpeg, "viddy_vapoursynth")
 }
 
 /// Whether exports have the motion filter where the player has it: Android's
@@ -727,6 +734,9 @@ impl Plan {
         if v.own_colours && !gpu_filters_work() {
             bail!("this Dolby Vision has colours of its own: making usual ones of them needs a graphics card with Vulkan");
         }
+        if e.enhancements.lacks_script(&e.shape(v)) {
+            bail!("the VapourSynth script has not been tried with this video: play it with the script on, then export it");
+        }
         let (hardware, software) = e.codec.encoders();
         plan.encoder = hardware
             .iter()
@@ -929,6 +939,7 @@ mod tests {
                 esrgan_speed: [0; 2],
                 compute: true,
                 dolby_vision: true,
+                vapoursynth: true,
             },
         }
     }

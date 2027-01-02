@@ -253,6 +253,49 @@ pub fn motion_gpu() -> bool {
     }
 }
 
+/// The filter that runs VapourSynth scripts: the one the player has loaded.
+#[cfg(not(target_os = "android"))]
+fn vapoursynth() -> Result<&'static libloading::Library> {
+    static LIB: OnceLock<Option<&'static libloading::Library>> = OnceLock::new();
+    LIB.get_or_init(|| unsafe { filter("viddy_vapoursynth.so") }.ok())
+        .context("its filter can't be loaded")
+}
+
+/// Runs a script (`viddy_core::vapoursynth::what`) for a video of this size, shut
+/// in as it will be: what it makes, or what is wrong. May take a while.
+#[cfg(not(target_os = "android"))]
+pub fn try_script(what: &str, (w, h): (u32, u32)) -> std::result::Result<String, String> {
+    type Try = unsafe extern "C" fn(*const c_char, c_int, c_int, *mut c_char, c_int) -> c_int;
+    let run = || -> Result<(bool, String)> {
+        let mut said = [0u8; 512];
+        unsafe {
+            let f: libloading::Symbol<Try> = vapoursynth()?.get(b"viddy_vapoursynth_try\0")?;
+            let (out, n) = (said.as_mut_ptr().cast(), said.len() as c_int);
+            let works = f(c(what).as_ptr(), w as c_int, h as c_int, out, n) != 0;
+            Ok((works, text(said.as_ptr().cast())))
+        }
+    };
+    match run() {
+        Ok((true, said)) => Ok(said),
+        Ok((false, why)) => Err(why),
+        Err(e) => Err(format!("{e:#}")),
+    }
+}
+
+/// Why the script that was playing has stopped, told once.
+#[cfg(not(target_os = "android"))]
+pub fn script_trouble() -> Option<String> {
+    type Trouble = unsafe extern "C" fn(*mut c_char, c_int) -> c_int;
+    let mut said = [0u8; 512];
+    unsafe {
+        let f: libloading::Symbol<Trouble> = vapoursynth()
+            .ok()?
+            .get(b"viddy_vapoursynth_trouble\0")
+            .ok()?;
+        (f(said.as_mut_ptr().cast(), said.len() as c_int) != 0).then(|| text(said.as_ptr().cast()))
+    }
+}
+
 /// Real-ESRGAN's filter, when it is next made (as by each seek), leaves alone
 /// what comes before this time.
 #[cfg(not(target_os = "android"))]

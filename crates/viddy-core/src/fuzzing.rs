@@ -73,6 +73,7 @@ impl Bytes<'_> {
             esrgan_speed: [self.number(), self.number()],
             compute: self.yes(),
             dolby_vision: self.yes(),
+            vapoursynth: self.yes(),
         }
     }
 
@@ -323,6 +324,7 @@ pub fn settings(data: &[u8]) {
         esrgan_speed: [1, 1],
         compute: true,
         dolby_vision: true,
+        vapoursynth: true,
     };
     let e = s.enhancements;
     let _ = e.playback(&shape, caps);

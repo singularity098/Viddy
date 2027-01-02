@@ -62,7 +62,7 @@ pub fn get() -> Tools {
 }
 
 /// The folder with `bin/`, `lib/` and `models/` in it; the light package's
-/// has no `bin/`, and only RIFE, Real-ESRGAN and the motion filter in `lib/`.
+/// has no `bin/`, and only RIFE, Real-ESRGAN, the motion filter and VapourSynth's in `lib/`.
 pub fn bundle_dir() -> Option<PathBuf> {
     static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
     DIR.get_or_init(|| {
@@ -95,7 +95,7 @@ pub fn updated_ytdlp() -> PathBuf {
     crate::settings::data_dir().join("bin/yt-dlp")
 }
 
-fn in_path(name: &str) -> Option<PathBuf> {
+pub(crate) fn in_path(name: &str) -> Option<PathBuf> {
     std::env::split_paths(&std::env::var_os("PATH")?)
         .map(|d| d.join(name))
         .find(|p| is_program(p))

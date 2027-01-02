@@ -467,6 +467,11 @@ impl App {
             a.sync_enhance()
         });
         on!(app, e, on_choose_preset_folder, |a| a.pick("presets"));
+        on!(app, e, on_pick_script, |a, i: i32| {
+            a.session.pick_script(i.max(0) as usize);
+            a.sync_enhance()
+        });
+        on!(app, e, on_choose_script_folder, |a| a.pick("scripts"));
         on!(app, e, on_pick_upscaler, |a, i: i32| {
             a.session.pick_upscaler(i.max(0) as usize);
             a.sync_enhance();
@@ -685,6 +690,11 @@ impl App {
         });
         on!(app, p, on_clear_preset_folder, |a| {
             a.session.set_preset_folder(None);
+            a.sync_enhance();
+            a.sync_prefs()
+        });
+        on!(app, p, on_clear_script_folder, |a| {
+            a.session.set_script_folder(None);
             a.sync_enhance();
             a.sync_prefs()
         });
@@ -1238,6 +1248,10 @@ impl App {
                 let s = &self.session.settings;
                 s.save_dir(&s.preset_folder)
             }
+            "scripts" => {
+                let s = &self.session.settings;
+                s.save_dir(&s.script_folder)
+            }
             _ => self.files.dir.clone(),
         };
         std::thread::spawn(move || {
@@ -1286,6 +1300,11 @@ impl App {
             "exports" => {
                 self.session.set_export_dir(Some(p));
                 self.sync_prefs();
+            }
+            "scripts" => {
+                self.session.set_script_folder(Some(p));
+                self.sync_prefs();
+                self.sync_enhance();
             }
             "presets" => {
                 self.session.set_preset_folder(Some(p));
@@ -1375,6 +1394,11 @@ impl App {
             .shader_folder
             .as_deref()
             .map_or_else(|| "Shaders made for mpv, not included".into(), tilde)));
+        p.set_script_folder_set(s.script_folder.is_some());
+        p.set_script_folder(ss(s.script_folder.as_deref().map_or_else(
+            || "VapourSynth's filters in Python (.vpy), run shut in".into(),
+            tilde,
+        )));
         p.set_preset_folder_set(s.preset_folder.is_some());
         p.set_preset_folder(ss(s
             .preset_folder
@@ -1851,6 +1875,19 @@ impl App {
         if let Some(m) = renewed(g.get_presets(), presets) {
             g.set_presets(m);
         }
+        let scripts = self.session.script_rows().into_iter();
+        let scripts: Vec<PresetRow> = scripts
+            .map(|(name, on)| PresetRow {
+                name: ss(name),
+                folder: false,
+                on,
+            })
+            .collect();
+        if let Some(m) = renewed(g.get_scripts(), scripts) {
+            g.set_scripts(m);
+        }
+        g.set_script_note(ss(self.session.script_note()));
+        g.set_script_folder_set(self.session.settings.script_folder.is_some());
         g.set_preset_note(ss(self.session.preset_note()));
         g.set_presets_at(ss(self.session.presets_at().trim_end_matches('/')));
         g.set_presets_search(ss(self.session.presets_search()));

@@ -71,6 +71,7 @@ fn speaks_the_language_wanted() {
             esrgan_speed: [0; 2],
             compute: true,
             dolby_vision: false,
+            vapoursynth: false,
         },
         shader_dir: dir.path().join("shaders"),
         hardware_decoding: false,

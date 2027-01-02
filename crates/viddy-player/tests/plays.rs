@@ -60,6 +60,7 @@ fn plays_seeks_steps_and_repeats() {
             esrgan_speed: [0; 2],
             compute: true,
             dolby_vision: false,
+            vapoursynth: false,
         },
         shader_dir: dir.path().join("shaders"),
         hardware_decoding: true,
