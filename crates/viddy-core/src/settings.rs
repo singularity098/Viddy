@@ -76,6 +76,8 @@ pub struct Settings {
     /// Opening a file with Viddy plays it in the window already open.
     pub single_instance: bool,
     pub repeat: bool,
+    /// The repeat button sets A and B, not the whole video's repeat.
+    pub repeat_part: bool,
     /// Close Viddy when the video ends.
     pub close_at_end: bool,
     /// But only one that was opened from outside Viddy: by a file manager,
@@ -137,6 +139,7 @@ impl Default for Settings {
             native_wayland: false,
             single_instance: true,
             repeat: false,
+            repeat_part: false,
             close_at_end: false,
             close_only_outside: false,
             hardware_decoding: true,

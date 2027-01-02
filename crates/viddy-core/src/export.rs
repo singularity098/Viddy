@@ -1,7 +1,7 @@
 //! Exporting what is open: into another container as it is (a remux: quick,
 //! nothing lost), or re-encoded with the enhancements that are on.
 
-use crate::enhance::{Caps, Enhancements, Interpolation, Shader, Upscaler, VideoShape};
+use crate::enhance::{Caps, Enhancements, Interpolation, Shader, VideoShape};
 use crate::probe::{Probe, Stream};
 use crate::process::{self, Cancel};
 use crate::tools;
@@ -746,13 +746,7 @@ impl Plan {
                     || e.enhancements.own > 0)
             {
                 plan.note = Some(
-                    "The looks and shaders were left out: they need FFmpeg with Vulkan, which isn't available here"
-                        .to_string(),
-                );
-            } else if e.enhancements.upscaler != Upscaler::Off && !e.enhancements.upscaler.filters()
-            {
-                plan.note = Some(
-                    "Upscaling was left out: it needs FFmpeg with Vulkan, which isn't available here"
+                    "The shaders were left out: they need FFmpeg with Vulkan, which isn't available here"
                         .to_string(),
                 );
             }

@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use viddy_core::enhance::{
-    self, Aspect, Caps, Deinterlace, Interpolation, Look, ToneCurve, Upscaler,
-    INTERPOLATION_HEIGHTS, LOOK_LINES, SLIDERS,
+    self, Aspect, Caps, Deinterlace, Interpolation, Look, ToneCurve, INTERPOLATION_HEIGHTS,
+    LOOK_LINES, SLIDERS,
 };
 use viddy_core::export::{Container, VideoCodec, HEIGHTS, QUALITIES};
 use viddy_core::formats::{self, Kind};
@@ -22,7 +22,9 @@ use viddy_core::settings::{pitch_label, speed_label, ReplayGain};
 use viddy_core::tools::{self, Tool, Tools};
 use viddy_core::view::{Layout, Projection};
 use viddy_core::{browse, files, lang, subs, time};
-use viddy_player::session::{slider_at, slider_value, ExportChoices, JobState, Notice, Session};
+use viddy_player::session::{
+    slider_at, slider_value, ExportChoices, JobState, Notice, Repeat, Session,
+};
 
 uniffi::setup_scaffolding!();
 
@@ -79,7 +81,10 @@ pub struct NowState {
     pub b: Option<f64>,
     pub muted: bool,
     pub volume: f32,
+    /// The whole video is repeated.
     pub repeat: bool,
+    /// The repeat button sets A and B.
+    pub repeat_part: bool,
     pub speed: f64,
     pub speed_text: String,
     pub pitch: i32,
@@ -160,6 +165,15 @@ pub struct ShaderChoice {
     pub enabled: bool,
 }
 
+/// One of the kinds the shaders and the upscaling are sorted into.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct ShaderGroup {
+    pub label: String,
+    pub on: bool,
+    /// What is chosen in it, "" for nothing.
+    pub detail: String,
+}
+
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct EnhanceState {
     pub enabled: bool,
@@ -175,10 +189,12 @@ pub struct EnhanceState {
     pub upscale_on: bool,
     /// The upscaling or a shader is on.
     pub shaders_on: bool,
+    /// In the order they are applied in.
+    pub shader_groups: Vec<ShaderGroup>,
     pub looks: Vec<OptionRow>,
-    /// Which of the looks are on: any number of them.
+    /// Which of these filters are on: any number of them.
     pub looks_on: Vec<bool>,
-    /// A look that is on draws in lines, and how many there may be.
+    /// A filter that is on draws in lines, and how many there may be.
     pub lined: bool,
     pub line_counts: Vec<u32>,
     pub look_lines: u32,
@@ -905,11 +921,16 @@ impl Engine {
     pub fn step_frame(&self, back: bool) {
         self.with(|s| s.player.step(back));
     }
-    pub fn cycle_ab(&self) {
-        self.with(|s| s.player.cycle_ab());
+    /// The repeat button: the whole video over and over or not, or A, B and
+    /// their end, as picked.
+    pub fn press_repeat(&self) {
+        self.say(|s| s.press_repeat());
     }
-    pub fn toggle_repeat(&self) {
-        self.with(|s| s.toggle_repeat());
+    /// Off, the whole video, a part of it.
+    pub fn pick_repeat(&self, i: u32) {
+        if let Some(r) = Repeat::ALL.get(i as usize) {
+            self.say(|s| s.pick_repeat(*r));
+        }
     }
     pub fn set_volume(&self, v: f32) {
         self.with(|s| s.set_volume(v));
@@ -967,7 +988,10 @@ impl Engine {
         self.with(|s| s.enhance(|e| e.eq_on = on));
     }
     pub fn reset_effects(&self) {
-        self.with(|s| s.enhance(|e| e.reset_effects()));
+        self.with(|s| s.reset_effects());
+    }
+    pub fn flatten_eq(&self) {
+        self.with(|s| s.flatten_eq());
     }
     pub fn pick_upscaler(&self, i: u32) {
         self.with(|s| s.pick_upscaler(i as usize));
@@ -980,8 +1004,12 @@ impl Engine {
     }
     pub fn pick_look(&self, i: u32) {
         if let Some(l) = Look::ALL.get(i as usize) {
-            self.with(|s| s.pick_look(*l));
+            self.with(|s| s.enhance(|e| e.toggle_look(*l)));
         }
+    }
+    /// The upscaling and every shader off.
+    pub fn shaders_off(&self) {
+        self.with(|s| s.shaders_off());
     }
     pub fn set_look_lines(&self, lines: u32) {
         if LOOK_LINES.contains(&lines) {
@@ -1538,6 +1566,7 @@ impl Inner {
             muted: s.settings.muted,
             volume: s.settings.volume,
             repeat: s.settings.repeat,
+            repeat_part: s.settings.repeat_part,
             speed: s.speed(),
             speed_text: speed_label(s.speed()),
             pitch: s.pitch(),
@@ -1594,8 +1623,16 @@ impl Inner {
             upscaler_version: version as u32,
             effects_on: e.enabled && e.effects_on(),
             motion_on: e.enabled && e.interpolation != Interpolation::Off,
-            upscale_on: e.enabled && e.upscaler != Upscaler::Off,
+            upscale_on: e.enabled && e.upscaler.on(),
             shaders_on: e.enabled && e.shaders_on(),
+            shader_groups: s
+                .shader_groups()
+                .map(|g| ShaderGroup {
+                    label: g.label.into(),
+                    on: g.on,
+                    detail: g.detail,
+                })
+                .to_vec(),
             looks: Look::ALL
                 .map(|l| OptionRow {
                     label: l.label().into(),
@@ -1604,7 +1641,7 @@ impl Inner {
                     versions: Vec::new(),
                 })
                 .to_vec(),
-            looks_on: s.looks_on(),
+            looks_on: Look::ALL.map(|l| e.look(l)).to_vec(),
             lined: e.lined(),
             line_counts: LOOK_LINES.to_vec(),
             look_lines: e.look_lines,

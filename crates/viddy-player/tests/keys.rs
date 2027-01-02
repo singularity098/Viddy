@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use viddy_core::enhance::{Caps, Deinterlace};
 use viddy_core::export::Source;
-use viddy_player::session::{JobState, Session};
+use viddy_player::session::{JobState, Repeat, Session};
 
 /// 25 pictures a second of two moments each, three chapters, and subtitles.
 /// `told`: the file says that it is interlaced.
@@ -88,7 +88,8 @@ fn what_the_keys_do() {
     let (Some(tv), Some(silent)) = (make(dir.path(), true), make(dir.path(), false)) else {
         return eprintln!("skipped: no ffmpeg");
     };
-    s.toggle_repeat();
+    assert_eq!(s.cycle_ab(), "Open a video first");
+    assert_eq!(s.toggle_repeat(), "Repeat: the whole video");
 
     // It says that it is interlaced, and is deinterlaced: 50 pictures.
     s.open_path(&tv).unwrap();
@@ -155,6 +156,23 @@ fn what_the_keys_do() {
     assert_eq!(s.step_chapter(1), "This is the last chapter");
     assert_eq!(s.step_chapter(-1), "Chapter 2: The Middle");
     assert_eq!(s.place(), "0:02 of 0:06 (33 %) · Chapter 2: The Middle");
+
+    // One button for both repeats, one of them at a time.
+    assert_eq!(s.press_repeat(), "Repeat: off");
+    s.pick_repeat(Repeat::Video);
+    assert!(s.pick_repeat(Repeat::Part).contains("sets A"));
+    assert!(!s.settings.repeat && s.settings.repeat_part);
+    assert!(s.press_repeat().starts_with("A is at 0:02"));
+    s.player.seek(4.0);
+    assert_eq!(s.press_repeat(), "Repeating 0:02 to 0:04");
+    assert_eq!(s.ab_range(), Some((2.0, 4.0)));
+    s.pick_repeat(Repeat::Video);
+    assert!(s.settings.repeat && s.ab_range().is_none());
+    s.pick_repeat(Repeat::Part);
+    s.press_repeat();
+    s.pick_repeat(Repeat::Off);
+    assert!(!s.settings.repeat_part && s.player.state().ab == (None, None));
+    s.player.seek(2.0);
 
     // Subtitles: around, with none among them.
     s.pick_subtitle(None);

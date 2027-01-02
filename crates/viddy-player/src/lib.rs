@@ -202,8 +202,6 @@ pub(crate) struct Core {
     handle: mpv::Handle,
     /// Compute shaders can draw in the OpenGL shown with.
     computes: AtomicBool,
-    /// What draws is no graphics card: the processor does it all.
-    on_cpu: AtomicBool,
     retro: Mutex<RetroState>,
 }
 
@@ -595,7 +593,6 @@ impl Player {
             api,
             handle,
             computes: AtomicBool::new(!cfg!(target_os = "android")),
-            on_cpu: AtomicBool::new(false),
             retro: Mutex::default(),
         });
         let mut options: Vec<(String, String)> = [
@@ -948,7 +945,7 @@ impl Player {
 
     fn draw_from(&self, _time: Option<f64>) {
         #[cfg(not(target_os = "android"))]
-        if self.enhancements.upscaler.filters() {
+        if self.enhancements.upscaler.on() {
             if let Err(e) = mpv::esrgan_from(_time.unwrap_or(f64::MIN)) {
                 log::warn!("{e:#}");
             }
@@ -1291,20 +1288,12 @@ impl Player {
         self.core.computes.load(Ordering::Relaxed)
     }
 
-    /// The processor draws the picture, shaders and all, for want of a GPU.
-    pub fn draws_on_cpu(&self) -> bool {
-        self.core.on_cpu.load(Ordering::Relaxed)
-    }
-
     fn apply(&mut self) {
         let known = self.state.shape.width > 0;
-        let caps = Caps {
-            compute: self.caps.compute && self.computes(),
-            ..self.caps
-        };
         self.enhancements.turned = self.state.turned;
         self.enhancements.hdr = matches!(self.state.gamma.as_str(), "pq" | "hlg");
-        let Playback { props, shaders, vf } = self.enhancements.playback(&self.state.shape, caps);
+        let Playback { props, shaders, vf } =
+            self.enhancements.playback(&self.state.shape, self.caps);
         let in_view = self.can_view && self.view.changed();
         // (What depends on the size waits until that is known.)
         let vf = if known || self.held.is_none() {
@@ -1387,7 +1376,7 @@ impl Player {
         // (Not before the sound's channels are known: what is done to it
         // depends on them.)
         let sound = self.enhancements.sound_filters(self.state.channels.max(2));
-        if caps.filters {
+        if self.caps.filters {
             let af = if sound.is_empty() {
                 sound
             } else {
@@ -1625,7 +1614,7 @@ impl Player {
                     ));
                 }
                 mpv::EVENT_SET_PROPERTY_REPLY if e.error < 0 && e.userdata == VF => {
-                    out.push(Event::Trouble(if self.enhancements.upscaler.filters() {
+                    out.push(Event::Trouble(if self.enhancements.upscaler.on() {
                         "Real-ESRGAN could not be turned on".into()
                     } else if self.interpolating() {
                         "The motion interpolation could not be turned on".into()

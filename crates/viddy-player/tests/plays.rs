@@ -3,7 +3,7 @@
 
 use std::path::Path;
 use std::time::{Duration, Instant};
-use viddy_core::enhance::{Caps, Enhancements, Interpolation, Upscaler};
+use viddy_core::enhance::{Caps, Enhancements, Interpolation};
 use viddy_core::export::Source;
 use viddy_player::{Event, Options, Player};
 
@@ -107,7 +107,7 @@ fn plays_seeks_steps_and_repeats() {
 
     let mut e = Enhancements {
         interpolation: Interpolation::Motion,
-        upscaler: Upscaler::Fsr1,
+        crt: true,
         crop_top: 10.0,
         ..Default::default()
     };

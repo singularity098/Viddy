@@ -7,8 +7,10 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
@@ -39,10 +41,13 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -68,6 +73,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -82,6 +88,7 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
@@ -451,7 +458,6 @@ private fun Controls(
     onSheet: (Sheet) -> Unit,
     onTurn: () -> Unit,
 ) {
-    val look = LocalLook.current
     val open = now != null && now.state != PlayState.CLOSED
     fun act(f: io.github.singularity098.viddy.core.Engine.() -> Unit) {
         onTouched()
@@ -469,13 +475,6 @@ private fun Controls(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                val ab = if (now?.b != null) "A to B repeats" else if (now?.a != null) "A is set: set B" else "Repeat from A to B"
-                IconButton(onClick = { act { cycleAb() } }, Modifier.size(SMALL).semantics { stateDescription = ab }, enabled = open) {
-                    Icon(
-                        ViddyIcons.Ab, ab,
-                        tint = if (now?.b != null) look.accent else if (now?.a != null) look.paintB else if (open) dim else dim.copy(alpha = 0.38f),
-                    )
-                }
                 Small(ViddyIcons.Previous, "The video before", open) { act { previous() } }
                 Small(ViddyIcons.FramePrev, "One frame back", open) { act { stepFrame(true) } }
                 PaintedCircle(
@@ -489,24 +488,22 @@ private fun Controls(
                 }
                 Small(ViddyIcons.FrameNext, "One frame on", open) { act { stepFrame(false) } }
                 Small(ViddyIcons.Next, "The next video", open) { act { next() } }
-                IconButton(onClick = { act { toggleRepeat() } }, Modifier.size(SMALL)) {
-                    Icon(ViddyIcons.Repeat, "Repeat the video", tint = if (now?.repeat == true) look.accent else dim)
-                }
             }
         }
         // What is chosen for the video, and what makes it better: under the
         // transport, or to its left and right.
         val enhance by store.enhance.collectAsStateWithLifecycle()
         val choices = @Composable { size: Dp ->
-            Tool(ViddyIcons.SubsSound, "Subtitles and sound", (now?.subtitle ?: -1) >= 0, dim, size) { onSheet(Sheet.Subtitles) }
-            Tool(ViddyIcons.Glasses, "3D and VR", threeD, dim, size) { onSheet(Sheet.ThreeD) }
-            Tool(ViddyIcons.Speed, "Speed and pitch", now != null && (now.speed != 1.0 || now.pitch != 0), dim, size) { onSheet(Sheet.Speed) }
+            Tool(ViddyIcons.SubsSound, "Subtitles & sound", (now?.subtitle ?: -1) >= 0, dim, size) { onSheet(Sheet.Subtitles) }
+            Tool(ViddyIcons.Glasses, "3D & VR", threeD, dim, size) { onSheet(Sheet.ThreeD) }
+            Tool(ViddyIcons.Speed, "Speed & pitch", now != null && (now.speed != 1.0 || now.pitch != 0), dim, size) { onSheet(Sheet.Speed) }
+            RepeatTool(now, dim, size, onTouched, onPress = { act { pressRepeat() } }) { i -> act { pickRepeat(i.toUInt()) } }
         }
         val better = @Composable { size: Dp ->
             val motion = enhance?.motionOn == true
             Tool(ViddyIcons.Motion, "Motion interpolation", motion, dim, size, isSwitch = true) { onSheet(Sheet.Motion) }
             val shaders = enhance?.shadersOn == true
-            Tool(ViddyIcons.Upscale, "Shaders and upscaling", shaders, dim, size, isSwitch = true) { onSheet(Sheet.Shaders) }
+            Tool(ViddyIcons.Upscale, "Shaders & upscaling", shaders, dim, size, isSwitch = true) { onSheet(Sheet.Shaders) }
             Tool(ViddyIcons.Adjust, "Effects", enhance?.effectsOn == true, dim, size) { onSheet(Sheet.Enhance) }
             if (canTurn) {
                 Tool(ViddyIcons.Rotate, "Turn the screen", false, dim, size, onClick = onTurn)
@@ -515,16 +512,16 @@ private fun Controls(
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             // (Four tools at most to a side; on a small phone they move
             // closer together, and below the transport if that won't do.)
-            val beside = (maxWidth - SMALL * 6 - PLAY_LOW) / 8
+            val beside = (maxWidth - SMALL * 4 - PLAY_LOW) / 8
             if (oneRow && beside >= 36.dp) {
                 val size = beside.coerceAtMost(48.dp)
                 // Each side as wide as the other: play is in the middle.
                 Row(Modifier.align(Alignment.CenterStart)) { choices(size) }
-                transport(Modifier.align(Alignment.Center).width((maxWidth - size * 8).coerceAtMost(400.dp)))
+                transport(Modifier.align(Alignment.Center).width((maxWidth - size * 8).coerceAtMost(320.dp)))
                 Row(Modifier.align(Alignment.CenterEnd)) { better(size) }
             } else {
-                // (Seven tools in a row: smaller where the phone is narrow.)
-                val each = (maxWidth / 7).coerceAtMost(48.dp)
+                // (Eight tools in a row: smaller where the phone is narrow.)
+                val each = (maxWidth / 8).coerceAtMost(48.dp)
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                     val row = Modifier.widthIn(max = 400.dp).fillMaxWidth()
                     transport(row)
@@ -558,6 +555,68 @@ private fun Tool(
     val state = if (on) "On" else "Off"
     IconButton(onClick = onClick, Modifier.size(size).semantics { if (isSwitch) stateDescription = state }) {
         Icon(icon, label, tint = if (on) look.accent else dim)
+    }
+}
+
+/**
+ * Both ways to repeat in one button: the whole video, or from A to B. Held
+ * down, it has a menu to choose which.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun RepeatTool(now: NowState?, dim: Color, size: Dp, onTouched: () -> Unit, onPress: () -> Unit, onPick: (Int) -> Unit) {
+    val look = LocalLook.current
+    var menu by remember { mutableStateOf(false) }
+    val part = now?.repeatPart == true
+    val whole = now?.repeat == true
+    val set = now?.a != null
+    val both = now?.b != null
+    // (The controls stay for as long as the menu is up.)
+    if (menu) LaunchedEffect(Unit) {
+        while (true) {
+            onTouched()
+            delay(1000)
+        }
+    }
+    Box(
+        Modifier
+            .size(size)
+            .clip(CircleShape)
+            .combinedClickable(
+                role = Role.Button,
+                onLongClickLabel = "Choose what repeats",
+                onLongClick = { menu = true },
+                onClick = onPress,
+            )
+            .semantics {
+                stateDescription = when {
+                    both -> "From A to B"
+                    set -> "A is set: set B"
+                    part -> "From A to B: set A"
+                    whole -> "The whole video"
+                    else -> "Off"
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            if (part) ViddyIcons.Ab else ViddyIcons.Repeat, "Repeat",
+            tint = if (whole || both) look.accent else if (set) look.paintB else dim,
+        )
+        // (A corner that tells of the menu.)
+        Box(Modifier.align(Alignment.BottomEnd).padding(7.dp).size(4.dp).background(dim, CircleShape))
+        DropdownMenu(menu, { menu = false }) {
+            listOf("Repeat off" to (!whole && !part), "Repeat the video" to whole, "Repeat from A to B" to part).forEachIndexed { i, (name, on) ->
+                DropdownMenuItem(
+                    text = { Text(name) },
+                    trailingIcon = if (on) { { Icon(ViddyIcons.Check, null) } } else null,
+                    onClick = {
+                        menu = false
+                        onPick(i)
+                    },
+                )
+            }
+        }
     }
 }
 

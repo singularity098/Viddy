@@ -22,7 +22,7 @@ use viddy_core::view::{Layout, Projection};
 use viddy_core::{formats, lang, smb, time};
 use viddy_player::details::Section;
 use viddy_player::session::{
-    slider_at, slider_step, slider_value, ExportChoices, JobState, Notice, Session,
+    slider_at, slider_step, slider_value, ExportChoices, JobState, Notice, Repeat, Session,
 };
 
 use crate::appicon;
@@ -31,7 +31,8 @@ use crate::pills::Pills;
 use crate::window::{self, WinPhase};
 use crate::{
     About, Address, Browser, Choice, Discs, Effect, Enhance, Export, Info, InfoRow, InfoSection,
-    JobRow, Jobs, Look, MainWindow, Now, Panels, Prefs, PresetRow, ShaderChoice, Subs, Theme,
+    JobRow, Jobs, Look, MainWindow, Now, Panels, Prefs, PresetRow, ShaderChoice, ShaderGroup, Subs,
+    Theme,
 };
 
 #[derive(Default)]
@@ -50,6 +51,21 @@ fn list<T: AsRef<str>>(items: impl IntoIterator<Item = T>) -> ModelRc<SharedStri
     ModelRc::new(VecModel::from(
         items.into_iter().map(ss).collect::<Vec<_>>(),
     ))
+}
+
+/// Puts `new` in the rows there are, so that what is being pressed or dragged
+/// in them is not made anew; or gives a new list, where it is not as long.
+fn renewed<T: Clone + PartialEq + 'static>(old: ModelRc<T>, new: Vec<T>) -> Option<ModelRc<T>> {
+    use slint::Model;
+    if old.row_count() != new.len() {
+        return Some(ModelRc::new(VecModel::from(new)));
+    }
+    for (i, x) in new.into_iter().enumerate() {
+        if old.row_data(i).as_ref() != Some(&x) {
+            old.set_row_data(i, x);
+        }
+    }
+    None
 }
 
 fn audio_languages() -> Vec<(&'static str, String)> {
@@ -85,6 +101,8 @@ pub struct App {
 
 #[derive(Default, PartialEq, Clone)]
 struct Shown {
+    /// Of the session's enhancements.
+    revision: u64,
     subs: Vec<String>,
     sounds: Vec<String>,
     open: Option<PathBuf>,
@@ -281,16 +299,24 @@ impl App {
             a.sync_now()
         });
         on!(app, n, on_toggle_repeat, |a| {
-            a.session.toggle_repeat();
-            a.sync_now()
+            let said = a.session.toggle_repeat();
+            a.say(&said)
         });
         on!(app, n, on_toggle_close_at_end, |a| {
             let v = !a.session.settings.close_at_end;
             a.set_flag("close-at-end", v)
         });
         on!(app, n, on_cycle_ab, |a| {
-            a.session.player.cycle_ab();
-            a.sync_now()
+            let said = a.session.cycle_ab();
+            a.say(&said)
+        });
+        on!(app, n, on_press_repeat, |a| {
+            let said = a.session.press_repeat();
+            a.say(&said)
+        });
+        on!(app, n, on_pick_repeat, |a, i: i32| {
+            let said = a.session.pick_repeat(Repeat::ALL[i.max(0) as usize]);
+            a.say(&said)
         });
         on!(app, n, on_set_deinterlace, |a, i: i32| {
             let d = Deinterlace::ALL[(i.max(0) as usize).min(Deinterlace::ALL.len() - 1)];
@@ -394,11 +420,23 @@ impl App {
             .enhance(|e| e.reset(SLIDERS[i.max(0) as usize].0)));
         on!(app, e, on_set_eq_on, |a, v: bool| a
             .enhance(|e| e.eq_on = v));
-        on!(app, e, on_reset_effects, |a| a
-            .enhance(|e| e.reset_effects()));
-        on!(app, e, on_pick_look, |a, i: i32| a
-            .session
-            .pick_look(enhance::Look::ALL[i.max(0) as usize]));
+        on!(app, e, on_flatten_eq, |a| {
+            a.session.flatten_eq();
+            a.sync_enhance()
+        });
+        on!(app, e, on_reset_effects, |a| {
+            a.session.reset_effects();
+            a.sync_enhance();
+            a.sync_now()
+        });
+        on!(app, e, on_toggle_look, |a, i: i32| a.enhance(
+            |e| e.toggle_look(enhance::Look::ALL[i.max(0) as usize])
+        ));
+        on!(app, e, on_shaders_off, |a| {
+            a.session.shaders_off();
+            a.sync_enhance();
+            a.sync_now()
+        });
         on!(app, e, on_set_look_lines, |a, i: i32| a
             .enhance(|e| e.look_lines = LOOK_LINES[i.max(0) as usize]));
         on!(app, e, on_set_curved, |a, v: bool| a
@@ -439,11 +477,9 @@ impl App {
             a.sync_enhance();
             a.sync_now()
         });
-        on!(app, e, on_set_upscale_height, |a, i: i32| a
-            .session
-            .enhance(
-                |e| e.upscale_height = UPSCALE_HEIGHTS[i.max(0) as usize]
-            ));
+        on!(app, e, on_set_upscale_height, |a, i: i32| a.enhance(|e| {
+            e.upscale_height = UPSCALE_HEIGHTS[i.max(0) as usize]
+        }));
         on!(app, e, on_pick_interpolation, |a, i: i32| a.enhance(|e| {
             e.interpolation = Interpolation::ALL[i.max(0) as usize]
         }));
@@ -1419,11 +1455,7 @@ impl App {
                 s.step_audio_delay(d);
                 format!("Sound {}", timing(s.audio_delay()))
             }
-            "repeat" => {
-                s.toggle_repeat();
-                let how = if s.settings.repeat { "on" } else { "off" };
-                format!("Repeat the file: {how}")
-            }
+            "repeat" => s.toggle_repeat(),
             "place" => s.place(),
             "on-top" => self.toggle_on_top(),
             _ if !has_video => return,
@@ -1601,8 +1633,11 @@ impl App {
                 .global::<Export>()
                 .set_estimate(ss(self.session.estimate_text()));
         }
-        if self.ui().global::<Panels>().get_shown() == 2 {
+        // (A shader that failed turns itself off, for one.)
+        if self.session.revision() != self.shown.revision {
             self.sync_enhance();
+        } else if matches!(self.ui().global::<Panels>().get_shown(), 2 | 6 | 7) {
+            self.sync_status();
         }
         if self.session.gpu().is_some() != self.shown.gpu {
             self.shown.gpu = true;
@@ -1614,6 +1649,12 @@ impl App {
             self.shown.open = open;
             self.relist();
         }
+    }
+
+    /// What a button did, said for a moment.
+    fn say(&mut self, said: &str) {
+        self.sync_now();
+        self.toast(said, false)
     }
 
     fn sync_now(&mut self) {
@@ -1653,6 +1694,7 @@ impl App {
         n.set_volume(self.session.settings.volume);
         n.set_muted(self.session.settings.muted);
         n.set_repeat(self.session.settings.repeat);
+        n.set_repeat_part(self.session.settings.repeat_part);
         n.set_deinterlace(self.session.deinterlace() as i32);
         n.set_filled(self.session.view().fill >= 1.0);
         n.set_speed(self.session.speed() as f32);
@@ -1731,6 +1773,7 @@ impl App {
     }
 
     fn sync_enhance(&mut self) {
+        self.shown.revision = self.session.revision();
         let ui = self.ui();
         let g = ui.global::<Enhance>();
         let e = self.session.settings.enhancements;
@@ -1739,6 +1782,7 @@ impl App {
         g.set_effects_on(e.enabled && e.effects_on());
         g.set_motion_on(e.enabled && e.interpolation != Interpolation::Off);
         g.set_shaders_on(e.enabled && e.shaders_on());
+        g.set_any_shader(e.shaders_on());
         let rest = enhance::Enhancements::default();
         let effects: Vec<Effect> = SLIDERS
             .iter()
@@ -1758,18 +1802,83 @@ impl App {
                 }
             })
             .collect();
-        // (Kept rows, or the slider being dragged would be made anew.)
-        let model = g.get_effects();
-        use slint::Model;
-        if model.row_count() == effects.len() {
-            for (i, x) in effects.into_iter().enumerate() {
-                if model.row_data(i).as_ref() != Some(&x) {
-                    model.set_row_data(i, x);
-                }
-            }
-        } else {
-            g.set_effects(ModelRc::new(VecModel::from(effects)));
+        if let Some(m) = renewed(g.get_effects(), effects) {
+            g.set_effects(m);
         }
+        let (family, version) = e.upscaler.place();
+        let looks = enhance::Look::ALL.map(|l| e.look(l)).to_vec();
+        if let Some(m) = renewed(g.get_looks_on(), looks) {
+            g.set_looks_on(m);
+        }
+        let groups = self.session.shader_groups().map(|x| ShaderGroup {
+            label: ss(x.label),
+            on: x.on,
+            detail: ss(x.detail),
+        });
+        if let Some(m) = renewed(g.get_shader_groups(), groups.to_vec()) {
+            g.set_shader_groups(m);
+        }
+        g.set_lined(e.lined());
+        g.set_crt(e.crt);
+        let lines = LOOK_LINES.iter().position(|n| *n == e.look_lines);
+        g.set_look_lines(lines.map_or(-1, |i| i as i32));
+        g.set_curved(e.curved);
+        let shaders: Vec<ShaderChoice> = self
+            .session
+            .shader_rows()
+            .into_iter()
+            .map(|s| ShaderChoice {
+                name: ss(s.name),
+                order: s.order as i32,
+                enabled: s.enabled,
+            })
+            .collect();
+        if let Some(m) = renewed(g.get_shaders(), shaders) {
+            g.set_shaders(m);
+        }
+        g.set_shader_note(ss(self.session.shader_note()));
+        g.set_shader_folder_set(self.session.settings.shader_folder.is_some());
+        let presets: Vec<PresetRow> = self
+            .session
+            .preset_rows()
+            .into_iter()
+            .map(|(r, on)| PresetRow {
+                name: ss(r.name),
+                folder: r.folder,
+                on,
+            })
+            .collect();
+        if let Some(m) = renewed(g.get_presets(), presets) {
+            g.set_presets(m);
+        }
+        g.set_preset_note(ss(self.session.preset_note()));
+        g.set_presets_at(ss(self.session.presets_at().trim_end_matches('/')));
+        g.set_presets_search(ss(self.session.presets_search()));
+        g.set_preset_folder_set(self.session.settings.preset_folder.is_some());
+        g.set_upscaler(family as i32);
+        g.set_upscaler_version(version as i32);
+        g.set_upscaler_sized(e.upscaler.on());
+        g.set_upscale_height(self.session.upscale_height_index() as i32);
+        g.set_interpolation(e.interpolation as i32);
+        g.set_factor(e.factor as i32);
+        g.set_full(e.rife_full);
+        g.set_height(self.session.interpolation_height_index() as i32);
+        g.set_ivtc(e.ivtc);
+        g.set_rotation((e.rotate / 90) as i32);
+        g.set_flip_h(e.flip_h);
+        g.set_flip_v(e.flip_v);
+        g.set_aspect(e.aspect as i32);
+        g.set_auto_crop(e.auto_crop);
+        g.set_tone_curve(e.tone_curve as i32);
+        g.set_peak_detect(e.peak_detect);
+        self.sync_status();
+    }
+
+    /// The part of it that changes with the video, and by itself.
+    fn sync_status(&self) {
+        use slint::Model;
+        let ui = self.ui();
+        let g = ui.global::<Enhance>();
         let choices = |c: Vec<viddy_player::session::Choice>| {
             ModelRc::new(VecModel::from(
                 c.into_iter()
@@ -1799,60 +1908,9 @@ impl App {
         if !same(g.get_interpolations(), &interpolations) {
             g.set_interpolations(choices(interpolations));
         }
-        let (family, version) = e.upscaler.place();
-        g.set_looks_on(ModelRc::new(VecModel::from(self.session.looks_on())));
-        g.set_lined(e.lined());
-        g.set_crt(e.crt);
-        let lines = LOOK_LINES.iter().position(|n| *n == e.look_lines);
-        g.set_look_lines(lines.map_or(-1, |i| i as i32));
-        g.set_curved(e.curved);
-        let shaders: Vec<ShaderChoice> = self
-            .session
-            .shader_rows()
-            .into_iter()
-            .map(|s| ShaderChoice {
-                name: ss(s.name),
-                order: s.order as i32,
-                enabled: s.enabled,
-            })
-            .collect();
-        g.set_shaders(ModelRc::new(VecModel::from(shaders)));
-        g.set_shader_note(ss(self.session.shader_note()));
-        g.set_shader_folder_set(self.session.settings.shader_folder.is_some());
-        let presets: Vec<PresetRow> = self
-            .session
-            .preset_rows()
-            .into_iter()
-            .map(|(r, on)| PresetRow {
-                name: ss(r.name),
-                folder: r.folder,
-                on,
-            })
-            .collect();
-        g.set_presets(ModelRc::new(VecModel::from(presets)));
-        g.set_preset_note(ss(self.session.preset_note()));
-        g.set_presets_at(ss(self.session.presets_at().trim_end_matches('/')));
-        g.set_presets_search(ss(self.session.presets_search()));
-        g.set_preset_folder_set(self.session.settings.preset_folder.is_some());
-        g.set_upscaler(family as i32);
-        g.set_upscaler_version(version as i32);
-        g.set_upscaler_sized(e.upscaler.filters());
-        g.set_upscale_height(self.session.upscale_height_index() as i32);
-        g.set_interpolation(e.interpolation as i32);
-        g.set_factor(e.factor as i32);
-        g.set_full(e.rife_full);
-        g.set_height(self.session.interpolation_height_index() as i32);
         g.set_motion_status(ss(self.session.motion_status()));
         g.set_upscale_status(ss(self.session.upscale_status()));
-        g.set_ivtc(e.ivtc);
-        g.set_rotation((e.rotate / 90) as i32);
-        g.set_flip_h(e.flip_h);
-        g.set_flip_v(e.flip_v);
-        g.set_aspect(e.aspect as i32);
-        g.set_auto_crop(e.auto_crop);
         g.set_crop_note(ss(self.session.bars_note()));
-        g.set_tone_curve(e.tone_curve as i32);
-        g.set_peak_detect(e.peak_detect);
         g.set_hdr_note(ss(self.session.hdr_note()));
     }
 

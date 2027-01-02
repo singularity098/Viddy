@@ -2,28 +2,18 @@
 //! playing (mpv properties, GPU shaders and filters) and in an export (FFmpeg
 //! filters), so that an export looks like what was on screen.
 //!
-//! Standard effects are cheap. The AI ones are not: upscaling with a neural
-//! network runs as GPU shaders at the screen's size, or, for the larger
-//! Real-ESRGAN, as an FFmpeg filter (`native/esrgan`), as RIFE's motion
-//! interpolation does (`native/rife`).
+//! Standard effects are cheap. The AI ones are not: Real-ESRGAN's upscaling
+//! runs as an FFmpeg filter (`native/esrgan`), as RIFE's motion interpolation
+//! does (`native/rife`).
 
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
+/// The AI upscaling: networks that redraw the picture, as FFmpeg filters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Upscaler {
     #[default]
     Off,
-    /// AMD FidelityFX Super Resolution 1: not a network, very light.
-    Fsr1,
-    /// NNEDI3, with 32 and 128 neurons: a small network that doubles the
-    /// brightness, one way and then the other. It draws no compute shaders, so
-    /// phones can run it.
-    Nnedi3,
-    /// ArtCNN, small and large: networks for film and drawn video alike.
-    ArtCnn,
-    Nnedi3Hq,
-    ArtCnnHq,
     /// Real-ESRGAN's compact networks, for drawn video and for film: they
     /// restore the picture too, and need a graphics card with Vulkan.
     EsrganDrawn,
@@ -33,26 +23,14 @@ pub enum Upscaler {
 impl Upscaler {
     /// As they are chosen from: versions of the same one together, and what
     /// asks the least of the GPU first.
-    pub const FAMILIES: [&'static [Upscaler]; 5] = [
+    pub const FAMILIES: [&'static [Upscaler]; 2] = [
         &[Upscaler::Off],
-        &[Upscaler::Fsr1],
-        &[Upscaler::Nnedi3, Upscaler::Nnedi3Hq],
-        &[Upscaler::ArtCnn, Upscaler::ArtCnnHq],
         &[Upscaler::EsrganDrawn, Upscaler::EsrganFilm],
     ];
-    /// What asks the least of the GPU first.
-    pub const ALL: [Upscaler; 8] = [
-        Upscaler::Off,
-        Upscaler::Fsr1,
-        Upscaler::Nnedi3,
-        Upscaler::ArtCnn,
-        Upscaler::Nnedi3Hq,
-        Upscaler::ArtCnnHq,
-        Upscaler::EsrganDrawn,
-        Upscaler::EsrganFilm,
-    ];
-    /// The shaders work where the video is shown this much larger than it is.
-    pub const WORKS_FROM: f64 = 1.05;
+    pub const ALL: [Upscaler; 3] = [Upscaler::Off, Upscaler::EsrganDrawn, Upscaler::EsrganFilm];
+    pub fn on(self) -> bool {
+        self != Upscaler::Off
+    }
     /// Which of the `FAMILIES` it is in, and which version there.
     pub fn place(self) -> (usize, usize) {
         Self::FAMILIES
@@ -80,79 +58,32 @@ impl Upscaler {
     /// What all its versions are called.
     pub fn family(self) -> &'static str {
         match self {
-            Upscaler::Nnedi3Hq => "NNEDI3",
-            Upscaler::ArtCnnHq => "ArtCNN",
+            Upscaler::Off => "Off",
             Upscaler::EsrganFilm | Upscaler::EsrganDrawn => "Real-ESRGAN",
-            u => u.label(),
         }
     }
     /// Its name among them.
     pub fn version(self) -> &'static str {
         match self {
-            Upscaler::Nnedi3 | Upscaler::ArtCnn => "Standard",
-            Upscaler::Nnedi3Hq | Upscaler::ArtCnnHq => "HQ",
+            Upscaler::Off => "",
             Upscaler::EsrganFilm => "Film",
             Upscaler::EsrganDrawn => "Drawn",
-            _ => "",
         }
     }
     pub fn label(self) -> &'static str {
         match self {
             Upscaler::Off => "Off",
-            Upscaler::Fsr1 => "AMD FSR 1",
-            Upscaler::Nnedi3 => "NNEDI3",
-            Upscaler::ArtCnn => "ArtCNN",
-            Upscaler::Nnedi3Hq => "NNEDI3 HQ",
-            Upscaler::ArtCnnHq => "ArtCNN HQ",
             Upscaler::EsrganFilm => "Real-ESRGAN (film)",
             Upscaler::EsrganDrawn => "Real-ESRGAN (drawn)",
-        }
-    }
-    /// Beside the video's size, where there is little room.
-    pub fn short(self) -> &'static str {
-        match self {
-            Upscaler::Fsr1 => "FSR",
-            u => u.label(),
         }
     }
     pub fn detail(self) -> &'static str {
         match self {
             Upscaler::Off => "The player's own scaling.",
-            Upscaler::Fsr1 => {
-                "Edge-aware upscaling and sharpening. The lightest: runs on anything."
-            }
-            Upscaler::Nnedi3 => "A small neural network: smooth, clean edges, true to the video.",
-            Upscaler::Nnedi3Hq => "The same with four times the neurons, for a fast GPU.",
-            Upscaler::ArtCnn => "A neural network for film and animation alike, then sharpening.",
-            Upscaler::ArtCnnHq => "The larger network: finer lines, for a fast GPU.",
             Upscaler::EsrganFilm => "Redraws film and TV, and cleans it up. For a strong GPU.",
             Upscaler::EsrganDrawn => {
                 "Redraws anime and cartoons, and cleans them up. Half the work."
             }
-        }
-    }
-    /// It is made of compute shaders.
-    pub fn computes(self) -> bool {
-        matches!(self, Upscaler::ArtCnn | Upscaler::ArtCnnHq)
-    }
-    /// It is an FFmpeg filter, not a shader.
-    pub fn filters(self) -> bool {
-        matches!(self, Upscaler::EsrganFilm | Upscaler::EsrganDrawn)
-    }
-    /// With `gather`, in the form that reads the picture four pixels at a
-    /// time, which is quicker: only where the graphics can (OpenGL 4, Vulkan).
-    fn shader(self, gather: bool) -> Option<&'static str> {
-        match self {
-            Upscaler::Off | Upscaler::EsrganFilm | Upscaler::EsrganDrawn => None,
-            Upscaler::Fsr1 => Some(include_str!("../shaders/fsr1.glsl")),
-            Upscaler::Nnedi3 if gather => Some(include_str!("../shaders/nnedi3_nns32_gather.glsl")),
-            Upscaler::Nnedi3 => Some(include_str!("../shaders/nnedi3_nns32_plain.glsl")),
-            Upscaler::Nnedi3Hq if gather => {
-                Some(include_str!("../shaders/nnedi3_nns128_gather.glsl"))
-            }
-            Upscaler::Nnedi3Hq => Some(include_str!("../shaders/nnedi3_nns128_plain.glsl")),
-            Upscaler::ArtCnn => Some(include_str!("../shaders/ArtCNN_C4F16.glsl")),
-            Upscaler::ArtCnnHq => Some(include_str!("../shaders/ArtCNN_C4F32.glsl")),
         }
     }
 }
@@ -229,49 +160,29 @@ impl Deinterlace {
     }
 }
 
-/// The looks: screens and tapes of the past, for the picture to look as if
-/// on, and your own shaders, in the order they are applied in. All but `Off`,
-/// which turns all of them and the upscaling off, can be on together.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+/// The filters: screens and tapes of the past, for the picture to look as if
+/// on, in the order they are applied in. Any of them can be on together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Look {
-    #[default]
-    Off,
-    /// Shaders made for mpv, from a folder of yours.
-    Mpv,
     Vhs,
     Lcd,
     Crt,
-    /// One of RetroArch's presets, from a folder of yours.
-    RetroArch,
 }
 
 impl Look {
-    pub const ALL: [Look; 6] = [
-        Look::Off,
-        Look::Mpv,
-        Look::Vhs,
-        Look::Lcd,
-        Look::Crt,
-        Look::RetroArch,
-    ];
+    pub const ALL: [Look; 3] = [Look::Vhs, Look::Lcd, Look::Crt];
     pub fn label(self) -> &'static str {
         match self {
-            Look::Off => "None",
-            Look::Mpv => "mpv shaders",
             Look::Vhs => "VHS",
-            Look::Lcd => "LCD grid",
+            Look::Lcd => "LCD Grid",
             Look::Crt => "CRT",
-            Look::RetroArch => "RetroArch",
         }
     }
     pub fn detail(self) -> &'static str {
         match self {
-            Look::Off => "The picture as it is.",
-            Look::Mpv => "Shaders made for mpv, from your folder of them.",
             Look::Vhs => "A worn video tape: smeared colour, noise, bad tracking.",
             Look::Lcd => "A handheld's screen: square pixels with gaps between.",
             Look::Crt => "A picture tube: scanlines and stripes of colour.",
-            Look::RetroArch => "One of RetroArch's shader presets, from your folder of them.",
         }
     }
 }
@@ -696,6 +607,11 @@ impl Enhancements {
         self.set(id, Enhancements::default().get(id));
     }
 
+    /// The equalizer's bands back to 0; all else stays, its switch too.
+    pub fn flatten_eq(&mut self) {
+        self.eq = Enhancements::default().eq;
+    }
+
     /// All sliders and choices of the effects back; the shaders, the
     /// upscaling and the motion stay.
     pub fn reset_effects(&mut self) {
@@ -721,23 +637,46 @@ impl Enhancements {
         };
     }
 
-    /// The looks and shaders that are on, in words.
-    fn looks_words(&self) -> Vec<String> {
-        let mut out = Vec::new();
-        for (on, look) in [
-            (self.crt, Look::Crt),
-            (self.lcd, Look::Lcd),
-            (self.vhs, Look::Vhs),
-            (self.preset, Look::RetroArch),
-        ] {
-            if on {
-                out.push(format!("{} look", look.label()));
-            }
+    pub fn look(&self, look: Look) -> bool {
+        match look {
+            Look::Vhs => self.vhs,
+            Look::Lcd => self.lcd,
+            Look::Crt => self.crt,
         }
+    }
+
+    pub fn toggle_look(&mut self, look: Look) {
+        let on = match look {
+            Look::Vhs => &mut self.vhs,
+            Look::Lcd => &mut self.lcd,
+            Look::Crt => &mut self.crt,
+        };
+        *on = !*on;
+    }
+
+    /// The upscaling and every shader off.
+    pub fn shaders_off(&mut self) {
+        self.upscaler = Upscaler::Off;
+        self.own = 0;
+        (self.vhs, self.lcd, self.crt) = (false, false, false);
+        self.preset = false;
+    }
+
+    /// The shaders that are on, in words, in the order they are applied in.
+    fn shaders_words(&self) -> Vec<String> {
+        let mut out = Vec::new();
         match self.own {
             0 => {}
             1 => out.push("1 mpv shader".into()),
             n => out.push(format!("{n} mpv shaders")),
+        }
+        for look in Look::ALL {
+            if self.look(look) {
+                out.push(format!("{} filter", look.label()));
+            }
+        }
+        if self.preset {
+            out.push("RetroArch shader".into());
         }
         out
     }
@@ -788,7 +727,7 @@ impl Enhancements {
                 format!("{of}{} {}", s.1, value_label(s.0, self.get(s.0)))
             })
             .collect();
-        out.extend(self.looks_words());
+        out.extend(self.shaders_words());
         out.extend(self.choices_on());
         out
     }
@@ -812,11 +751,11 @@ impl Enhancements {
 
     /// Any of the shaders is on, or the upscaling.
     pub fn shaders_on(&self) -> bool {
-        self.upscaler != Upscaler::Off || !self.looks_words().is_empty()
+        self.upscaler.on() || !self.shaders_words().is_empty()
     }
 
     pub fn ai_on(&self) -> bool {
-        self.upscaler != Upscaler::Off || self.interpolation != Interpolation::Off
+        self.upscaler.on() || self.interpolation != Interpolation::Off
     }
 
     /// Anything changes the picture.
@@ -849,7 +788,7 @@ impl Enhancements {
             return String::new();
         }
         let mut out = self.effects();
-        if self.upscaler != Upscaler::Off {
+        if self.upscaler.on() {
             out.push(format!("{} upscaling", self.upscaler.label()));
         }
         if self.interpolation != Interpolation::Off {
@@ -1012,22 +951,9 @@ impl Enhancements {
         (cw.min(w - x), ch.min(h - y), x, y)
     }
 
-    fn shaders(&self, gather: bool) -> Vec<Shader> {
+    fn shaders(&self) -> Vec<Shader> {
         let mut out = Vec::new();
         let fill = |code: &str, amount: f32| code.replace("float(AMOUNT)", &format!("{amount:.5}"));
-        if let Some(code) = self.upscaler.shader(gather) {
-            let form = if gather { "-gather" } else { "" };
-            out.push(Shader {
-                name: format!("up-{:?}{form}.glsl", self.upscaler),
-                code: code.to_string(),
-            });
-        }
-        if self.upscaler.computes() {
-            out.push(Shader {
-                name: "crisp.glsl".into(),
-                code: include_str!("../shaders/crisp.glsl").into(),
-            });
-        }
         if self.sharpen > 0.0 {
             out.push(Shader {
                 name: format!("sharpen-{:.0}.glsl", self.sharpen),
@@ -1092,9 +1018,10 @@ impl Enhancements {
         out
     }
 
-    /// Something on draws the picture in lines, and how many is a choice.
+    /// A filter that is on draws the picture in lines, and how many is a choice.
+    /// (So does a RetroArch preset.)
     pub fn lined(&self) -> bool {
-        self.crt || self.lcd || self.preset
+        self.crt || self.lcd
     }
 
     /// How far the noise strays (its standard deviation), of black to white.
@@ -1140,7 +1067,7 @@ impl Enhancements {
     /// The size Real-ESRGAN makes of a video (as it is once `deinterlaced`),
     /// if it is on and that is not smaller than the video is.
     pub fn redrawn(&self, v: &VideoShape, caps: Caps) -> Option<(u32, u32)> {
-        if !self.enabled || !self.upscaler.filters() || !caps.esrgan {
+        if !self.enabled || !self.upscaler.on() || !caps.esrgan {
             return None;
         }
         // (Or larger than any video is: a broken file may claim anything.)
@@ -1241,11 +1168,7 @@ impl Enhancements {
     }
 
     pub fn playback(&self, video: &VideoShape, caps: Caps) -> Playback {
-        let mut e = self.applied();
-        if e.upscaler.computes() && !caps.compute {
-            // (It would leave a broken picture, or none.)
-            e.upscaler = Upscaler::Off;
-        }
+        let e = self.applied();
         // Each line where it belongs, first of all. Then the upscaling: it has
         // fewer frames to do before those in between are made.
         let mut shape = *video;
@@ -1304,8 +1227,7 @@ impl Enhancements {
                 String::new()
             },
         ));
-        // (Where compute shaders draw, textureGather does too.)
-        let mut shaders = e.shaders(caps.compute);
+        let mut shaders = e.shaders();
         let (flip_x, flip_y) = e.frame_flips();
         if flip_x || flip_y {
             let axis = |on: bool, a: &str| {
@@ -1432,7 +1354,7 @@ impl Enhancements {
     /// The same for an export, as FFmpeg filters, to a picture of `size`.
     /// With `gpu`, libplacebo runs the very shaders of the player, from the
     /// file named (write `export_shader` there); without, FFmpeg's filters
-    /// come close, but there is no AI upscaling.
+    /// come close.
     pub fn export_filters(
         &self,
         video: &VideoShape,
@@ -1497,7 +1419,7 @@ impl Enhancements {
                     e.deband_threshold() / 16.384
                 );
             }
-            if !e.shaders(true).is_empty() || e.own > 0 {
+            if !e.shaders().is_empty() || e.own > 0 {
                 f += &format!(":custom_shader_path={}", escape(&shader.to_string_lossy()));
             }
             out.push(f);
@@ -1550,8 +1472,7 @@ impl Enhancements {
         if !self.enabled {
             return String::new();
         }
-        // (libplacebo, by Vulkan.)
-        let mut shaders = self.shaders(true);
+        let mut shaders = self.shaders();
         add_own(&mut shaders, own);
         shaders
             .into_iter()
@@ -1788,61 +1709,10 @@ mod tests {
     }
 
     #[test]
-    fn no_compute_shaders_where_they_cant_draw() {
-        for u in Upscaler::ALL {
-            let e = Enhancements {
-                upscaler: u,
-                ..Default::default()
-            };
-            let has = |c: Caps| !e.playback(&HD, c).shaders.is_empty();
-            assert_eq!(has(FULL), u != Upscaler::Off && !u.filters());
-            let compute = u.shader(true).is_some_and(|s| s.contains("//!COMPUTE"));
-            assert_eq!(compute, u.computes());
-            assert_eq!(has(Caps::default()), has(FULL) && !compute);
-        }
-    }
-
-    #[test]
-    fn shaders_work_from_where_they_say() {
-        for (u, gather) in Upscaler::ALL.iter().flat_map(|&u| [(u, false), (u, true)]) {
-            let Some(code) = u.shader(gather) else {
-                continue;
-            };
-            for when in code.lines().filter(|l| l.starts_with("//!WHEN")) {
-                assert!(
-                    when.contains(&Upscaler::WORKS_FROM.to_string()),
-                    "{u:?}: {when}"
-                );
-            }
-        }
-    }
-
-    #[test]
     fn the_list_is_in_order() {
         // (The interfaces find the one chosen by its number.)
         for (i, u) in Upscaler::ALL.iter().enumerate() {
             assert_eq!(*u as usize, i);
-        }
-    }
-
-    #[test]
-    fn nnedi3_in_the_form_that_runs_here() {
-        for u in [Upscaler::Nnedi3, Upscaler::Nnedi3Hq] {
-            let e = Enhancements {
-                upscaler: u,
-                ..Default::default()
-            };
-            // (Phones have neither compute shaders nor, for certain,
-            // textureGather.)
-            let code = |compute| {
-                let caps = Caps { compute, ..FULL };
-                let p = e.playback(&HD, caps);
-                assert_eq!(p.shaders.len(), 1);
-                p.shaders[0].code.clone()
-            };
-            assert!(!code(false).contains("textureGatherOffset"));
-            assert!(code(false).contains("precision highp float;"));
-            assert!(code(true).contains("textureGatherOffset"));
         }
     }
 
@@ -2106,6 +1976,21 @@ mod tests {
     }
 
     #[test]
+    fn flat_is_the_equalizer_alone() {
+        let mut e = Enhancements {
+            eq_on: true,
+            night: 30.0,
+            noise: 10.0,
+            ..Default::default()
+        };
+        let flat = e;
+        e.set("eq-0", 6.0);
+        e.set("eq-9", -6.0);
+        e.flatten_eq();
+        assert_eq!(e, flat);
+    }
+
+    #[test]
     fn sound_filters_as_chosen() {
         let mut e = Enhancements::default();
         assert_eq!(e.sound_filters(2), "");
@@ -2133,7 +2018,6 @@ mod tests {
     fn looks_stack_and_come_last() {
         let mut e = Enhancements {
             noise: 10.0,
-            upscaler: Upscaler::Fsr1,
             crt: true,
             lcd: true,
             vhs: true,
@@ -2142,7 +2026,7 @@ mod tests {
         let p = e.playback(&HD, FULL);
         let names: Vec<&str> = p.shaders.iter().map(|s| s.name.as_str()).collect();
         assert_eq!(
-            names[2..],
+            names[1..],
             ["look-vhs.glsl", "look-lcd-240.glsl", "look-crt-240-1.glsl"]
         );
         // Nothing is left to be filled in.
@@ -2153,18 +2037,18 @@ mod tests {
         // Each form of a look has a file of its own.
         (e.curved, e.look_lines) = (false, 480);
         let p = e.playback(&HD, FULL);
-        assert_eq!(p.shaders[4].name, "look-crt-480-0.glsl");
-        assert!(p.shaders[4].code.contains("480.0"));
+        assert_eq!(p.shaders[3].name, "look-crt-480-0.glsl");
+        assert!(p.shaders[3].code.contains("480.0"));
         (e.own, e.preset) = (1, true);
         assert_eq!(
             e.effects(),
             [
                 "Noise 10",
-                "CRT look",
-                "LCD grid look",
-                "VHS look",
-                "RetroArch look",
-                "1 mpv shader"
+                "1 mpv shader",
+                "VHS filter",
+                "LCD Grid filter",
+                "CRT filter",
+                "RetroArch shader"
             ]
         );
         let own = Shader {
@@ -2178,13 +2062,17 @@ mod tests {
         e.reset_effects();
         assert!(e.crt && e.lcd && e.vhs && e.preset && e.own == 1);
         assert!(e.shaders_on() && !e.effects_on() && e.noise == 0.0);
+        e.upscaler = Upscaler::EsrganFilm;
+        e.shaders_off();
+        assert!(!e.shaders_on());
+        assert!(e.effects().is_empty() && e.playback(&HD, FULL).shaders.is_empty());
     }
 
     #[test]
     fn switched_off_is_off() {
         let mut e = Enhancements {
             enabled: false,
-            upscaler: Upscaler::Fsr1,
+            upscaler: Upscaler::EsrganFilm,
             noise: 50.0,
             crop_left: 10.0,
             ..Default::default()
@@ -2192,7 +2080,8 @@ mod tests {
         assert!(e.playback(&HD, FULL).shaders.is_empty());
         assert_eq!(prop(&e.playback(&HD, FULL), "video-crop"), "");
         e.enabled = true;
-        assert_eq!(e.playback(&HD, FULL).shaders.len(), 2);
+        assert_eq!(e.playback(&HD, FULL).shaders.len(), 1);
+        assert!(e.playback(&HD, FULL).vf.contains("viddy_esrgan"));
         assert!(!e.export_shader(&[]).contains("AMOUNT"));
     }
 

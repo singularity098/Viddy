@@ -148,6 +148,30 @@ pub struct ShaderRow {
     pub enabled: bool,
 }
 
+/// One of the four kinds the shaders and the upscaling are sorted into.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShaderGroup {
+    pub label: &'static str,
+    /// Something in it is at work.
+    pub on: bool,
+    /// What is chosen in it, in a few words; "" for nothing.
+    pub detail: String,
+}
+
+/// What the repeat button's menu offers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Repeat {
+    Off,
+    /// The whole video.
+    Video,
+    /// From A to B, which the button then sets.
+    Part,
+}
+
+impl Repeat {
+    pub const ALL: [Repeat; 3] = [Repeat::Off, Repeat::Video, Repeat::Part];
+}
+
 const SWITCHED_OFF: &str = "All enhancements are switched off, in the Effects.";
 
 /// What the export dialog holds.
@@ -221,6 +245,7 @@ pub struct Session {
     caps_known: bool,
     /// How fast Real-ESRGAN is, is being tried.
     trying: bool,
+    revision: u64,
     /// The shaders in your folder, and those of them that are on, in order.
     own_found: Vec<OwnShader>,
     own_on: Vec<PathBuf>,
@@ -290,6 +315,7 @@ impl Session {
             settings,
             close_this_time: false,
             dirty: None,
+            revision: 0,
             current: None,
             speed: 1.0,
             pitch: 0,
@@ -348,6 +374,7 @@ impl Session {
 
     /// The settings were changed: they are saved a moment later.
     pub fn changed(&mut self) {
+        self.revision += 1;
         self.dirty.get_or_insert_with(Instant::now);
     }
 
@@ -643,10 +670,61 @@ impl Session {
         self.changed();
     }
 
-    pub fn toggle_repeat(&mut self) {
-        self.settings.repeat = !self.settings.repeat;
-        self.player.set_repeat(self.settings.repeat);
+    // One button repeats the whole video, or a part of it: only one of the
+    // two at a time.
+
+    fn set_repeat(&mut self, video: bool, part: bool) {
+        (self.settings.repeat, self.settings.repeat_part) = (video, part);
+        self.player.set_repeat(video);
+        if !part && self.player.state().ab.0.is_some() {
+            self.player.clear_ab();
+        }
         self.changed();
+    }
+
+    /// The whole video over and over, or no longer.
+    pub fn toggle_repeat(&mut self) -> String {
+        let on = !self.settings.repeat;
+        self.pick_repeat(if on { Repeat::Video } else { Repeat::Off })
+    }
+
+    /// Sets A, then B, then ends it.
+    pub fn cycle_ab(&mut self) -> String {
+        let s = self.player.state();
+        if !s.open {
+            return "Open a video first".into();
+        }
+        if !s.seekable || s.duration <= 0.0 {
+            return "No part of this can be repeated".into();
+        }
+        if !self.settings.repeat_part {
+            self.set_repeat(false, true);
+        }
+        self.player.cycle_ab();
+        match self.player.state().ab {
+            (Some(a), Some(b)) => format!("Repeating {} to {}", time::clock(a), time::clock(b)),
+            (Some(a), None) => format!("A is at {}: once more for B", time::clock(a)),
+            _ => "Repeat: off".into(),
+        }
+    }
+
+    /// The repeat button: what it does is chosen by `pick_repeat`.
+    pub fn press_repeat(&mut self) -> String {
+        if self.settings.repeat_part {
+            self.cycle_ab()
+        } else {
+            self.toggle_repeat()
+        }
+    }
+
+    pub fn pick_repeat(&mut self, r: Repeat) -> String {
+        self.set_repeat(r == Repeat::Video, r == Repeat::Part);
+        match r {
+            Repeat::Off => "Repeat: off",
+            Repeat::Video => "Repeat: the whole video",
+            Repeat::Part => "Repeat a part: the button sets A, then B",
+        }
+        .into()
     }
 
     pub fn speed(&self) -> f64 {
@@ -1184,35 +1262,65 @@ impl Session {
         self.changed();
     }
 
-    /// A row of the looks is picked: `Off` turns all of them and the
-    /// upscaling off, a screen or tape goes on or off. (The shaders and
-    /// presets of your folders are picked one by one.)
-    pub fn pick_look(&mut self, look: Look) {
-        self.enhance(|e| match look {
-            Look::Off => {
-                (e.crt, e.lcd, e.vhs, e.preset) = (false, false, false, false);
-                e.own = 0;
-                e.upscaler = Upscaler::Off;
-            }
-            Look::Crt => e.crt = !e.crt,
-            Look::Lcd => e.lcd = !e.lcd,
-            Look::Vhs => e.vhs = !e.vhs,
-            Look::Mpv | Look::RetroArch => {}
-        });
+    /// The equalizer's bands back to 0, and nothing else.
+    pub fn flatten_eq(&mut self) {
+        self.enhance(|e| e.flatten_eq());
     }
 
-    /// Which rows of the looks are on, in the order of `Look::ALL`.
-    pub fn looks_on(&self) -> Vec<bool> {
+    /// The effects back where they start, filling the screen among them.
+    pub fn reset_effects(&mut self) {
+        self.enhance(|e| e.reset_effects());
+        if self.view().fill > 0.0 {
+            self.set_fill(0.0);
+        }
+    }
+
+    /// The upscaling and every shader off.
+    pub fn shaders_off(&mut self) {
+        self.enhance(|e| e.shaders_off());
+    }
+
+    /// The upscaling and the shaders by kind, in the order they are applied
+    /// in: the upscaling is a filter of the decoded picture, the rest follow
+    /// as it is drawn.
+    pub fn shader_groups(&self) -> [ShaderGroup; 4] {
         let e = &self.settings.enhancements;
-        let of = |l| match l {
-            Look::Off => !(e.crt || e.lcd || e.vhs || e.preset || e.own > 0),
-            Look::Crt => e.crt,
-            Look::Lcd => e.lcd,
-            Look::Vhs => e.vhs,
-            Look::Mpv => e.own > 0,
-            Look::RetroArch => e.preset,
+        let group = |label, detail: String| ShaderGroup {
+            label,
+            on: e.enabled && !detail.is_empty(),
+            detail,
         };
-        Look::ALL.map(of).to_vec()
+        let upscaler = if e.upscaler.on() {
+            e.upscaler.label().into()
+        } else {
+            String::new()
+        };
+        let own = match self.own_on.as_slice() {
+            [] => String::new(),
+            [one] => file_stem(one),
+            more => format!("{} on", more.len()),
+        };
+        let looks: Vec<&str> = Look::ALL
+            .iter()
+            .filter(|l| e.look(**l))
+            .map(|l| l.label())
+            .collect();
+        let preset = self.preset_on.as_ref();
+        [
+            group("AI Upscaling", upscaler),
+            group("MPV Shaders", own),
+            group("Filters", looks.join(" · ")),
+            group(
+                "RetroArch Shaders",
+                preset.map_or(String::new(), |p| file_stem(Path::new(p))),
+            ),
+        ]
+    }
+
+    /// Counts up whenever the enhancements, or the lists of shaders, may have
+    /// changed: for an interface to know that what it shows of them is old.
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     pub fn deinterlace(&self) -> Deinterlace {
@@ -1342,6 +1450,7 @@ impl Session {
     /// To the player. How fast Real-ESRGAN is here is tried first, when it is
     /// first wanted, and it starts once that is known.
     fn tell_enhancements(&mut self) {
+        self.revision += 1;
         let mut e = self.with_bars();
         let untried = self.untried();
         #[cfg(not(target_os = "android"))]
@@ -1543,7 +1652,7 @@ impl Session {
         let e = &self.settings.enhancements;
         let drawn = e.upscaler == Upscaler::EsrganDrawn;
         e.enabled
-            && e.upscaler.filters()
+            && e.upscaler.on()
             && self.caps.esrgan
             && self.caps.esrgan_speed[drawn as usize] == 0
     }
@@ -1579,17 +1688,10 @@ impl Session {
 
     /// Why an upscaler can't be had here.
     fn upscaler_missing(&self, u: Upscaler) -> Option<String> {
-        let phone = cfg!(target_os = "android");
-        if u.computes() && !self.player.computes() {
-            return Some(if phone {
-                "Not on Android: it needs compute shaders, which can't draw there.".into()
-            } else {
-                "Needs compute shaders (OpenGL 4.3), which the graphics driver doesn't have.".into()
-            });
-        }
-        if !u.filters() {
+        if !u.on() {
             return None;
         }
+        let phone = cfg!(target_os = "android");
         if phone {
             Some("On the desktop only: it is too much for phones.".into())
         } else if !self.caps_known {
@@ -1686,7 +1788,7 @@ impl Session {
         if !e.enabled {
             return SWITCHED_OFF.into();
         }
-        if e.upscaler.filters() && self.caps.esrgan && s.shape.height > 0 {
+        if e.upscaler.on() && self.caps.esrgan && s.shape.height > 0 {
             match e.redrawn(&self.shape(), self.caps) {
                 Some(_) if self.untried() => {
                     out.push("Trying how fast Real-ESRGAN is on this GPU…".into());
@@ -1702,8 +1804,6 @@ impl Session {
                     "This video is too large to gain from it: choose a larger one to redraw".into(),
                 ),
             }
-        } else if e.upscaler != Upscaler::Off && !e.upscaler.filters() {
-            out.push("Upscaling works when the video is shown larger than it is".into());
         }
         out.join(". ")
     }
@@ -2149,7 +2249,7 @@ impl Session {
         if enhancements.interpolation == Interpolation::Rife && !self.caps.rife {
             enhancements.interpolation = Interpolation::Off;
         }
-        if enhancements.upscaler.filters() && !self.caps.esrgan {
+        if enhancements.upscaler.on() && !self.caps.esrgan {
             enhancements.upscaler = Upscaler::Off;
         }
         Ok(Job {
@@ -2504,13 +2604,9 @@ impl Session {
         if s.has_video() && s.shape.height > 0 {
             let e = &self.settings.enhancements;
             let size = format!("{}×{}", s.shape.width, s.shape.height);
-            let upscales = if e.upscaler.filters() {
-                e.redrawn(&self.shape(), self.caps).is_some() && !self.untried()
-            } else {
-                e.enabled && e.upscaler != Upscaler::Off
-            };
+            let upscales = e.redrawn(&self.shape(), self.caps).is_some() && !self.untried();
             parts.push(if upscales {
-                format!("{size} {}", e.upscaler.short())
+                format!("{size} {}", e.upscaler.label())
             } else {
                 size
             });
@@ -2544,8 +2640,6 @@ impl Session {
     pub fn worked_out(&self) -> String {
         match self.works() {
             (None, None) => String::new(),
-            (Some(""), None) => "Not enlarged: no upscaling".into(),
-            (Some(""), Some(m)) => format!("Motion on the {m} · not enlarged: no upscaling"),
             (Some(u), None) => format!("Upscaling on the {u}"),
             (None, Some(m)) => format!("Motion on the {m}"),
             (Some(u), Some(m)) if u == m => format!("Upscaling and motion on the {u}"),
@@ -2554,7 +2648,7 @@ impl Session {
     }
 
     /// Where the upscaling is worked out, and the motion: "GPU" or "CPU", None
-    /// where there is none, and "" for upscaling with nothing to do.
+    /// where there is none.
     pub(crate) fn works(&self) -> (Option<&'static str>, Option<&'static str>) {
         let s = self.player.state();
         let e = &self.settings.enhancements;
@@ -2562,19 +2656,10 @@ impl Session {
             return (None, None);
         }
         let on = |cpu: bool| if cpu { "CPU" } else { "GPU" };
-        // (Real-ESRGAN and RIFE by Vulkan, the shaders by OpenGL.)
+        // (Real-ESRGAN and RIFE both by Vulkan.)
         let vulkan = on(self.gpu.as_deref().is_ok_and(crate::is_cpu));
-        let opengl = on(self.player.draws_on_cpu());
-        let u = e.upscaler;
-        let upscaling = if u == Upscaler::Off || self.upscaler_missing(u).is_some() {
-            None
-        } else if u.filters() {
-            (e.redrawn(&self.shape(), self.caps).is_some() && !self.untried()).then_some(vulkan)
-        } else if self.enlarged() {
-            Some(opengl)
-        } else {
-            Some("")
-        };
+        let redraws = e.redrawn(&self.shape(), self.caps).is_some() && !self.untried();
+        let upscaling = redraws.then_some(vulkan);
         let motion = match e.interpolation {
             i if e.moves(&self.shape(), self.caps) => Some(match i {
                 Interpolation::Rife => vulkan,
@@ -2587,27 +2672,17 @@ impl Session {
         };
         (upscaling, motion)
     }
-
-    /// The video is shown so much larger than it is that this shader works.
-    fn enlarged(&self) -> bool {
-        let s = self.player.state();
-        let [l, t, r, b] = s.margins;
-        let (w, h) = (s.window[0] - l - r, s.window[1] - t - b);
-        if w <= 0 || h <= 0 {
-            return true;
-        }
-        let e = &self.settings.enhancements;
-        let (mut vw, mut vh, _, _) = e.crop_rect(s.shape.width, s.shape.height);
-        if self.player.turn() % 180 == 90 {
-            (vw, vh) = (vh, vw);
-        }
-        let least = Upscaler::WORKS_FROM;
-        w as f64 > vw as f64 * least && h as f64 > vh as f64 * least
-    }
 }
 
 /// The longest side of a picture made of a video.
 const PICTURE_MOST: f64 = 8192.0;
+
+fn file_stem(p: &Path) -> String {
+    p.file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
+}
 
 /// "Saved in Pictures/Viddy: The Film 1.02.03.png".
 fn saved_text(p: &Path) -> String {

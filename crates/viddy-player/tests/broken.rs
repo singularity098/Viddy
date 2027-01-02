@@ -19,7 +19,7 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
-use viddy_core::enhance::{Caps, Deinterlace, Interpolation, Upscaler};
+use viddy_core::enhance::{Caps, Deinterlace, Interpolation};
 use viddy_player::session::{JobState, Notice, Session};
 
 /// A file has to be opened, or given up on, within this long.
@@ -631,17 +631,12 @@ impl Worker {
         self.pump(Duration::from_millis(600), |_| false);
         self.call("no more", |s| s.player.clear_ab());
 
-        let (motion, upscaler) = (c.below(2), c.below(4));
+        let (motion, looks) = (c.below(2), c.below(8));
         self.call("enhance", |s| {
             s.enhance(|e| {
                 e.auto_crop = true;
                 e.interpolation = [Interpolation::Motion, Interpolation::Off][motion];
-                e.upscaler = [
-                    Upscaler::Fsr1,
-                    Upscaler::ArtCnn,
-                    Upscaler::Nnedi3,
-                    Upscaler::Off,
-                ][upscaler];
+                (e.vhs, e.lcd, e.crt) = (looks & 1 > 0, looks & 2 > 0, looks & 4 > 0);
                 e.deinterlace = Deinterlace::On;
                 e.denoise = 40.0;
                 e.deblock = 40.0;

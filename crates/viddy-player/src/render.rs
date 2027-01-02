@@ -55,7 +55,6 @@ impl Renderer {
             v.major,
             v.minor
         );
-        core.on_cpu.store(crate::is_cpu(&name), Ordering::Relaxed);
         core.computes.store(computes, Ordering::Relaxed);
         // The GPU's own device, for frames that stay on it (VA-API).
         let drm = (128..136)

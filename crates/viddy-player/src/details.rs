@@ -3,7 +3,7 @@
 //! makes of it.
 
 use crate::session::{fps_label, Session};
-use viddy_core::enhance::{Deinterlace, Interpolation, Upscaler};
+use viddy_core::enhance::{Deinterlace, Interpolation};
 use viddy_core::{lang, time};
 
 /// What belongs together, under a title.
@@ -261,8 +261,7 @@ impl Session {
         };
         let u = e.upscaler;
         let upscaling = match upscaling {
-            None => off(u != Upscaler::Off),
-            Some("") => format!("{}: not enlarged, nothing to do", u.label()),
+            None => off(u.on()),
             Some(on) => {
                 let to = e.redrawn(&shape, self.caps());
                 let to = to.map_or(String::new(), |(w, h)| format!(" to {w}×{h}"));

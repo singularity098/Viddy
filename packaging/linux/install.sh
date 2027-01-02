@@ -49,7 +49,7 @@ fi
 
 clear_app
 mkdir -p "$app" "$prefix/bin" "$share/mime/packages" "$share/applications" "$share/icons"
-cp -r "$here/viddy" "$here/lib" "$here/models" "$here/LICENSE" "$here/GPL-3.0.txt" "$here/LGPL-3.0.txt" "$here/README.md" "$app/"
+cp -r "$here/viddy" "$here/lib" "$here/models" "$here/LICENSE" "$here/GPL-3.0.txt" "$here/README.md" "$app/"
 # (The light package has no programs of its own.)
 if [ -d "$here/bin" ]; then cp -r "$here/bin" "$app/"; fi
 ln -sf "$app/viddy" "$prefix/bin/viddy"

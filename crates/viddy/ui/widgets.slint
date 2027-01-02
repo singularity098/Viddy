@@ -58,11 +58,16 @@ export component BigButton inherits Rectangle {
     Tip { text: root.tip; hover: touch.has-hover; pressed: touch.pressed; }
 }
 
-// A round icon button. `active` paints the icon (shuffle on, repeat on).
+// A round icon button. `active` paints the icon (shuffle on, repeat on);
+// `open` only rings it (the panel it opens is up). With `has-menu`, holding it
+// or a right click asks for its menu, which a dot in its corner tells of.
 export component IconButton inherits Rectangle {
     in property <string> icon;
     in property <string> icon-solid;
     in property <bool> active;
+    in property <bool> open;
+    in property <bool> has-menu;
+    callback menu;
     in property <bool> enabled: true;
     in property <bool> outlined: false;
     in property <length> size: 40px;
@@ -84,9 +89,9 @@ export component IconButton inherits Rectangle {
     // On (a toggle that is on): filled with the theme's paint, glowing,
     // the icon dark on it.
     background: root.active ? (root.down ? Theme.paint-pressed : Theme.paint)
-        : root.down ? Theme.pressed : root.hovered ? #ffffff0f : transparent;
-    border-width: !root.active && (root.outlined || root.hovered) ? 1px : 0;
-    border-color: root.hovered ? Theme.border-hover : Theme.border-strong;
+        : root.down ? Theme.pressed : root.hovered || root.open ? #ffffff0f : transparent;
+    border-width: root.open ? 2px : !root.active && (root.outlined || root.hovered) ? 1px : 0;
+    border-color: root.open ? Theme.text : root.hovered ? Theme.border-hover : Theme.border-strong;
     drop-shadow-blur: root.active ? (root.hovered ? 16px : 10px) : 0;
     drop-shadow-color: root.active ? Theme.paint-b.transparentize(root.hovered ? 45% : 60%) : transparent;
     opacity: root.enabled ? 1 : 0.35;
@@ -100,9 +105,32 @@ export component IconButton inherits Rectangle {
         weight: root.weight;
         tint: root.active ? Theme.on-paint : root.hovered ? Theme.text : root.quiet;
     }
+    if root.has-menu: Rectangle {
+        x: parent.width - 11px;
+        y: parent.height - 11px;
+        width: 5px;
+        height: 5px;
+        border-radius: 2.5px;
+        background: root.active ? Theme.on-paint : root.quiet;
+    }
+    property <bool> held-long;
+    Timer {
+        interval: 450ms;
+        running: root.has-menu && touch.pressed && !root.held-long;
+        triggered => {
+            root.held-long = true;
+            root.menu();
+        }
+    }
     touch := TouchArea {
         enabled: root.enabled;
-        clicked => { root.clicked(); }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down {
+                root.held-long = false;
+                if root.has-menu && e.button == PointerEventButton.right { root.menu(); }
+            }
+        }
+        clicked => { if !root.held-long { root.clicked(); } }
     }
     Tip { text: root.tip; hover: root.hovered; pressed: root.down; }
 }

@@ -25,7 +25,7 @@ pub fn select_backend(native_wayland: bool) {
     let mut selector = slint::BackendSelector::new()
         .backend_name("winit".into())
         // Not OpenGL ES, Slint's own choice: mpv has no compute shaders
-        // there, and ArtCNN, made of them, leaves the picture dark.
+        // there, which some of the shaders people have are made of.
         .require_opengl()
         .with_winit_window_attributes_hook(window_attributes);
     {

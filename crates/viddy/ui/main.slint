@@ -15,7 +15,7 @@ import { Theme, ThemeLook } from "theme.slint";
 import { IconButton, MenuItem, Tips } from "widgets.slint";
 import { Icon, Icons, IconArt } from "icons.slint";
 import { TooltipLayer } from "tooltip.slint";
-import { FileItem, Crumb, VideoDir, Suggestion, Effect, Choice, JobRow, ShaderChoice, PresetRow, PresetRow, InfoSection, InfoRow } from "types.slint";
+import { FileItem, Crumb, VideoDir, Suggestion, Effect, Choice, JobRow, ShaderChoice, PresetRow, ShaderGroup, InfoSection, InfoRow } from "types.slint";
 import { Browser, BrowserPanel } from "browser.slint";
 import { Now, Discs, Subs, Enhance, Look, Panels, Jobs, VideoArea, BottomBar, SubtitlesPanel, EnhancePanel, MotionPanel, ShadersPanel, AdjustPanel, ThreeDPanel, DiscPanel, JobCards } from "player.slint";
 import { Prefs, SettingsPanel } from "settings.slint";
@@ -25,7 +25,7 @@ import { Shortcuts, ShortcutsDialog } from "shortcuts.slint";
 import { Problem } from "problem.slint";
 import { Address, Export, AddressDialog, ExportDialog } from "dialogs.slint";
 
-export { Theme, Problem, About, IconArt, Browser, Now, Discs, Subs, Enhance, Look, Panels, Jobs, Prefs, Address, Export, FileItem, Crumb, VideoDir, Suggestion, Effect, Choice, JobRow, ShaderChoice, Info, InfoSection, InfoRow, Shortcuts }
+export { Theme, Problem, About, IconArt, Browser, Now, Discs, Subs, Enhance, Look, Panels, Jobs, Prefs, Address, Export, FileItem, Crumb, VideoDir, Suggestion, Effect, Choice, JobRow, ShaderChoice, ShaderGroup, Info, InfoSection, InfoRow, Shortcuts }
 
 // A window edge that brings in a sidebar: follows the finger and snaps
 // open or closed, opens on a tap, and shows a tab while the mouse is over it.
@@ -481,7 +481,7 @@ export component MainWindow inherits Window {
         x: min(root.menu-x, root.width - self.width - 6px);
         y: max(6px, min(root.menu-y, root.height - self.height - 6px));
         width: 250px;
-        height: 12px + 19 * 30px;
+        height: 12px + 21 * 30px;
         Rectangle {
             background: Theme.popup;
             border-radius: 10px;
@@ -506,7 +506,7 @@ export component MainWindow inherits Window {
                 MenuItem { height: 30px; text: "Save a picture of it"; clicked => { video-menu.close(); root.act("picture", 0); } }
                 MenuItem { height: 30px; text: "Export…"; clicked => { video-menu.close(); Now.export(); } }
                 MenuItem { height: 30px; text: "Information"; checkable: true; checked: Info.shown; clicked => { video-menu.close(); Info.toggle(); } }
-                MenuItem { height: 30px; text: "Repeat"; checkable: true; checked: Now.repeat; clicked => { video-menu.close(); Now.toggle-repeat(); } }
+                MenuItem { height: 30px; text: "Repeat the video"; checkable: true; checked: Now.repeat; clicked => { video-menu.close(); Now.toggle-repeat(); } }
                 MenuItem { height: 30px; text: "Close at the end"; checkable: true; checked: Now.close-at-end; clicked => { video-menu.close(); Now.toggle-close-at-end(); } }
                 MenuItem { height: 30px; text: "Fullscreen"; checkable: true; checked: root.fullscreen; clicked => { video-menu.close(); root.toggle-fullscreen(); } }
                 MenuItem { height: 30px; text: "Keep on top"; checkable: true; checked: root.on-top; clicked => { video-menu.close(); root.act("on-top", 0); } }
@@ -554,12 +554,13 @@ export component MainWindow inherits Window {
     if Panels.shown == 1: SubtitlesPanel { x: root.width - self.width - 12px; y: root.height - root.bottom-height - self.height - 10px; room: root.room; }
     if Panels.shown == 2: EnhancePanel { x: root.width - self.width - 12px; y: root.height - root.bottom-height - self.height - 10px; room: root.room; tab <=> root.effects-tab; place <=> root.effects-place; }
     if Panels.shown == 6: MotionPanel { x: root.width - self.width - 12px; y: root.height - root.bottom-height - self.height - 10px; room: root.room; }
-    if Panels.shown == 7: ShadersPanel { x: root.width - self.width - 12px; y: root.height - root.bottom-height - self.height - 10px; room: root.room; place <=> root.shaders-place; }
+    if Panels.shown == 7: ShadersPanel { x: root.width - self.width - 12px; y: root.height - root.bottom-height - self.height - 10px; room: root.room; page <=> root.shaders-page; place <=> root.shaders-place; returned => { keys.focus(); } }
     if Panels.shown == 3: AdjustPanel { x: root.width - self.width - 12px; y: root.height - root.bottom-height - self.height - 10px; room: root.room; }
     if Panels.shown == 4: ThreeDPanel { x: root.width - self.width - 12px; y: root.height - root.bottom-height - self.height - 10px; room: root.room; }
     if Panels.shown == 5 && Discs.open: DiscPanel { x: root.width - self.width - 12px; y: root.height - root.bottom-height - self.height - 10px; room: root.room; }
     in-out property <int> effects-tab;
     in-out property <length> effects-place;
+    in-out property <int> shaders-page;
     in-out property <length> shaders-place;
     property <int> panel: Panels.shown;
     changed panel => { if self.panel > 0 { Panels.opened(); } }

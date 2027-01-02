@@ -1,11 +1,11 @@
 // The video and everything that controls it: the bottom bar (title,
 // transport, volume, and the timeline along its top edge) and the panels
-// that pop up from it (subtitles and sound, enhancements, adjustments).
+// that pop up from it (subtitles and sound, enhancements, speed and pitch).
 import { Theme } from "theme.slint";
 import { BigButton, Chip, Dropdown, IconButton, PlayButton, Scrubber, Toggle, Stepper, Tip, SectionTitle, MenuItem, TextField } from "widgets.slint";
 import { Icon, Icons, Spinner } from "icons.slint";
 import { ScrollView } from "scrollview.slint";
-import { Effect, Choice, JobRow, ShaderChoice, PresetRow } from "types.slint";
+import { Effect, Choice, JobRow, ShaderChoice, PresetRow, ShaderGroup } from "types.slint";
 
 export global Now {
     // The video's picture, drawn by the player (from Rust).
@@ -29,6 +29,8 @@ export global Now {
     in property <float> volume: 0.8;
     in property <bool> muted;
     in property <bool> repeat;
+    // The repeat button sets A and B, not the whole video's repeat.
+    in property <bool> repeat-part;
     in property <bool> close-at-end;
     // A/B repeat: where A and B are along the timeline (below 0: not set).
     in property <float> a: -1;
@@ -53,6 +55,9 @@ export global Now {
     callback toggle-repeat;
     callback toggle-close-at-end;
     callback cycle-ab;
+    callback press-repeat;
+    // Off, the whole video, a part of it.
+    callback pick-repeat(int);
     // Speed (0.25 to 4, the pitch kept) and pitch (in semitones, the speed
     // kept).
     in property <float> speed: 1;
@@ -118,14 +123,17 @@ export global Enhance {
     callback reset-effects;
     in property <bool> eq-on;
     callback set-eq-on(bool);
+    callback flatten-eq;
 
+    // The upscaling and the shaders by kind, in the order they are applied in.
+    in property <[ShaderGroup]> shader-groups;
+    // Something in them is chosen, also while all is switched off.
+    in property <bool> any-shader;
+    callback shaders-off;
+    // The filters, and which of them are on: any number.
     in property <[Choice]> looks;
-    // Which of them are on: any number.
     in property <[bool]> looks-on;
-    callback pick-look(int);
-    // The lists of mpv's shaders and RetroArch's presets are shown.
-    in-out property <bool> mpv-open;
-    in-out property <bool> presets-open;
+    callback toggle-look(int);
     // The CRT is on.
     in property <bool> crt;
     // One that is on draws in lines, and how many there may be.
@@ -234,7 +242,7 @@ export global Look {
     callback set-squeezed(bool);
 }
 
-// Which panel is up: 0 none, 1 subtitles, 2 effects, 3 adjustments, 4 3D,
+// Which panel is up: 0 none, 1 subtitles, 2 effects, 3 speed and pitch, 4 3D,
 // 5 the disc, 6 motion interpolation, 7 upscaling.
 export global Panels {
     in-out property <int> shown;
@@ -300,6 +308,9 @@ component Panel inherits Rectangle {
     in property <string> heading;
     in property <length> body-height;
     in property <length> room;
+    // Gone into from another: a way back.
+    in property <bool> nested;
+    callback back;
     // With a switch for all of it beside the heading.
     in property <bool> switchable;
     in property <bool> switched;
@@ -321,6 +332,8 @@ component Panel inherits Rectangle {
         HorizontalLayout {
             height: 34px;
             padding-right: 6px;
+            if root.nested: IconButton { size: 32px; icon-size: 18px; icon: Icons.back-line; tip: "Back"; clicked => { root.back(); } }
+            if root.nested: Rectangle { width: 6px; }
             Text { text: root.heading; color: Theme.text; font-size: Theme.font + 1px; vertical-alignment: center; horizontal-stretch: 1; }
             if root.switchable: HorizontalLayout {
                 horizontal-stretch: 0;
@@ -372,7 +385,7 @@ export component SubtitlesPanel inherits Panel {
 }
 
 export component AdjustPanel inherits Panel {
-    heading: "Adjustments";
+    heading: "Speed & Pitch";
     body-height: body.preferred-height;
     body := VerticalLayout {
         padding-right: 10px;
@@ -413,8 +426,6 @@ export component AdjustPanel inherits Panel {
                 IconButton { y: (parent.height - self.height) / 2; size: 34px; icon-size: 14px; icon: Icons.plus; outlined: true; enabled: Now.pitch < 12; clicked => { Now.set-pitch(Now.pitch + 1); } }
             }
         }
-        Row { text: "Fill the screen"; detail: "Shift+W: no bars, the edges cut off"; Toggle { checked: Now.filled; toggled => { Now.toggle-fill(); } } }
-        Row { text: "Repeat"; detail: "R"; Toggle { checked: Now.repeat; toggled => { Now.toggle-repeat(); } } }
         Rectangle { height: 4px; }
     }
 }
@@ -647,7 +658,8 @@ component Equalizer inherits VerticalLayout {
     HorizontalLayout {
         spacing: 12px;
         SectionTitle { text: "EQUALIZER"; vertical-alignment: center; horizontal-stretch: 1; }
-        Toggle { checked: Enhance.eq-on; tip: "Equalizer on or off"; toggled(v) => { Enhance.set-eq-on(v); } }
+        Chip { y: (parent.height - self.height) / 2; height: 28px; text: "Flat"; tip: "All bands back to 0"; clicked => { Enhance.flatten-eq(); } }
+        Toggle { y: (parent.height - self.height) / 2; checked: Enhance.eq-on; tip: "Equalizer on or off"; toggled(v) => { Enhance.set-eq-on(v); } }
     }
     bars := Rectangle {
         height: 170px;
@@ -671,8 +683,6 @@ component ChoiceItem inherits Rectangle {
     in property <bool> selected;
     // One of several that can be on: a square mark.
     in property <bool> several;
-    // It opens a list below: 1 shut, 2 open.
-    in property <int> opens;
     callback clicked;
     height: max(46px, words.preferred-height + 12px);
     border-radius: 8px;
@@ -689,18 +699,11 @@ component ChoiceItem inherits Rectangle {
     }
     words := VerticalLayout {
         x: 36px;
-        width: parent.width - (root.opens > 0 ? 68px : 44px);
+        width: parent.width - 44px;
         alignment: center;
         spacing: 2px;
         Text { text: root.choice.label; color: Theme.text; font-size: Theme.font-small + 1px; }
         Text { text: root.choice.detail; color: Theme.text-dim; font-size: Theme.font-small - 1px; wrap: word-wrap; }
-    }
-    if root.opens > 0: Text {
-        x: parent.width - 24px;
-        height: parent.height;
-        vertical-alignment: center;
-        text: root.opens == 2 ? "▾" : "▸";
-        color: Theme.text-dim;
     }
     touch := TouchArea {
         enabled: root.choice.enabled;
@@ -757,153 +760,212 @@ export component MotionPanel inherits Panel {
     }
 }
 
+// A kind of shaders in the list of them: a mark that something in it is at
+// work (not to be clicked by itself), its name, what is on, and the way in.
+component GroupItem inherits Rectangle {
+    in property <ShaderGroup> group;
+    callback clicked;
+    height: 52px;
+    border-radius: 8px;
+    background: touch.pressed ? #ffffff14 : touch.has-hover ? #ffffff0a : transparent;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 12px;
+        Rectangle {
+            y: (parent.height - self.height) / 2;
+            width: 22px;
+            height: 22px;
+            border-radius: 11px;
+            background: root.group.on ? Theme.paint : transparent;
+            border-width: root.group.on ? 0 : 1.5px;
+            border-color: Theme.text-faint;
+            if root.group.on: Icon { x: 4px; y: 4px; width: 14px; height: 14px; line: Icons.check; weight: 3; tint: Theme.on-paint; }
+        }
+        Text { text: root.group.label; color: Theme.text; font-size: Theme.font; vertical-alignment: center; }
+        Text {
+            horizontal-stretch: 1;
+            min-width: 0;
+            preferred-width: 0;
+            text: root.group.detail;
+            color: root.group.on ? Theme.accent : Theme.text-dim;
+            font-size: Theme.font-small;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Icon { y: (parent.height - self.height) / 2; width: 16px; height: 16px; line: Icons.chevron-right; tint: Theme.text-dim; }
+    }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    accessible-role: button;
+    accessible-label: root.group.label + (root.group.on ? ", on" : "");
+    accessible-action-default => { root.clicked(); }
+}
+
+// The lines the filters, or a preset, draw the picture in.
+component Lines inherits Row {
+    height: 44px;
+    text: "Lines";
+    for name[n] in Enhance.line-counts: Chip { y: (parent.height - self.height) / 2; text: name; selected: n == Enhance.look-lines; clicked => { Enhance.set-look-lines(n); } }
+}
+
+// The kinds of shaders, and each one's own page, which slides in from the
+// right.
 export component ShadersPanel inherits Panel {
-    // How far down it was scrolled, for when it is opened again.
+    // 0 the list of kinds, 1.. the kind gone into; and how far down that was
+    // scrolled: both for when the panel is opened again.
+    in-out property <int> page;
     in-out property <length> place;
+    callback returned;
+    // The page still seen while it slides out again.
+    property <int> kind;
     property <length> at: scroll.content-y;
     changed at => { root.place = self.at; }
+    // 0 the list, 1 the page.
+    property <float> slid: root.page > 0 ? 1 : 0;
+    animate slid { duration: Theme.slide; easing: ease-out; }
+    function enter(i: int) {
+        // (Its folder may have changed since.)
+        if i == 2 || i == 4 { Enhance.rescan-shaders(); }
+        root.kind = i;
+        scroll.content-y = 0;
+        root.page = i;
+    }
     init => {
+        root.kind = root.page;
         scroll.content-y = root.place;
-        // (The folder may have changed since.)
-        if Enhance.mpv-open { Enhance.rescan-shaders(); }
+        if root.page == 2 || root.page == 4 { Enhance.rescan-shaders(); }
     }
     width: 500px;
-    heading: "Shaders & Upscaling";
-    // Opening a list does not grow it, which would move the row clicked.
-    body-height: 560px;
+    heading: root.page > 0 && root.page <= Enhance.shader-groups.length ? Enhance.shader-groups[root.page - 1].label : "Shaders & Upscaling";
+    nested: root.page > 0;
+    back => { root.page = 0; root.returned(); }
+    // A page does not grow with what is turned on in it, which would move
+    // the row clicked.
+    body-height: root.page == 0 ? kinds.preferred-height : root.page == 2 || root.page == 4 ? 560px : 360px;
+    animate body-height { duration: Theme.slide; easing: ease-out; }
     switchable: true;
     switched: Enhance.enabled;
     switch(v) => { Enhance.set-enabled(v); }
-    scroll := ScrollView {
-        content-width: self.visible-width;
-        content-height: content.preferred-height;
-        content := VerticalLayout {
-            width: parent.visible-width;
-            padding-right: 16px;
-            alignment: start;
+    pages := Rectangle {
+        clip: true;
+        vertical-stretch: 1;
+        kinds := VerticalLayout {
+            x: -root.slid * parent.width;
+            y: 0;
+            width: parent.width;
+            height: self.preferred-height;
+            visible: root.slid < 1;
+            padding-right: 10px;
             spacing: 4px;
+            for g[i] in Enhance.shader-groups: GroupItem { group: g; clicked => { root.enter(i + 1); } }
             HorizontalLayout {
+                padding-top: 8px;
                 padding-bottom: 4px;
                 alignment: end;
-                BigButton { text: "Turn all off"; clicked => { Enhance.pick-look(0); } }
+                BigButton { text: "Turn all off"; enabled: Enhance.any-shader; clicked => { Enhance.shaders-off(); } }
             }
-            SectionTitle { text: "UPSCALING"; }
-            for c[i] in Enhance.upscalers: VerticalLayout {
-                ChoiceItem { choice: c; selected: i == Enhance.upscaler; clicked => { Enhance.pick-upscaler(i); } }
-                // (Its versions are chosen below it, once it is picked.)
-                if i == Enhance.upscaler && c.versions.length > 1: HorizontalLayout {
-                    padding-left: 36px;
-                    padding-top: 6px;
-                    padding-bottom: 6px;
-                    spacing: 6px;
-                    alignment: start;
-                    for v[n] in c.versions: Chip { height: 32px; text: v; enabled: c.enabled; selected: n == Enhance.upscaler-version; clicked => { Enhance.pick-upscaler-version(n); } }
-                }
-            }
-            if Enhance.upscaler-sized: VerticalLayout {
-                padding-left: 10px;
-                Row {
-                    height: 48px;
-                    text: "Largest picture to redraw";
-                    detail: "Drawn at twice this. Smaller is quicker";
-                    Dropdown { y: (parent.height - self.height) / 2; width: 130px; list-width: 130px; above: true; items: Enhance.upscale-heights; current: Enhance.upscale-height; picked(i) => { Enhance.set-upscale-height(i); } }
-                }
-            }
-            if Enhance.upscale-status != "": Status { text: Enhance.upscale-status; }
-            Rectangle { height: 6px; }
-            ChoiceItem {
-                choice: Enhance.looks[1];
-                selected: 1 < Enhance.looks-on.length && Enhance.looks-on[1];
-                several: true;
-                opens: Enhance.mpv-open ? 2 : 1;
-                clicked => {
-                    Enhance.mpv-open = !Enhance.mpv-open;
-                    Enhance.rescan-shaders();
-                }
-            }
-            if Enhance.mpv-open: VerticalLayout {
+        }
+        scroll := ScrollView {
+            x: (1 - root.slid) * parent.width;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            visible: root.slid > 0;
+            content-width: self.visible-width;
+            content-height: content.preferred-height;
+            content := VerticalLayout {
+                width: parent.visible-width;
+                padding-right: 16px;
+                alignment: start;
                 spacing: 4px;
-                for s[j] in Enhance.shaders: Row {
-                    height: 44px;
-                    text: s.name;
-                    detail: !s.enabled ? "Needs compute shaders, which can't draw here" : "";
-                    if s.order > 0: Text { text: s.order; color: Theme.text-dim; vertical-alignment: center; }
-                    Toggle {
-                        y: (parent.height - self.height) / 2;
-                        enabled: s.enabled;
-                        checked: s.order > 0;
-                        toggled => { Enhance.toggle-shader(j); }
+                if root.kind == 1: VerticalLayout {
+                    spacing: 4px;
+                    for c[i] in Enhance.upscalers: VerticalLayout {
+                        ChoiceItem { choice: c; selected: i == Enhance.upscaler; clicked => { Enhance.pick-upscaler(i); } }
+                        // (Its versions are chosen below it, once it is picked.)
+                        if i == Enhance.upscaler && c.versions.length > 1: HorizontalLayout {
+                            padding-left: 36px;
+                            padding-top: 6px;
+                            padding-bottom: 6px;
+                            spacing: 6px;
+                            alignment: start;
+                            for v[n] in c.versions: Chip { height: 32px; text: v; enabled: c.enabled; selected: n == Enhance.upscaler-version; clicked => { Enhance.pick-upscaler-version(n); } }
+                        }
+                    }
+                    if Enhance.upscaler-sized: VerticalLayout {
+                        padding-left: 10px;
+                        Row {
+                            height: 48px;
+                            text: "Largest picture to redraw";
+                            detail: "Drawn at twice this. Smaller is quicker";
+                            Dropdown { y: (parent.height - self.height) / 2; width: 130px; list-width: 130px; above: true; items: Enhance.upscale-heights; current: Enhance.upscale-height; picked(i) => { Enhance.set-upscale-height(i); } }
+                        }
+                    }
+                    if Enhance.upscale-status != "": Status { text: Enhance.upscale-status; }
+                }
+                if root.kind == 2: VerticalLayout {
+                    spacing: 4px;
+                    for s[j] in Enhance.shaders: Row {
+                        height: 44px;
+                        text: s.name;
+                        detail: !s.enabled ? "Needs compute shaders, which can't draw here" : "";
+                        if s.order > 0: Text { text: s.order; color: Theme.text-dim; vertical-alignment: center; }
+                        Toggle {
+                            y: (parent.height - self.height) / 2;
+                            enabled: s.enabled;
+                            checked: s.order > 0;
+                            toggled => { Enhance.toggle-shader(j); }
+                        }
+                    }
+                    if Enhance.shader-note != "": Status { text: Enhance.shader-note; }
+                    HorizontalLayout {
+                        alignment: start;
+                        BigButton { text: Enhance.shader-folder-set ? "Change folder…" : "Choose folder…"; icon-line: Icons.folder-line; clicked => { Enhance.choose-shader-folder(); } }
                     }
                 }
-                if Enhance.shader-note != "": Status { text: Enhance.shader-note; }
-                HorizontalLayout {
-                    alignment: start;
-                    BigButton { text: Enhance.shader-folder-set ? "Change folder…" : "Choose folder…"; icon-line: Icons.folder-line; clicked => { Enhance.choose-shader-folder(); } }
+                if root.kind == 3: VerticalLayout {
+                    spacing: 4px;
+                    for l[i] in Enhance.looks: ChoiceItem {
+                        choice: l;
+                        selected: i < Enhance.looks-on.length && Enhance.looks-on[i];
+                        several: true;
+                        clicked => { Enhance.toggle-look(i); }
+                    }
+                    if Enhance.crt: Row {
+                        text: "Curved screen";
+                        Toggle { y: (parent.height - self.height) / 2; checked: Enhance.curved; toggled(v) => { Enhance.set-curved(v); } }
+                    }
+                    if Enhance.lined: Lines { }
                 }
-            }
-            Rectangle { height: 6px; }
-            SectionTitle { text: "BUILT-IN"; }
-            ChoiceItem {
-                choice: Enhance.looks[2];
-                selected: 2 < Enhance.looks-on.length && Enhance.looks-on[2];
-                several: true;
-                clicked => { Enhance.pick-look(2); }
-            }
-            ChoiceItem {
-                choice: Enhance.looks[3];
-                selected: 3 < Enhance.looks-on.length && Enhance.looks-on[3];
-                several: true;
-                clicked => { Enhance.pick-look(3); }
-            }
-            ChoiceItem {
-                choice: Enhance.looks[4];
-                selected: 4 < Enhance.looks-on.length && Enhance.looks-on[4];
-                several: true;
-                clicked => { Enhance.pick-look(4); }
-            }
-            if Enhance.crt: Row {
-                text: "Curved screen";
-                Toggle { y: (parent.height - self.height) / 2; checked: Enhance.curved; toggled(v) => { Enhance.set-curved(v); } }
-            }
-            if (Enhance.lined || Enhance.presets-open): Row {
-                height: 44px;
-                text: "Lines";
-                for name[n] in Enhance.line-counts: Chip { y: (parent.height - self.height) / 2; text: name; selected: n == Enhance.look-lines; clicked => { Enhance.set-look-lines(n); } }
-            }
-            Rectangle { height: 6px; }
-            ChoiceItem {
-                choice: Enhance.looks[5];
-                selected: 5 < Enhance.looks-on.length && Enhance.looks-on[5];
-                several: true;
-                opens: Enhance.presets-open ? 2 : 1;
-                clicked => { Enhance.presets-open = !Enhance.presets-open; }
-            }
-            if Enhance.presets-open: VerticalLayout {
-                spacing: 4px;
-                if Enhance.preset-folder-set: TextField {
-                    icon: Icons.search-line;
-                    placeholder: "Search all of them";
-                    text <=> Enhance.presets-search;
-                    edited(t) => { Enhance.search-presets(t); }
-                    escape => { self.text = ""; Enhance.search-presets(""); }
+                if root.kind == 4: VerticalLayout {
+                    spacing: 4px;
+                    Lines { }
+                    if Enhance.preset-folder-set: TextField {
+                        icon: Icons.search-line;
+                        placeholder: "Search all of them";
+                        text <=> Enhance.presets-search;
+                        edited(t) => { Enhance.search-presets(t); }
+                        escape => { self.text = ""; Enhance.search-presets(""); }
+                    }
+                    if Enhance.presets-at != "" && Enhance.presets-search == "": PresetItem {
+                        name: "‹  " + Enhance.presets-at;
+                        clicked => { Enhance.presets-up(); }
+                    }
+                    for p[k] in Enhance.presets: PresetItem {
+                        name: p.name;
+                        folder: p.folder;
+                        on: p.on;
+                        clicked => { Enhance.pick-preset(k); }
+                    }
+                    if Enhance.preset-note != "": Status { text: Enhance.preset-note; }
+                    HorizontalLayout {
+                        alignment: start;
+                        BigButton { text: Enhance.preset-folder-set ? "Change folder…" : "Choose folder…"; icon-line: Icons.folder-line; clicked => { Enhance.choose-preset-folder(); } }
+                    }
                 }
-                if Enhance.presets-at != "" && Enhance.presets-search == "": PresetItem {
-                    name: "‹  " + Enhance.presets-at;
-                    clicked => { Enhance.presets-up(); }
-                }
-                for p[k] in Enhance.presets: PresetItem {
-                    name: p.name;
-                    folder: p.folder;
-                    on: p.on;
-                    clicked => { Enhance.pick-preset(k); }
-                }
-                if Enhance.preset-note != "": Status { text: Enhance.preset-note; }
-                HorizontalLayout {
-                    alignment: start;
-                    BigButton { text: Enhance.preset-folder-set ? "Change folder…" : "Choose folder…"; icon-line: Icons.folder-line; clicked => { Enhance.choose-preset-folder(); } }
-                }
+                Rectangle { height: 4px; }
             }
-            Rectangle { height: 4px; }
         }
     }
 }
@@ -1021,6 +1083,11 @@ export component EnhancePanel inherits Panel {
                 Row {
                     text: "Aspect ratio";
                     Dropdown { y: (parent.height - self.height) / 2; width: 190px; list-width: 190px; above: true; items: Enhance.aspects; current: Enhance.aspect; picked(i) => { Enhance.set-aspect(i); } }
+                }
+                Row {
+                    text: "Fill the screen";
+                    detail: "Shift+W: no bars, the edges cut off";
+                    Toggle { y: (parent.height - self.height) / 2; checked: Now.filled; toggled => { Now.toggle-fill(); } }
                 }
                 Row {
                     text: "Auto crop";
@@ -1211,16 +1278,39 @@ export component BottomBar inherits Rectangle {
                 PlayButton { playing: Now.state == 1; size: 50px; tip: Now.state == 1 ? "Pause (Space)" : "Play (Space)"; clicked => { Now.play-pause(); } }
                 IconButton { quiet: root.quiet; y: (parent.height - self.height) / 2; icon-solid: Icons.frame-next-solid; icon-size: 18px; enabled: Now.has-video; tip: "On one frame (.)"; clicked => { Now.step(1); } }
                 IconButton { quiet: root.quiet; y: (parent.height - self.height) / 2; icon-solid: Icons.next-solid; icon-size: 20px; enabled: Now.open; tip: Discs.open ? "Next chapter (N)" : "Next file in the folder (N)"; clicked => { Now.next(); } }
-                IconButton {
+                // One button for both ways to repeat; its menu says which.
+                repeat := IconButton {
                     quiet: root.quiet;
                     y: (parent.height - self.height) / 2;
-                    icon: Icons.ab-line;
+                    icon: Now.repeat-part ? Icons.ab-line : Icons.repeat-line;
                     icon-size: 20px;
                     weight: 1.6;
-                    enabled: Now.open && Now.seekable;
-                    active: Now.a >= 0;
-                    tip: Now.a < 0 ? "A/B repeat: set A here (L)" : Now.b < 0 ? "A/B repeat: set B here (L)" : "A/B repeat: off (L)";
-                    clicked => { Now.cycle-ab(); }
+                    active: Now.repeat || Now.a >= 0;
+                    has-menu: true;
+                    tip: (!Now.repeat-part ? "Repeat the video: " + (Now.repeat ? "on" : "off") + " (R)" : Now.a < 0 ? "A/B repeat: set A here (L)" : Now.b < 0 ? "A/B repeat: set B here (L)" : "A/B repeat: off (L)") + ". Hold: menu";
+                    clicked => { Now.press-repeat(); }
+                    menu => { repeat-menu.show(); }
+                    repeat-menu := PopupWindow {
+                        x: (parent.width - self.width) / 2;
+                        y: -self.height - 8px;
+                        width: 230px;
+                        height: 3 * 36px + 12px;
+                        close-policy: close-on-click-outside;
+                        Rectangle {
+                            background: Theme.popup;
+                            border-radius: 10px;
+                            border-width: 1px;
+                            border-color: Theme.border-strong;
+                            drop-shadow-blur: 16px;
+                            drop-shadow-color: #000000a0;
+                            VerticalLayout {
+                                padding: 6px;
+                                MenuItem { text: "Repeat off"; checkable: true; checked: !Now.repeat && !Now.repeat-part; clicked => { Now.pick-repeat(0); repeat-menu.close(); } }
+                                MenuItem { text: "Repeat the video"; checkable: true; checked: Now.repeat; clicked => { Now.pick-repeat(1); repeat-menu.close(); } }
+                                MenuItem { text: "Repeat from A to B"; checkable: true; checked: Now.repeat-part; clicked => { Now.pick-repeat(2); repeat-menu.close(); } }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1228,13 +1318,13 @@ export component BottomBar inherits Rectangle {
         HorizontalLayout {
             width: root.right-width;
             spacing: 4px;
-            if Discs.open: IconButton { quiet: root.quiet; y: (parent.height - self.height) / 2; icon: Icons.disc-line; icon-size: 22px; weight: 1.6; active: Panels.shown == 5; tip: "The disc: its videos and menu (D)"; clicked => { Panels.toggle(5); } }
-            IconButton { quiet: root.quiet; y: (parent.height - self.height) / 2; icon: Icons.subs-sound-line; icon-solid: Icons.subs-sound-solid; icon-size: 22px; weight: 1.6; active: Panels.shown == 1 || Subs.current >= 0; tip: "Subtitles & sound (S)"; clicked => { Panels.toggle(1); } }
-            IconButton { quiet: root.quiet; y: (parent.height - self.height) / 2; icon-solid: Icons.glasses-solid; icon-size: 23px; weight: 1.6; active: Panels.shown == 4 || Look.on; tip: "3D & VR (3)"; clicked => { Panels.toggle(4); } }
-            IconButton { quiet: root.quiet; y: (parent.height - self.height) / 2; icon-solid: Icons.speed-solid; icon-size: 21px; weight: 1.6; active: Panels.shown == 3 || Now.speed != 1 || Now.pitch != 0; tip: "Adjustments" + (Now.speed != 1 ? " · " + Now.speed-text : "") + (Now.pitch != 0 ? " · pitch " + Now.pitch-text : ""); clicked => { Panels.toggle(3); } }
-            IconButton { quiet: root.quiet; y: (parent.height - self.height) / 2; icon: Icons.motion-line; icon-size: 22px; weight: 1.6; active: Panels.shown == 6 || Enhance.motion-on; tip: "Motion interpolation: " + (Enhance.motion-on ? "on" : "off"); clicked => { Panels.toggle(6); } }
-            IconButton { quiet: root.quiet; y: (parent.height - self.height) / 2; icon: Icons.upscale-line; icon-size: 22px; weight: 1.8; active: Panels.shown == 7 || Enhance.shaders-on; tip: "Shaders & upscaling: " + (Enhance.shaders-on ? "on" : "off"); clicked => { Panels.toggle(7); } }
-            IconButton { quiet: root.quiet; y: (parent.height - self.height) / 2; icon: Icons.adjust-line; icon-solid: Icons.adjust-solid; icon-size: 22px; weight: 1.7; active: Panels.shown == 2 || Enhance.effects-on; tip: "Picture and sound effects (E)"; clicked => { Panels.toggle(2); } }
+            if Discs.open: IconButton { quiet: root.quiet; y: (parent.height - self.height) / 2; icon: Icons.disc-line; icon-size: 22px; weight: 1.6; open: Panels.shown == 5; tip: "The disc: its videos and menu (D)"; clicked => { Panels.toggle(5); } }
+            IconButton { quiet: root.quiet; y: (parent.height - self.height) / 2; icon: Icons.subs-sound-line; icon-solid: Icons.subs-sound-solid; icon-size: 22px; weight: 1.6; open: Panels.shown == 1; active: Subs.current >= 0; tip: "Subtitles & sound (S)"; clicked => { Panels.toggle(1); } }
+            IconButton { quiet: root.quiet; y: (parent.height - self.height) / 2; icon-solid: Icons.glasses-solid; icon-size: 23px; weight: 1.6; open: Panels.shown == 4; active: Look.on; tip: "3D & VR (3)"; clicked => { Panels.toggle(4); } }
+            IconButton { quiet: root.quiet; y: (parent.height - self.height) / 2; icon-solid: Icons.speed-solid; icon-size: 21px; weight: 1.6; open: Panels.shown == 3; active: Now.speed != 1 || Now.pitch != 0; tip: "Speed & pitch (A)" + (Now.speed != 1 ? " · " + Now.speed-text : "") + (Now.pitch != 0 ? " · pitch " + Now.pitch-text : ""); clicked => { Panels.toggle(3); } }
+            IconButton { quiet: root.quiet; y: (parent.height - self.height) / 2; icon: Icons.motion-line; icon-size: 22px; weight: 1.6; open: Panels.shown == 6; active: Enhance.motion-on; tip: "Motion interpolation: " + (Enhance.motion-on ? "on" : "off"); clicked => { Panels.toggle(6); } }
+            IconButton { quiet: root.quiet; y: (parent.height - self.height) / 2; icon: Icons.upscale-line; icon-size: 22px; weight: 1.8; open: Panels.shown == 7; active: Enhance.shaders-on; tip: "Shaders & upscaling: " + (Enhance.shaders-on ? "on" : "off"); clicked => { Panels.toggle(7); } }
+            IconButton { quiet: root.quiet; y: (parent.height - self.height) / 2; icon: Icons.adjust-line; icon-solid: Icons.adjust-solid; icon-size: 22px; weight: 1.7; open: Panels.shown == 2; active: Enhance.effects-on; tip: "Picture and sound effects (E)"; clicked => { Panels.toggle(2); } }
             IconButton { quiet: root.quiet; y: (parent.height - self.height) / 2; icon: Now.muted ? Icons.mute-line : Icons.volume-line; icon-solid: Icons.volume-solid; icon-size: 20px; tip: Now.muted ? "Unmute (M)" : "Mute (M)"; clicked => { Now.toggle-mute(); } }
             VerticalLayout {
                 alignment: center;

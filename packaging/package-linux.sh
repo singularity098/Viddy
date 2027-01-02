@@ -28,7 +28,7 @@ else
   cp -r "$native"/{lib,bin,models} "$to/"
   chmod +x "$to"/bin/*
 fi
-cp README.md LICENSE licenses/{GPL-3.0,LGPL-3.0}.txt assets/viddy-icon.svg \
+cp README.md LICENSE licenses/GPL-3.0.txt assets/viddy-icon.svg \
   packaging/linux/{viddy.desktop,viddy-video.xml,install.sh} "$to/"
 # The icons, laid out as an icon theme: the app's, and one for each type of file.
 theme="$to/icons/hicolor"

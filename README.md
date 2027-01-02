@@ -82,30 +82,31 @@ mpv, FFmpeg and yt-dlp are inside the other two.
   - *Motion interpolation*: more frames a second, by RIFE, a neural network,
     or MVTools' motion estimation, which is much lighter and needs no graphics
     card.
-  - *Shaders & Upscaling*: four groups, listed in the order they are applied
-    in. The effects' sharpening, colors and noise come in after the first.
-    "Turn all off" turns off all four.
-    - **Upscaling**: AMD's FSR 1, which is no neural network but very quick, or
-      the networks NNEDI3, ArtCNN and Real-ESRGAN. One at a time.
-    - **mpv shaders** are your own, from a folder chosen there or in Settings
+  - *Shaders & Upscaling*: four kinds, listed in the order they are applied in,
+    each with a page of its own behind it. A mark beside each tells whether
+    something in it is on, and what is on stands at its right. The effects'
+    sharpening, colors and noise come in after the first. "Turn all off" turns
+    off all four.
+    - **AI Upscaling**: Real-ESRGAN, a neural network that redraws the picture
+      larger. Not on phones.
+    - **MPV Shaders** are your own, from a folder chosen there or in Settings
       (and up to three folders deep in it): files made for mpv (`.glsl` or
-      `.hook`, with `//!HOOK` lines), such as Anime4K's. Click the choice to
-      show or hide the list. Several can be on, and run in the order you turn
-      them on. RetroArch's and ReShade's are of other kinds and are not listed
-      here. One that can't be compiled turns them all off, and Viddy says so; a
-      heavy one makes playback stutter. On phones those that need compute
-      shaders can't be turned on.
-    - **Built-in**: the picture as on a screen of the past: a worn VHS tape, a
+      `.hook`, with `//!HOOK` lines), such as Anime4K's. Several can be on, and
+      run in the order you turn them on. RetroArch's and ReShade's are of other
+      kinds and are not listed here. One that can't be compiled turns them all
+      off, and Viddy says so; a heavy one makes playback stutter. On phones
+      those that need compute shaders can't be turned on.
+    - **Filters**: the picture as on a screen of the past: a worn VHS tape, a
       handheld's LCD grid, or a CRT (scanlines, colour stripes, a curved glass
       if you like). CRT and LCD draw it in 240, 360, 480 or 576 lines. Any of
       them can be on together. Like the mpv shaders they go over the picture
       only: subtitles and controls stay sharp.
-    - **RetroArch** is its shader presets (`.slangp`), run by
+    - **RetroArch Shaders** are its shader presets (`.slangp`), run by
       [librashader](https://github.com/SnowflakePowered/librashader) from a
       folder of yours; none come with Viddy. Choose RetroArch's `shaders_slang`
       folder, or a copy of
       [slang-shaders](https://github.com/libretro/slang-shaders), there or in
-      Settings, click the choice, then go through its folders or search them.
+      Settings, then go through its folders or search them.
       One preset at a time, over the picture in 240, 360, 480 or 576 lines, so
       it redraws what the others drew at that size and their finest detail is
       lost. Unlike the others it takes the subtitles with it, as they are drawn
@@ -115,11 +116,11 @@ mpv, FFmpeg and yt-dlp are inside the other two.
       On a phone, copy the folder to its storage; while a preset is on, Viddy
       draws the video itself with OpenGL ES, and Dolby Vision that it can't
       convert is shown without the preset.
-  - The lists of upscalers and of motion interpolation start with what asks the
-    least of the computer. An upscaler that comes in several versions is one
-    entry, with the versions below it once it is picked.
+  - The list of motion interpolation starts with what asks the least of the
+    computer. What comes in several versions is one entry, with the versions
+    below it once it is picked.
   - What makes the picture larger or smoother is told beside its size and
-    frame rate: "1920×1080 ArtCNN · 30→60 fps RIFE · H.264"; and below
+    frame rate: "1920×1080 Real-ESRGAN · 30→60 fps RIFE · H.264"; and below
     that, whether the graphics card or the processor does it: "Upscaling on the
     GPU · motion on the CPU".
 - **Effects**, in tabs:
@@ -129,7 +130,8 @@ mpv, FFmpeg and yt-dlp are inside the other two.
     and of color bands; stabilization of a shaky picture; deinterlacing; and
     inverse telecine, which gives film shown at 30 frames a second its 24 back.
   - *Shape*: crop, or auto crop, which finds black bars; rotate, flip and
-    aspect ratio.
+    aspect ratio; and filling the screen, which cuts the edges off instead of
+    showing bars.
   - *HDR*: how HDR is fitted to your screen (tone mapping): the curve, whether
     it follows each scene, and how bright it comes out. Exports stay HDR, so
     these are for watching only.
@@ -137,7 +139,8 @@ mpv, FFmpeg and yt-dlp are inside the other two.
     boost, removal of hiss, and a ten-band equalizer: ten upright bars, low to
     high, with a switch of its own (off to begin with) that leaves where they
     stand. A double click
-    (a double tap) sets a bar back to 0.
+    (a double tap) sets a bar back to 0; *Flat* does so with all ten,
+    and touches nothing else.
   - All of these, and motion and upscaling, are off again each time Viddy
     starts; one switch turns them off and on together.
   - Stabilization works in 8 bits a color, so a 10-bit video loses the other two
@@ -157,7 +160,7 @@ mpv, FFmpeg and yt-dlp are inside the other two.
 - **Discs** (desktop): DVDs and Blu-rays, from a drive, an image (.iso) or a
   folder. See [Discs](#discs).
 - **Zoom**, deep into any video, and move about in it.
-- **3D and VR** on a flat screen (the button with the headset): shows one
+- **3D & VR** on a flat screen (the button with the headset): shows one
   eye's picture as one would see it in a headset, and lets you look around in
   it. For VR 180° and 360°, fisheye lenses (180° to 220°), cube maps (3×2, and
   YouTube's EAC) and flat 3D films; the eyes side by side, one above the
@@ -173,9 +176,11 @@ mpv, FFmpeg and yt-dlp are inside the other two.
 - **ReplayGain**, by track or album, for files that have its tags (mostly
   music, few videos). It is off until you choose it in Settings.
 - **Speed** of picture and sound, and the **pitch** of the sound by semitones.
-- **A/B repeat**: the button sets A, then B, then ends it. It goes round
-  without a pause, however long the clip. (Online videos, and files without an
-  index, as .ts, .mts, .mpg and raw streams, still take a moment at each turn.)
+- **Repeat**, one button for both kinds: the whole video over and over, or a
+  part of it. Right-click it, or hold it down, to choose which. For a part it
+  sets A, then B, then ends it. That goes round without a pause, however long
+  the clip. (Online videos, and files without an index, as .ts, .mts, .mpg and
+  raw streams, still take a moment at each turn.)
 - **The timeline** runs along the top edge of the controls, from side to side:
   click or drag anywhere on it.
 - **Frame by frame**, forwards and backwards.
@@ -225,7 +230,7 @@ shortcuts*. Most are mpv's.
 | Ctrl, Shift or Alt with the wheel, + − | zoom in, out (inside a VR video the wheel alone does) |
 | dragging the picture | moves the window; zoomed in, the picture; looks around in VR |
 | 0 | all of the picture again, or straight ahead |
-| 3 | 3D and VR |
+| 3 | 3D & VR |
 | Shift+S | save a picture of the video, in Pictures/Viddy |
 
 | Sound and subtitles | |
@@ -249,7 +254,7 @@ shortcuts*. Most are mpv's.
 | Ctrl+E | export |
 | F, F11, double-click | fullscreen |
 | Shift+T | keep the window on top (on native Wayland only the desktop's own window menu can) |
-| A | speed and pitch, repeat |
+| A | speed & pitch |
 | Ctrl with + − 0 | larger, smaller, usual text and controls |
 | Ctrl+, | settings (again to close) |
 | Q | quit |
@@ -274,7 +279,7 @@ play or pause; swipe from the sides for the browser and the settings.
 Leave Viddy while a video plays, and it goes on in a small window
 (picture-in-picture); close that, and it pauses.
 The button with three dots has the information about the video, saving a
-picture, exporting, filling the screen, hiding the subtitles, and the chapters.
+picture, exporting, hiding the subtitles, and the chapters.
 With a mouse, its pointer goes from a playing video once it has rested a second.
 
 ## Online videos
@@ -346,17 +351,6 @@ processor if the chip gets it wrong or is slower. Around
 things that move quickly the edges may waver a little, more than with RIFE. If it
 stutters, choose a smaller *Largest picture*.
 
-NNEDI3 is a small network long used for upscaling and deinterlacing; here it
-upscales (deinterlacing is still FFmpeg's bwdif). It doubles the brightness of
-the picture, one way and then the other, keeping every line the video has, and
-is lighter than ArtCNN and truer to the video, without its sharpening. *NNEDI3
-HQ* has four times the neurons (128 for 32) and costs several times as much,
-for little gain on most videos. Both run on phones, where FSR 1 is lighter
-still. The shaders are from
-[mpv-prescalers](https://github.com/bjin/mpv-prescalers), under the
-[LGPL 3](licenses/LGPL-3.0.txt). Where a video is shown at exactly twice its
-size, mpv moves it by half a pixel of the screen to keep it crisp.
-
 Real-ESRGAN needs such a card too, and works it harder than anything else here.
 It does not only enlarge the video but redraws it, twice the size, and cleans up
 what compression left. *Film* is for what was filmed, *Drawn* for anime and
@@ -366,7 +360,7 @@ Real-ESRGAN is first turned on, and takes the largest size it keeps up with; if
 even the smallest useful one is too much, Viddy says so below the choices. What
 stands still in the video is not drawn again, which helps drawn video most. Each
 picture is drawn by itself, so fine detail may shimmer, and skin or grain may
-come out smoother than it was. The other upscalers are much lighter.
+come out smoother than it was.
 
 - **RelayVSR** and others that make video anew with a large model need 14 GB of
   graphics memory and more, and are not quick enough to play with on usual cards.
@@ -375,8 +369,7 @@ come out smoother than it was. The other upscalers are much lighter.
 - **AMD Fluid Motion Frames 2.1** is part of AMD's Windows driver and works on
   games there; it can't be called from a video player.
 - **AMD FSR 4** (and FSR 2 and 3) needs each picture's motion vectors and depth
-  from a game's engine, which a video does not have. FSR 1 works from the
-  picture alone, so that is the one included.
+  from a game's engine, which a video does not have.
 
 ## Network shares
 
@@ -422,8 +415,7 @@ The desktop and Android versions do the same, except:
 | Upscaling in exports | yes | no | the FFmpeg there can't use the graphics chip for it |
 | Shaders (CRT, LCD, VHS, mpv shaders) in exports | with Vulkan | no | they are shaders, which only the graphics chip can run in an export |
 | RetroArch presets in exports | no | no | FFmpeg, which exports, can't run them |
-| Real-ESRGAN | playing and exporting | no | far too much work for phones |
-| ArtCNN | yes | no | it is made of compute shaders, which can't draw pictures in the OpenGL ES of phones, which leaves them FSR 1 and NNEDI3 |
+| AI Upscaling (Real-ESRGAN) | playing and exporting | listed, but can't be chosen | far too much work for phones |
 | Saved pictures | the video's own size, or larger if shown so | the size on the screen | mpv's package for Android can't write pictures, so the screen's is copied |
 | Filling the screen | in steps | on or off; two fingers do what is between | |
 | Dragging the video, the wheel on sliders | moves the window; moves the slider | – | no windows and no wheel there; a tap shows the controls |

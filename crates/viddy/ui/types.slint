@@ -102,3 +102,12 @@ export struct ShaderChoice {
     order: int,
     enabled: bool,
 }
+
+// One of the kinds the shaders and the upscaling are sorted into.
+export struct ShaderGroup {
+    label: string,
+    // Something in it is at work.
+    on: bool,
+    // What is chosen in it, "" for nothing.
+    detail: string,
+}
