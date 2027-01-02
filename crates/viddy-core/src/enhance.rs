@@ -237,16 +237,19 @@ pub enum Look {
     Crt,
     Lcd,
     Vhs,
+    /// One of RetroArch's presets, from a folder of yours.
+    RetroArch,
 }
 
 impl Look {
-    pub const ALL: [Look; 4] = [Look::Off, Look::Crt, Look::Lcd, Look::Vhs];
+    pub const ALL: [Look; 5] = [Look::Off, Look::Crt, Look::Lcd, Look::Vhs, Look::RetroArch];
     pub fn label(self) -> &'static str {
         match self {
             Look::Off => "None",
             Look::Crt => "CRT",
             Look::Lcd => "LCD grid",
             Look::Vhs => "VHS",
+            Look::RetroArch => "RetroArch",
         }
     }
     pub fn detail(self) -> &'static str {
@@ -255,11 +258,12 @@ impl Look {
             Look::Crt => "A picture tube: scanlines and stripes of colour.",
             Look::Lcd => "A handheld's screen: square pixels with gaps between.",
             Look::Vhs => "A worn video tape: smeared colour, noise, bad tracking.",
+            Look::RetroArch => "One of RetroArch's shader presets, from your folder of them.",
         }
     }
     /// It draws the picture in lines, and how many is a choice.
     pub fn lined(self) -> bool {
-        matches!(self, Look::Crt | Look::Lcd)
+        matches!(self, Look::Crt | Look::Lcd | Look::RetroArch)
     }
 }
 
@@ -528,7 +532,7 @@ pub const REPAIR: u8 = 2;
 pub const SHAPE: u8 = 3;
 pub const HDR: u8 = 4;
 pub const SOUND: u8 = 5;
-pub const TABS: [&str; 6] = ["Picture", "Looks", "Repair", "Shape", "HDR", "Sound"];
+pub const TABS: [&str; 6] = ["Picture", "Shaders", "Repair", "Shape", "HDR", "Sound"];
 
 /// The equalizer's bands, in Hz.
 pub const EQ_BANDS: [u32; 10] = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
@@ -1016,7 +1020,8 @@ impl Enhancements {
 
     fn look_shader(&self) -> Option<Shader> {
         let code = match self.look {
-            Look::Off => return None,
+            // (Its presets are run by the player, not by mpv.)
+            Look::Off | Look::RetroArch => return None,
             Look::Crt => include_str!("../shaders/crt.glsl"),
             Look::Lcd => include_str!("../shaders/lcd.glsl"),
             Look::Vhs => include_str!("../shaders/vhs.glsl"),
@@ -2080,9 +2085,10 @@ mod tests {
         for look in Look::ALL {
             e.look = look;
             let p = e.playback(&HD, FULL);
-            assert_eq!(p.shaders.len(), 2 + (look != Look::Off) as usize);
+            let own = !matches!(look, Look::Off | Look::RetroArch);
+            assert_eq!(p.shaders.len(), 2 + own as usize);
             let last = p.shaders.last().unwrap();
-            assert_eq!(look != Look::Off, last.name.starts_with("look-"));
+            assert_eq!(own, last.name.starts_with("look-"));
             // Nothing is left to be filled in.
             assert!(!last.code.contains("LINES)") && !last.code.contains("#if CURVED"));
         }

@@ -90,15 +90,28 @@ mpv, FFmpeg and yt-dlp are inside the other two.
 - **Effects**, in tabs:
   - *Picture*: brightness, contrast, saturation, vibrance, color temperature,
     gamma, sharpening and random noise.
-  - *Looks*: the picture as on a screen of the past: a CRT (scanlines, colour
+  - *Shaders*: the picture as on a screen of the past: a CRT (scanlines, colour
     stripes, a curved glass if you like), a handheld's LCD grid, or a worn VHS
     tape. CRT and LCD draw it in 240, 360, 480 or 576 lines. One at a time, and
     over the picture only: subtitles and controls stay sharp.
+    The fourth look is **RetroArch**: its shader presets (`.slangp`), run by
+    [librashader](https://github.com/SnowflakePowered/librashader) from a folder
+    of yours; none come with Viddy. Choose RetroArch's `shaders_slang` folder,
+    or a copy of [slang-shaders](https://github.com/libretro/slang-shaders),
+    there or in Settings, then go through its folders or search them. One preset
+    at a time, over the picture in 240, 360, 480 or 576 lines. Unlike the other
+    looks it takes the subtitles with it, as they are drawn into the picture.
+    A large preset (Mega Bezel) takes many seconds to load, and heavy ones
+    stutter on a weak graphics chip. Not all can be run: most that expect an
+    HDR screen can't, nor the older `.glslp` and `.glsl` ones. On a phone, copy
+    the folder to its storage; while a preset is on, Viddy draws the video
+    itself with OpenGL ES, and Dolby Vision that it can't convert is shown
+    without the preset.
     Below them are **your own shaders**, from a folder chosen there or in
     Settings (and up to three folders deep in it): files made for mpv (`.glsl`
     or `.hook`, with `//!HOOK` lines), such as Anime4K's. Several can be on, and
     run in the order you turn them on. RetroArch's and ReShade's are of other
-    kinds and are not listed. One that can't be compiled turns them all off, and
+    kinds and are not listed here. One that can't be compiled turns them all off, and
     Viddy says so; a heavy one makes playback stutter. On phones those that
     need compute shaders can't be turned on.
   - *Repair*: removal of noise (hqdn3d), of the blocks of heavy compression
@@ -396,7 +409,8 @@ The desktop and Android versions do the same, except:
 | --- | --- | --- | --- |
 | RIFE | playing and exporting | no | the model is too slow for phones so far |
 | Upscaling in exports | yes | no | the FFmpeg there can't use the graphics chip for it |
-| Looks (CRT, LCD, VHS) and your shaders in exports | with Vulkan | no | they are shaders, which only the graphics chip can run in an export |
+| Shaders (CRT, LCD, VHS, your own) in exports | with Vulkan | no | they are shaders, which only the graphics chip can run in an export |
+| RetroArch presets in exports | no | no | FFmpeg, which exports, can't run them |
 | Real-ESRGAN | playing and exporting | no | far too much work for phones |
 | ArtCNN | yes | no | it is made of compute shaders, which can't draw pictures in the OpenGL ES of phones, which leaves them FSR 1 and NNEDI3 |
 | Saved pictures | the video's own size, or larger if shown so | the size on the screen | mpv's package for Android can't write pictures, so the screen's is copied |

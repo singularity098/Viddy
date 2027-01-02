@@ -17,6 +17,7 @@ pub mod fuzzing;
 pub mod lang;
 pub mod online;
 pub mod own_shaders;
+pub mod presets;
 pub mod probe;
 pub mod process;
 pub mod settings;

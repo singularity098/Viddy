@@ -15,7 +15,7 @@ import { Theme, ThemeLook } from "theme.slint";
 import { IconButton, MenuItem, Tips } from "widgets.slint";
 import { Icon, Icons, IconArt } from "icons.slint";
 import { TooltipLayer } from "tooltip.slint";
-import { FileItem, Crumb, VideoDir, Suggestion, Effect, Choice, JobRow, ShaderChoice, InfoSection, InfoRow } from "types.slint";
+import { FileItem, Crumb, VideoDir, Suggestion, Effect, Choice, JobRow, ShaderChoice, PresetRow, PresetRow, InfoSection, InfoRow } from "types.slint";
 import { Browser, BrowserPanel } from "browser.slint";
 import { Now, Discs, Subs, Enhance, Look, Panels, Jobs, VideoArea, BottomBar, SubtitlesPanel, EnhancePanel, MotionPanel, UpscalePanel, AdjustPanel, ThreeDPanel, DiscPanel, JobCards } from "player.slint";
 import { Prefs, SettingsPanel } from "settings.slint";
@@ -547,13 +547,14 @@ export component MainWindow inherits Window {
     // --------------------------------------------------- panels over the bar
     property <length> room: root.height - root.bottom-height - root.top-inset;
     if Panels.shown == 1: SubtitlesPanel { x: root.width - self.width - 12px; y: root.height - root.bottom-height - self.height - 10px; room: root.room; }
-    if Panels.shown == 2: EnhancePanel { x: root.width - self.width - 12px; y: root.height - root.bottom-height - self.height - 10px; room: root.room; tab <=> root.effects-tab; }
+    if Panels.shown == 2: EnhancePanel { x: root.width - self.width - 12px; y: root.height - root.bottom-height - self.height - 10px; room: root.room; tab <=> root.effects-tab; place <=> root.effects-place; }
     if Panels.shown == 6: MotionPanel { x: root.width - self.width - 12px; y: root.height - root.bottom-height - self.height - 10px; room: root.room; }
     if Panels.shown == 7: UpscalePanel { x: root.width - self.width - 12px; y: root.height - root.bottom-height - self.height - 10px; room: root.room; }
     if Panels.shown == 3: AdjustPanel { x: root.width - self.width - 12px; y: root.height - root.bottom-height - self.height - 10px; room: root.room; }
     if Panels.shown == 4: ThreeDPanel { x: root.width - self.width - 12px; y: root.height - root.bottom-height - self.height - 10px; room: root.room; }
     if Panels.shown == 5 && Discs.open: DiscPanel { x: root.width - self.width - 12px; y: root.height - root.bottom-height - self.height - 10px; room: root.room; }
     in-out property <int> effects-tab;
+    in-out property <length> effects-place;
     property <int> panel: Panels.shown;
     changed panel => { if self.panel > 0 { Panels.opened(); } }
 

@@ -123,6 +123,7 @@ api! {
     observe_property: fn(Handle, u64, *const c_char, c_int) -> c_int;
     wait_event: fn(Handle, f64) -> *mut Event;
     set_wakeup_callback: fn(Handle, Callback, *mut c_void);
+    wakeup: fn(Handle);
     request_log_messages: fn(Handle, *const c_char) -> c_int;
     error_string: fn(c_int) -> *const c_char;
     render_context_create: fn(*mut RenderCtx, Handle, *mut RenderParam) -> c_int;

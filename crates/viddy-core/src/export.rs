@@ -740,7 +740,8 @@ impl Plan {
                 std::fs::write(&f.0, e.enhancements.export_shader(&e.own_shaders))?;
                 plan.shader = Some(f);
             } else if e.enhancements.enabled
-                && (e.enhancements.look != Look::Off || e.enhancements.own > 0)
+                && (!matches!(e.enhancements.look, Look::Off | Look::RetroArch)
+                    || e.enhancements.own > 0)
             {
                 plan.note = Some(
                     "The looks and shaders were left out: they need FFmpeg with Vulkan, which isn't available here"

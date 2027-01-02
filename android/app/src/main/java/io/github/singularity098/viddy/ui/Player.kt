@@ -140,6 +140,7 @@ fun PlayerScreen(
     onTurn: () -> Unit,
     onSubtitleFile: () -> Unit,
     onChooseShaders: () -> Unit,
+    onChoosePresets: () -> Unit,
     onShare: (String) -> Unit,
     /** Told whether the controls show. */
     onControls: (Boolean) -> Unit,
@@ -149,6 +150,7 @@ fun PlayerScreen(
     val music = open && now?.hasVideo == false && !now.buffering
     val watching = open && !music
     var sheet by rememberSaveable { mutableStateOf<Sheet?>(null) }
+    val effects = rememberSaveable(saver = EffectsPlace.Saver) { EffectsPlace() }
     // The information over the video.
     var info by rememberSaveable { mutableStateOf(false) }
     var surface by remember { mutableStateOf<SurfaceView?>(null) }
@@ -305,7 +307,11 @@ fun PlayerScreen(
 
     if (!small) when (sheet) {
         Sheet.Subtitles -> SubtitlesSheet(store, now, onFile = onSubtitleFile, onClose = { sheet = null })
-        Sheet.Enhance -> EnhanceSheet(store, now, onChooseShaders = onChooseShaders, onClose = { sheet = null })
+        Sheet.Enhance -> EnhanceSheet(
+            store, now, effects,
+            onChooseShaders = onChooseShaders, onChoosePresets = onChoosePresets,
+            onClose = { sheet = null },
+        )
         Sheet.Motion -> MotionSheet(store, onClose = { sheet = null })
         Sheet.Upscale -> UpscaleSheet(store, onClose = { sheet = null })
         Sheet.ThreeD -> ThreeDSheet(store, onClose = { sheet = null })

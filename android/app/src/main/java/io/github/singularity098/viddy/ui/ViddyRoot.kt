@@ -245,6 +245,7 @@ fun ViddyRoot(store: Store, host: Host) {
                 onControls = { controls = it },
                 onSubtitleFile = { host.pickFile("subtitle") },
                 onChooseShaders = { host.pickFolder("shaders") },
+                onChoosePresets = { host.pickFolder("presets") },
                 onShare = host::share,
             )
 

@@ -1,5 +1,6 @@
 //! Drawing the video into OpenGL textures, for whoever shows them.
 
+use crate::retro::{self, Chain, Margins, Surfaces as Target};
 use crate::{mpv, Core};
 use anyhow::{ensure, Result};
 use glow::HasContext;
@@ -12,18 +13,20 @@ use std::sync::Arc;
 pub struct Renderer {
     core: Arc<Core>,
     ctx: mpv::RenderCtx,
-    gl: glow::Context,
+    gl: Arc<glow::Context>,
+    /// The preset in use.
+    retro: Option<Chain>,
+    /// One is asked for and not loaded yet: it is on the next draw, so that
+    /// what is said of it can be shown first.
+    loading: bool,
+    /// The frame at hand has not been through the preset.
+    new_frame: bool,
     /// Two, taken in turn: the one shown is not drawn over.
     targets: [Option<Target>; 2],
     next: usize,
     size: (u32, u32),
     _update: Box<Box<dyn Fn() + Send + Sync>>,
     _drm: Option<std::fs::File>,
-}
-
-struct Target {
-    texture: glow::Texture,
-    fbo: glow::Framebuffer,
 }
 
 extern "C" fn proc_address(ctx: *mut c_void, name: *const c_char) -> *mut c_void {
@@ -42,7 +45,7 @@ impl Renderer {
         get: &dyn Fn(&CStr) -> *const c_void,
         update: Box<dyn Fn() + Send + Sync>,
     ) -> Result<Renderer> {
-        let gl = unsafe { glow::Context::from_loader_function_cstr(|n| get(n)) };
+        let gl = Arc::new(unsafe { glow::Context::from_loader_function_cstr(|n| get(n)) });
         let v = gl.version();
         let name = unsafe { gl.get_parameter_string(glow::RENDERER) };
         let computes = !v.is_embedded && (v.major, v.minor) >= (4, 3);
@@ -108,7 +111,9 @@ impl Renderer {
             "the player can't draw with this OpenGL: {}",
             core.api.error(r)
         );
-        let update = Box::new(update);
+        let update: Arc<dyn Fn() + Send + Sync> = Arc::from(update);
+        core.set_redraw(Some(update.clone()));
+        let update = Box::new(Box::new(move || update()) as Box<dyn Fn() + Send + Sync>);
         unsafe {
             (core.api.render_context_set_update_callback)(
                 ctx,
@@ -120,6 +125,9 @@ impl Renderer {
             core,
             ctx,
             gl,
+            retro: None,
+            loading: false,
+            new_frame: false,
             targets: [None, None],
             next: 0,
             size: (0, 0),
@@ -128,9 +136,11 @@ impl Renderer {
         })
     }
 
-    /// Whether there is a new frame to draw.
+    /// Whether there is a new frame to draw, or another way to draw it.
     pub fn has_frame(&mut self) -> bool {
-        unsafe { (self.core.api.render_context_update)(self.ctx) & 1 != 0 }
+        let new = unsafe { (self.core.api.render_context_update)(self.ctx) & 1 != 0 };
+        self.new_frame |= new;
+        new | self.core.take_changed()
     }
 
     /// Draws the frame of this moment, letterboxed into `w`×`h`, and returns
@@ -143,6 +153,7 @@ impl Renderer {
         }
         unsafe {
             let saved = State::save(&self.gl);
+            self.follow_preset();
             let r = self.draw_inner(w, h);
             saved.restore(&self.gl);
             r
@@ -154,18 +165,87 @@ impl Renderer {
             if self.targets[self.next].is_none() {
                 self.targets[self.next] = Some(self.target(w, h)?);
             }
+            let fbo = self.targets[self.next].as_ref().unwrap().fbo;
+            let margins = self.core.margins();
+            self.draw_into(fbo, w, h, margins)?;
             let t = self.targets[self.next].as_ref().unwrap();
-            self.draw_into(t, w, h)?;
             let texture = t.texture.0.get();
             self.next = 1 - self.next;
             Ok(texture)
         }
     }
 
-    unsafe fn draw_into(&self, t: &Target, w: u32, h: u32) -> Result<()> {
+    /// The frame into `target`, `w`×`h`, through the preset if there is one.
+    unsafe fn draw_into(
+        &mut self,
+        target: glow::Framebuffer,
+        w: u32,
+        h: u32,
+        margins: Margins,
+    ) -> Result<()> {
+        let Some(lines) = self.core.wanted().map(|w| w.lines) else {
+            return unsafe { self.draw_mpv(target, w, h) };
+        };
+        let Some(mut chain) = self.retro.take() else {
+            return unsafe { self.draw_mpv(target, w, h) };
+        };
+        let (sw, sh) = retro::small((w, h), margins, lines);
+        let r = unsafe {
+            self.core.set_sizes((w, h), (sw, sh));
+            chain.whole(&self.gl, sw, sh).and_then(|whole| {
+                self.draw_mpv(whole, sw, sh)?;
+                let new = std::mem::take(&mut self.new_frame);
+                chain.draw(&self.gl, target, (w, h), margins, new)
+            })
+        };
+        self.retro = Some(chain);
+        if let Err(e) = r {
+            self.drop_preset();
+            self.core.preset_failed(format!("{e:#}"));
+            return unsafe { self.draw_mpv(target, w, h) };
+        }
+        Ok(())
+    }
+
+    /// Loads or drops the preset as is asked.
+    unsafe fn follow_preset(&mut self) {
+        let wanted = self.core.wanted();
+        let have = self.retro.as_ref().map(|c| &c.wanted);
+        if have == wanted.as_ref().map(|w| &w.preset) {
+            self.loading = false;
+            return;
+        }
+        self.drop_preset();
+        let Some(wanted) = wanted else {
+            self.loading = false;
+            return;
+        };
+        if !std::mem::replace(&mut self.loading, true) {
+            self.core.changed();
+            return;
+        }
+        self.loading = false;
+        match Chain::load(&self.gl, &wanted.preset) {
+            Ok(chain) => {
+                self.retro = Some(chain);
+                self.core.preset_loaded();
+            }
+            Err(e) => self.core.preset_failed(format!("{e:#}")),
+        }
+    }
+
+    fn drop_preset(&mut self) {
+        if let Some(chain) = self.retro.take() {
+            unsafe { chain.free(&self.gl) }
+        }
+        self.core.set_sizes((0, 0), (0, 0));
+    }
+
+    /// mpv's own drawing into `target`, with its first row at the top.
+    unsafe fn draw_mpv(&self, target: glow::Framebuffer, w: u32, h: u32) -> Result<()> {
         unsafe {
             let mut fbo = mpv::GlFbo {
-                fbo: t.fbo.0.get() as c_int,
+                fbo: target.0.get() as c_int,
                 w: w as c_int,
                 h: h as c_int,
                 internal_format: glow::RGBA8 as c_int,
@@ -228,27 +308,46 @@ impl Renderer {
         }
     }
 
+    /// The frame drawn last, `w`×`h` large, four bytes a pixel, the top line
+    /// first.
+    #[cfg(unix)]
+    pub(crate) fn last(&mut self, w: u32, h: u32) -> Result<Vec<u8>> {
+        let t = self.targets[1 - self.next].as_ref();
+        let fbo = anyhow::Context::context(t, "nothing is drawn yet")?.fbo;
+        unsafe {
+            let saved = State::save(&self.gl);
+            let pixels = self.pixels(fbo, w, h);
+            saved.restore(&self.gl);
+            Ok(pixels)
+        }
+    }
+
+    unsafe fn pixels(&self, fbo: glow::Framebuffer, w: u32, h: u32) -> Vec<u8> {
+        let gl = &self.gl;
+        let mut pixels = vec![0; w as usize * h as usize * 4];
+        gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
+        gl.bind_buffer(glow::PIXEL_PACK_BUFFER, None);
+        gl.pixel_store_i32(glow::PACK_ALIGNMENT, 4);
+        gl.read_pixels(
+            0,
+            0,
+            w as i32,
+            h as i32,
+            glow::RGBA,
+            glow::UNSIGNED_BYTE,
+            glow::PixelPackData::Slice(Some(&mut pixels)),
+        );
+        pixels
+    }
+
     unsafe fn picture_inner(&mut self, w: u32, h: u32) -> Result<Vec<u8>> {
         let t = self.target(w, h)?;
-        let r = self.draw_into(&t, w, h).map(|_| {
-            let gl = &self.gl;
-            let mut pixels = vec![0; w as usize * h as usize * 4];
-            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(t.fbo));
-            gl.bind_buffer(glow::PIXEL_PACK_BUFFER, None);
-            gl.pixel_store_i32(glow::PACK_ALIGNMENT, 4);
-            gl.read_pixels(
-                0,
-                0,
-                w as i32,
-                h as i32,
-                glow::RGBA,
-                glow::UNSIGNED_BYTE,
-                glow::PixelPackData::Slice(Some(&mut pixels)),
-            );
-            pixels
-        });
-        self.gl.delete_framebuffer(t.fbo);
-        self.gl.delete_texture(t.texture);
+        // (It has no bars: it is of the video's own shape.)
+        self.follow_preset();
+        let r = self
+            .draw_into(t.fbo, w, h, [0.0; 4])
+            .map(|_| self.pixels(t.fbo, w, h));
+        t.free(&self.gl);
         r
     }
 
@@ -257,50 +356,42 @@ impl Renderer {
         unsafe { (self.core.api.render_context_report_swap)(self.ctx) }
     }
 
-    unsafe fn target(&self, w: u32, h: u32) -> Result<Target> {
-        let gl = &self.gl;
-        let e = |e: String| anyhow::anyhow!(e);
-        let texture = gl.create_texture().map_err(e)?;
-        gl.bind_texture(glow::TEXTURE_2D, Some(texture));
-        gl.tex_image_2d(
-            glow::TEXTURE_2D,
-            0,
-            glow::RGBA8 as i32,
-            w as i32,
-            h as i32,
-            0,
-            glow::RGBA,
-            glow::UNSIGNED_BYTE,
-            glow::PixelUnpackData::Slice(None),
-        );
-        for (k, v) in [
-            (glow::TEXTURE_MIN_FILTER, glow::LINEAR),
-            (glow::TEXTURE_MAG_FILTER, glow::LINEAR),
-            (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
-            (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE),
-        ] {
-            gl.tex_parameter_i32(glow::TEXTURE_2D, k, v as i32);
+    /// Puts what was drawn last, `w`×`h`, on the context's own surface.
+    #[cfg(unix)]
+    pub(crate) fn present(&mut self, w: u32, h: u32) {
+        let Some(t) = &self.targets[1 - self.next] else {
+            return;
+        };
+        unsafe {
+            let gl = &self.gl;
+            gl.disable(glow::SCISSOR_TEST);
+            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(t.fbo));
+            gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, None);
+            let (w, h) = (w as i32, h as i32);
+            // (A surface's first row is its bottom one.)
+            gl.blit_framebuffer(
+                0,
+                0,
+                w,
+                h,
+                0,
+                h,
+                w,
+                0,
+                glow::COLOR_BUFFER_BIT,
+                glow::NEAREST,
+            );
         }
-        gl.bind_texture(glow::TEXTURE_2D, None);
-        let fbo = gl.create_framebuffer().map_err(e)?;
-        gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
-        gl.framebuffer_texture_2d(
-            glow::FRAMEBUFFER,
-            glow::COLOR_ATTACHMENT0,
-            glow::TEXTURE_2D,
-            Some(texture),
-            0,
-        );
-        Ok(Target { texture, fbo })
+    }
+
+    unsafe fn target(&self, w: u32, h: u32) -> Result<Target> {
+        unsafe { Target::new(&self.gl, w, h) }
     }
 
     fn free_targets(&mut self) {
         for t in &mut self.targets {
             if let Some(t) = t.take() {
-                unsafe {
-                    self.gl.delete_framebuffer(t.fbo);
-                    self.gl.delete_texture(t.texture);
-                }
+                unsafe { t.free(&self.gl) }
             }
         }
     }
@@ -323,6 +414,18 @@ const PIXEL_STORE: [u32; 5] = [
     glow::PACK_ALIGNMENT,
 ];
 
+const DESKTOP: [u32; 2] = [glow::FRAMEBUFFER_SRGB, glow::PRIMITIVE_RESTART];
+
+unsafe fn set(gl: &glow::Context, switch: u32, on: bool) {
+    unsafe {
+        if on {
+            gl.enable(switch);
+        } else {
+            gl.disable(switch);
+        }
+    }
+}
+
 /// What mpv changes of the context's state. Whoever draws the window (Skia)
 /// remembers what it set and takes it to be so still: all of it is put back.
 struct State {
@@ -340,6 +443,9 @@ struct State {
     color_mask: [bool; 4],
     pixel_store: [i32; 5],
     active: i32,
+    uniform_buffer: i32,
+    /// Desktop OpenGL's switches, which the presets set.
+    desktop: Option<[bool; 2]>,
     /// Each unit's texture and sampler.
     units: Vec<(i32, i32)>,
 }
@@ -382,6 +488,8 @@ impl State {
                 color_mask: gl.get_parameter_bool_array(glow::COLOR_WRITEMASK),
                 pixel_store: PIXEL_STORE.map(get),
                 active,
+                uniform_buffer: get(glow::UNIFORM_BUFFER_BINDING),
+                desktop: (!gl.version().is_embedded).then(|| DESKTOP.map(|s| gl.is_enabled(s))),
                 units,
             }
         }
@@ -397,6 +505,15 @@ impl State {
                 gl.bind_sampler(u as u32, id(*sampler).map(glow::NativeSampler));
             }
             gl.active_texture(self.active as u32);
+            gl.bind_buffer(
+                glow::UNIFORM_BUFFER,
+                id(self.uniform_buffer).map(glow::NativeBuffer),
+            );
+            for (s, on) in DESKTOP.into_iter().zip(self.desktop.unwrap_or_default()) {
+                if self.desktop.is_some() {
+                    set(gl, s, on);
+                }
+            }
             gl.use_program(id(self.program).map(glow::NativeProgram));
             gl.bind_vertex_array(id(self.vertex_array).map(glow::NativeVertexArray));
             for (target, b) in [
@@ -417,11 +534,7 @@ impl State {
             let [x, y, w, h] = self.scissor;
             gl.scissor(x, y, w, h);
             for (s, on) in SWITCHES.into_iter().zip(self.switches) {
-                if on {
-                    gl.enable(s);
-                } else {
-                    gl.disable(s);
-                }
+                set(gl, s, on);
             }
             let [src, dst, src_a, dst_a, eq, eq_a] = self.blend.map(|v| v as u32);
             gl.blend_func_separate(src, dst, src_a, dst_a);
@@ -445,6 +558,8 @@ impl Drop for Renderer {
                 std::ptr::null_mut(),
             );
             (self.core.api.render_context_free)(self.ctx);
+            self.core.set_redraw(None);
+            self.drop_preset();
             saved.restore(&self.gl);
         }
         self.free_targets();

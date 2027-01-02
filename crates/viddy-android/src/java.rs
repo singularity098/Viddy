@@ -57,7 +57,23 @@ pub(crate) fn find_motion_filter() -> bool {
     }
 }
 
-/// A global reference to a Surface, which mpv draws on; to be let go with
+/// A Surface that is held: mpv takes the Java object, Viddy's own drawing the
+/// window it is.
+struct Held {
+    surface: GlobalRef,
+    window: *mut c_void,
+}
+
+#[link(name = "android")]
+extern "C" {
+    fn ANativeWindow_fromSurface(
+        env: *mut jni::sys::JNIEnv,
+        surface: jni::sys::jobject,
+    ) -> *mut c_void;
+    fn ANativeWindow_release(window: *mut c_void);
+}
+
+/// A hold on a Surface, which the video is drawn on; to be let go with
 /// `release`.
 #[no_mangle]
 pub extern "system" fn Java_io_github_singularity098_viddy_Native_hold(
@@ -65,23 +81,29 @@ pub extern "system" fn Java_io_github_singularity098_viddy_Native_hold(
     _this: JObject,
     surface: JObject,
 ) -> jlong {
+    // SAFETY: both are this call's.
+    let window = unsafe { ANativeWindow_fromSurface(env.get_raw(), surface.as_raw()) };
     match env.new_global_ref(surface) {
-        Ok(g) => Box::into_raw(Box::new(g)) as jlong,
+        Ok(surface) => Box::into_raw(Box::new(Held { surface, window })) as jlong,
         Err(e) => {
             log::error!("the surface can't be held: {e}");
+            if !window.is_null() {
+                // SAFETY: taken above, and not used.
+                unsafe { ANativeWindow_release(window) };
+            }
             0
         }
     }
 }
 
-/// The reference itself, as mpv wants it.
-pub(crate) fn raw(held: i64) -> i64 {
+/// The reference itself, as mpv wants it, and the window.
+pub(crate) fn raw(held: i64) -> (i64, *mut c_void) {
     if held == 0 {
-        return 0;
+        return (0, std::ptr::null_mut());
     }
     // SAFETY: made by `hold`, and not released yet.
-    let g = unsafe { &*(held as *const GlobalRef) };
-    g.as_obj().as_raw() as i64
+    let h = unsafe { &*(held as *const Held) };
+    (h.surface.as_obj().as_raw() as i64, h.window)
 }
 
 #[no_mangle]
@@ -92,6 +114,10 @@ pub extern "system" fn Java_io_github_singularity098_viddy_Native_release(
 ) {
     if held != 0 {
         // SAFETY: made by `hold`; Kotlin releases each one once.
-        drop(unsafe { Box::from_raw(held as *mut GlobalRef) });
+        let h = unsafe { Box::from_raw(held as *mut Held) };
+        if !h.window.is_null() {
+            // SAFETY: taken by `hold`.
+            unsafe { ANativeWindow_release(h.window) };
+        }
     }
 }

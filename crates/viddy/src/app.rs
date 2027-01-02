@@ -31,7 +31,7 @@ use crate::pills::Pills;
 use crate::window::{self, WinPhase};
 use crate::{
     About, Address, Browser, Choice, Discs, Effect, Enhance, Export, Info, InfoRow, InfoSection,
-    JobRow, Jobs, Look, MainWindow, Now, Panels, Prefs, ShaderChoice, Subs, Theme,
+    JobRow, Jobs, Look, MainWindow, Now, Panels, Prefs, PresetRow, ShaderChoice, Subs, Theme,
 };
 
 #[derive(Default)]
@@ -412,6 +412,22 @@ impl App {
             a.session.rescan_shaders();
             a.sync_enhance()
         });
+        on!(app, e, on_pick_preset, |a, i: i32| {
+            if let Some(say) = a.session.pick_preset(i.max(0) as usize) {
+                a.toast(say, false);
+            }
+            a.sync_enhance();
+            a.sync_now()
+        });
+        on!(app, e, on_presets_up, |a| {
+            a.session.presets_up();
+            a.sync_enhance()
+        });
+        on!(app, e, on_search_presets, |a, words: SharedString| {
+            a.session.search_presets(&words);
+            a.sync_enhance()
+        });
+        on!(app, e, on_choose_preset_folder, |a| a.pick("presets"));
         on!(app, e, on_pick_upscaler, |a, i: i32| {
             a.session.pick_upscaler(i.max(0) as usize);
             a.sync_enhance();
@@ -627,6 +643,11 @@ impl App {
         });
         on!(app, p, on_clear_shader_folder, |a| {
             a.session.set_shader_folder(None);
+            a.sync_enhance();
+            a.sync_prefs()
+        });
+        on!(app, p, on_clear_preset_folder, |a| {
+            a.session.set_preset_folder(None);
             a.sync_enhance();
             a.sync_prefs()
         });
@@ -1176,6 +1197,10 @@ impl App {
                 let s = &self.session.settings;
                 s.save_dir(&s.shader_folder)
             }
+            "presets" => {
+                let s = &self.session.settings;
+                s.save_dir(&s.preset_folder)
+            }
             _ => self.files.dir.clone(),
         };
         std::thread::spawn(move || {
@@ -1224,6 +1249,11 @@ impl App {
             "exports" => {
                 self.session.set_export_dir(Some(p));
                 self.sync_prefs();
+            }
+            "presets" => {
+                self.session.set_preset_folder(Some(p));
+                self.sync_prefs();
+                self.sync_enhance();
             }
             "shaders" => {
                 self.session.set_shader_folder(Some(p));
@@ -1301,6 +1331,11 @@ impl App {
             .shader_folder
             .as_deref()
             .map_or_else(|| "For your own shaders, made for mpv".into(), tilde)));
+        p.set_preset_folder_set(s.preset_folder.is_some());
+        p.set_preset_folder(ss(s
+            .preset_folder
+            .as_deref()
+            .map_or_else(|| "RetroArch's slang shaders, not included".into(), tilde)));
         p.set_exports_set(s.export_dir.is_some());
         p.set_export_dir(ss(match &s.export_dir {
             Some(d) if smb::is_remote(d) || d.is_dir() => tilde(d),
@@ -1775,6 +1810,22 @@ impl App {
         g.set_shaders(ModelRc::new(VecModel::from(shaders)));
         g.set_shader_note(ss(self.session.shader_note()));
         g.set_shader_folder_set(self.session.settings.shader_folder.is_some());
+        g.set_preset_look(e.look == enhance::Look::RetroArch);
+        let presets: Vec<PresetRow> = self
+            .session
+            .preset_rows()
+            .into_iter()
+            .map(|(r, on)| PresetRow {
+                name: ss(r.name),
+                folder: r.folder,
+                on,
+            })
+            .collect();
+        g.set_presets(ModelRc::new(VecModel::from(presets)));
+        g.set_preset_note(ss(self.session.preset_note()));
+        g.set_presets_at(ss(self.session.presets_at().trim_end_matches('/')));
+        g.set_presets_search(ss(self.session.presets_search()));
+        g.set_preset_folder_set(self.session.settings.preset_folder.is_some());
         g.set_upscaler(family as i32);
         g.set_upscaler_version(version as i32);
         g.set_upscaler_sized(e.upscaler.filters());

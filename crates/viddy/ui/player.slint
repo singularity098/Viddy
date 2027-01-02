@@ -2,10 +2,10 @@
 // transport, volume, and the timeline along its top edge) and the panels
 // that pop up from it (subtitles and sound, enhancements, adjustments).
 import { Theme } from "theme.slint";
-import { BigButton, Chip, Dropdown, IconButton, PlayButton, Scrubber, Toggle, Stepper, Tip, SectionTitle, MenuItem } from "widgets.slint";
+import { BigButton, Chip, Dropdown, IconButton, PlayButton, Scrubber, Toggle, Stepper, Tip, SectionTitle, MenuItem, TextField } from "widgets.slint";
 import { Icon, Icons, Spinner } from "icons.slint";
 import { ScrollView } from "scrollview.slint";
-import { Effect, Choice, JobRow, ShaderChoice } from "types.slint";
+import { Effect, Choice, JobRow, ShaderChoice, PresetRow } from "types.slint";
 
 export global Now {
     // The video's picture, drawn by the player (from Rust).
@@ -136,6 +136,17 @@ export global Enhance {
     callback toggle-shader(int);
     callback rescan-shaders;
     callback choose-shader-folder;
+    // RetroArch's presets, while that look is picked.
+    in property <bool> preset-look;
+    in property <[PresetRow]> presets;
+    in property <string> preset-note;
+    in property <string> presets-at;
+    in-out property <string> presets-search;
+    in property <bool> preset-folder-set;
+    callback pick-preset(int);
+    callback presets-up;
+    callback search-presets(string);
+    callback choose-preset-folder;
 
     in property <[Choice]> upscalers;
     in property <int> upscaler;
@@ -254,6 +265,28 @@ component Row inherits HorizontalLayout {
         }
     }
     @children
+}
+
+// A folder to open or a preset to turn on.
+component PresetItem inherits Rectangle {
+    in property <string> name;
+    in property <bool> folder;
+    in property <bool> on;
+    callback clicked;
+    height: max(34px, words.preferred-height + 10px);
+    border-radius: 8px;
+    background: root.on ? #ffffff14 : touch.has-hover ? #ffffff0a : transparent;
+    words := HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 8px;
+        Text { text: root.name; color: Theme.text; font-size: Theme.font-small + 1px; vertical-alignment: center; horizontal-stretch: 1; wrap: word-wrap; }
+        if root.folder || root.on: Text { text: root.folder ? "›" : "✓"; color: Theme.text-dim; font-size: 18px; vertical-alignment: center; }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
 }
 
 // A panel over the bar, at its right. It stays while the video is watched,
@@ -761,6 +794,11 @@ component Sliders inherits VerticalLayout {
 
 export component EnhancePanel inherits Panel {
     in-out property <int> tab;
+    // How far down it was scrolled, for when it is opened again.
+    in-out property <length> place;
+    property <length> at: scroll.content-y;
+    changed at => { root.place = self.at; }
+    init => { scroll.content-y = root.place; }
     width: 500px;
     heading: "Effects";
     // The same for every tab: what is taller scrolls.
@@ -774,7 +812,7 @@ export component EnhancePanel inherits Panel {
         spacing: 6px;
         padding-right: 10px;
         alignment: start;
-        for name[i] in ["Picture", "Looks", "Repair", "Shape", "HDR", "Sound"]: Chip {
+        for name[i] in ["Picture", "Shaders", "Repair", "Shape", "HDR", "Sound"]: Chip {
             height: 34px;
             text: name;
             selected: root.tab == i;
@@ -814,6 +852,33 @@ export component EnhancePanel inherits Panel {
                 if Enhance.look == 1: Row {
                     text: "Curved screen";
                     Toggle { y: (parent.height - self.height) / 2; checked: Enhance.curved; toggled(v) => { Enhance.set-curved(v); } }
+                }
+                if Enhance.preset-look: VerticalLayout {
+                    spacing: 4px;
+                    Rectangle { height: 6px; }
+                    SectionTitle { text: "PRESETS"; }
+                    if Enhance.preset-folder-set: TextField {
+                        icon: Icons.search-line;
+                        placeholder: "Search all of them";
+                        text <=> Enhance.presets-search;
+                        edited(t) => { Enhance.search-presets(t); }
+                        escape => { self.text = ""; Enhance.search-presets(""); }
+                    }
+                    if Enhance.presets-at != "" && Enhance.presets-search == "": PresetItem {
+                        name: "‹  " + Enhance.presets-at;
+                        clicked => { Enhance.presets-up(); }
+                    }
+                    for p[i] in Enhance.presets: PresetItem {
+                        name: p.name;
+                        folder: p.folder;
+                        on: p.on;
+                        clicked => { Enhance.pick-preset(i); }
+                    }
+                    if Enhance.preset-note != "": Status { text: Enhance.preset-note; }
+                    HorizontalLayout {
+                        alignment: start;
+                        BigButton { text: Enhance.preset-folder-set ? "Change folder…" : "Choose folder…"; icon-line: Icons.folder-line; clicked => { Enhance.choose-preset-folder(); } }
+                    }
                 }
                 Rectangle { height: 6px; }
                 SectionTitle { text: "YOUR SHADERS"; }

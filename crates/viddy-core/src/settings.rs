@@ -98,6 +98,8 @@ pub struct Settings {
     pub export_dir: Option<PathBuf>,
     /// Where your own shaders are.
     pub shader_folder: Option<PathBuf>,
+    /// Where RetroArch's shader presets are.
+    pub preset_folder: Option<PathBuf>,
 }
 
 impl Default for Settings {
@@ -144,6 +146,7 @@ impl Default for Settings {
             download_dir: None,
             export_dir: None,
             shader_folder: None,
+            preset_folder: None,
         }
     }
 }

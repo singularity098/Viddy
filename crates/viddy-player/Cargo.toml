@@ -17,7 +17,10 @@ log.workspace = true
 serde_json.workspace = true
 libloading = "0.8"
 libc = "0.2"
-glow = "0.16"
+khronos-egl = { version = "6", features = ["dynamic"] }
+glow = "0.17"
+# RetroArch's shader presets.
+librashader = { version = "0.12", default-features = false, features = ["runtime-gl", "presets"] }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 # Pictures of a video. (The version Slint brings already.)

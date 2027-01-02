@@ -143,6 +143,14 @@ pub struct OptionRow {
     pub versions: Vec<String>,
 }
 
+/// A folder or preset of RetroArch's.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct PresetChoice {
+    pub name: String,
+    pub folder: bool,
+    pub on: bool,
+}
+
 /// One of your own shaders.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct ShaderChoice {
@@ -175,6 +183,14 @@ pub struct EnhanceState {
     pub shaders: Vec<ShaderChoice>,
     pub shader_note: String,
     pub shader_folder_set: bool,
+    /// The RetroArch look is picked: its folders and presets are to be shown.
+    pub preset_look: bool,
+    pub presets: Vec<PresetChoice>,
+    pub preset_note: String,
+    /// The folder looked at, "" at the top.
+    pub presets_at: String,
+    pub presets_search: String,
+    pub preset_folder_set: bool,
     pub tone_curves: Vec<OptionRow>,
     pub tone_curve: u32,
     pub peak_detect: bool,
@@ -304,6 +320,8 @@ pub struct SettingsState {
     pub export_dir: Option<String>,
     /// Where your own shaders are, if chosen.
     pub shader_folder: Option<String>,
+    /// Where RetroArch's presets are, if chosen.
+    pub preset_folder: Option<String>,
     pub version: String,
     pub config_path: String,
 }
@@ -672,7 +690,11 @@ impl Engine {
     /// returns, the one before is no longer used.
     pub fn set_surface(&self, held: i64) {
         #[cfg(target_os = "android")]
-        self.with(|s| s.player.set_surface(java::raw(held), "gpu"));
+        self.with(|s| {
+            let (surface, window) = java::raw(held);
+            // SAFETY: the window is the held surface's, until Kotlin lets go.
+            unsafe { s.player.set_surface(surface, window) }
+        });
         #[cfg(not(target_os = "android"))]
         let _ = held;
     }
@@ -1250,6 +1272,28 @@ impl Engine {
         self.with(|s| s.set_shader_folder(dir.map(PathBuf::from)));
     }
 
+    /// None: no folder of RetroArch's presets.
+    pub fn set_preset_folder(&self, dir: Option<String>) {
+        self.with(|s| s.set_preset_folder(dir.map(PathBuf::from)));
+    }
+
+    /// Opens a folder, or turns a preset on or off.
+    pub fn pick_preset(&self, i: u32) {
+        let mut inner = lock(&self.inner);
+        if let Some(said) = inner.session.pick_preset(i as usize) {
+            inner.listener.toast(said.into(), false);
+        }
+        inner.push();
+    }
+
+    pub fn presets_up(&self) {
+        self.with(|s| s.presets_up());
+    }
+
+    pub fn search_presets(&self, words: String) {
+        self.with(|s| s.search_presets(&words));
+    }
+
     pub fn toggle_shader(&self, i: u32) {
         self.with(|s| s.toggle_shader(i as usize));
     }
@@ -1574,6 +1618,20 @@ impl Inner {
                 .collect(),
             shader_note: s.shader_note(),
             shader_folder_set: s.settings.shader_folder.is_some(),
+            preset_look: e.look == Look::RetroArch,
+            presets: s
+                .preset_rows()
+                .into_iter()
+                .map(|(r, on)| PresetChoice {
+                    name: r.name,
+                    folder: r.folder,
+                    on,
+                })
+                .collect(),
+            preset_note: s.preset_note(),
+            presets_at: s.presets_at().trim_end_matches('/').into(),
+            presets_search: s.presets_search().into(),
+            preset_folder_set: s.settings.preset_folder.is_some(),
             tone_curves: ToneCurve::ALL
                 .map(|c| OptionRow {
                     label: c.label().into(),
@@ -1723,6 +1781,10 @@ impl Inner {
                 .map(|d| d.to_string_lossy().into_owned()),
             shader_folder: s
                 .shader_folder
+                .as_ref()
+                .map(|d| d.to_string_lossy().into_owned()),
+            preset_folder: s
+                .preset_folder
                 .as_ref()
                 .map(|d| d.to_string_lossy().into_owned()),
             version: viddy_core::version_line(),

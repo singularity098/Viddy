@@ -28,6 +28,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -41,8 +42,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -161,14 +164,87 @@ fun Note(text: String, side: Dp = 20.dp) {
     )
 }
 
+// ------------------------------------------------------- RetroArch's presets
+
+/** Their folders, gone through or searched. */
+@Composable
+private fun Presets(store: Store, e: EnhanceState, onChoose: () -> Unit) {
+    SectionTitle("Presets")
+    if (e.presetFolderSet) {
+        // (Its own, so that typing does not wait for the engine.)
+        var words by rememberSaveable { mutableStateOf(e.presetsSearch) }
+        OutlinedTextField(
+            words,
+            { v ->
+                words = v
+                store.send { searchPresets(v) }
+            },
+            Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+            placeholder = { Text("Search all of them") },
+            singleLine = true,
+            trailingIcon = {
+                if (words.isNotEmpty()) TextButton(onClick = {
+                    words = ""
+                    store.send { searchPresets("") }
+                }) { Text("✕") }
+            },
+        )
+    }
+    if (e.presetsAt.isNotEmpty() && e.presetsSearch.isEmpty()) {
+        PresetLine("‹  ${e.presetsAt}", "", false) { store.send { presetsUp() } }
+    }
+    e.presets.forEachIndexed { i, p ->
+        PresetLine(p.name, if (p.folder) "›" else if (p.on) "✓" else "", p.on) { store.send { pickPreset(i.toUInt()) } }
+    }
+    if (e.presetNote.isNotEmpty()) Note(e.presetNote)
+    OutlinedButton(onClick = onChoose, Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) {
+        Text(if (e.presetFolderSet) "Change folder…" else "Choose folder…")
+    }
+}
+
+@Composable
+private fun PresetLine(name: String, mark: String, on: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .heightIn(min = 48.dp)
+            .semantics { if (on) stateDescription = "On" }
+            .padding(horizontal = 20.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(name, Modifier.weight(1f))
+        Text(mark, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
 // ------------------------------------------------------------ enhancements
+
+/** Which tab of the effects is open, and how far down: kept while they are away. */
+class EffectsPlace(tab: Int = 0, var at: Int = 0) {
+    var tab by mutableStateOf(tab)
+
+    companion object {
+        val Saver = listSaver<EffectsPlace, Int>(
+            save = { listOf(it.tab, it.at) },
+            restore = { EffectsPlace(it[0], it[1]) },
+        )
+    }
+}
 
 /** How the picture is made better: the models at the top, then the sliders. */
 @Composable
-fun EnhanceSheet(store: Store, now: NowState?, onChooseShaders: () -> Unit, onClose: () -> Unit) {
+fun EnhanceSheet(
+    store: Store,
+    now: NowState?,
+    place: EffectsPlace,
+    onChooseShaders: () -> Unit,
+    onChoosePresets: () -> Unit,
+    onClose: () -> Unit,
+) {
     val state by store.enhance.collectAsStateWithLifecycle()
     val e = state ?: return
-    var tab by rememberSaveable { mutableStateOf(0) }
+    val tab = place.tab
     LowSheet(onClose, fixed = true) {
         Title("Effects") {
             Switch(
@@ -180,10 +256,20 @@ fun EnhanceSheet(store: Store, now: NowState?, onChooseShaders: () -> Unit, onCl
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            EffectTabs.forEachIndexed { i, name -> FilterChip(tab == i, { tab = i }, { Text(name) }) }
+            EffectTabs.forEachIndexed { i, name ->
+                FilterChip(
+                    tab == i,
+                    {
+                        if (tab != i) place.at = 0
+                        place.tab = i
+                    },
+                    { Text(name) },
+                )
+            }
         }
-        // (Each tab starts at its own top.)
-        val scroll = remember(tab) { ScrollState(0) }
+        // (Each tab starts at its own top, but is found again where it was left.)
+        val scroll = remember(tab) { ScrollState(place.at) }
+        LaunchedEffect(scroll) { snapshotFlow { scroll.value }.collect { place.at = it } }
         Column(
             Modifier
                 .weight(1f)
@@ -219,6 +305,7 @@ fun EnhanceSheet(store: Store, now: NowState?, onChooseShaders: () -> Unit, onCl
                     if (e.look.toInt() == CRT) {
                         SwitchLine("Curved screen", "The glass of an old tube", e.curved) { v -> store.send { setCurved(v) } }
                     }
+                    if (e.presetLook) Presets(store, e, onChoosePresets)
                     SectionTitle("Your shaders")
                     // (The folder may have changed since.)
                     LaunchedEffect(Unit) { store.send { rescanShaders() } }
@@ -233,7 +320,7 @@ fun EnhanceSheet(store: Store, now: NowState?, onChooseShaders: () -> Unit, onCl
                     OutlinedButton(onClick = onChooseShaders, Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) {
                         Text(if (e.shaderFolderSet) "Change folder…" else "Choose folder…")
                     }
-                    Note("Looks and shaders are for watching: exports on the phone are made without them.")
+                    Note("Shaders are for watching: exports on the phone are made without them.")
                 }
                 REPAIR -> {
                     sliders()
@@ -451,7 +538,7 @@ fun UpscaleSheet(store: Store, onClose: () -> Unit) {
 
 private const val HARD_WORK = "This works the phone hard: it gets warm, and the battery empties faster."
 
-private val EffectTabs = listOf("Picture", "Looks", "Repair", "Shape", "HDR", "Sound")
+private val EffectTabs = listOf("Picture", "Shaders", "Repair", "Shape", "HDR", "Sound")
 private const val LOOKS = 1
 private const val REPAIR = 2
 private const val SHAPE = 3

@@ -11,10 +11,15 @@ pub mod details;
 pub mod fuzzing;
 mod mpv;
 mod render;
+mod retro;
 mod rounds;
+#[cfg(unix)]
+mod screen;
 pub mod session;
 
 pub use render::Renderer;
+#[cfg(target_os = "android")]
+pub use screen::Window;
 
 use anyhow::{ensure, Result};
 use rounds::Rounds;
@@ -22,7 +27,7 @@ use std::collections::HashMap;
 use std::ffi::{c_char, c_int, c_void};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use viddy_core::camera::Join;
 use viddy_core::enhance::SOUND_LABEL;
@@ -177,6 +182,8 @@ pub enum Event {
     Failed(String),
     /// An enhancement could not be turned on.
     Trouble(String),
+    /// The RetroArch preset can't be used, and why.
+    Preset(String),
 }
 
 pub struct Options {
@@ -197,6 +204,120 @@ pub(crate) struct Core {
     computes: AtomicBool,
     /// What draws is no graphics card: the processor does it all.
     on_cpu: AtomicBool,
+    retro: Mutex<RetroState>,
+}
+
+/// What the player and whoever draws tell each other of the RetroArch preset.
+#[derive(Default)]
+struct RetroState {
+    wanted: Option<retro::Wanted>,
+    /// The picture is to be drawn again, though there is no new frame.
+    changed: bool,
+    /// Why the one asked for can't be used, until that is told.
+    failed: Option<String>,
+    /// A preset was loaded, and mpv has not been asked for the picture again.
+    loaded: bool,
+    /// What mpv reports of its bars, as parts of what it drew into.
+    margins: retro::Margins,
+    /// The window, and the smaller size mpv draws at; zeros without a preset.
+    sizes: [(u32, u32); 2],
+    redraw: Option<Arc<dyn Fn() + Send + Sync>>,
+}
+
+impl Core {
+    fn retro(&self) -> MutexGuard<'_, RetroState> {
+        self.retro.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    fn wanted(&self) -> Option<retro::Wanted> {
+        self.retro().wanted.clone()
+    }
+    fn margins(&self) -> retro::Margins {
+        self.retro().margins
+    }
+    fn set_sizes(&self, window: (u32, u32), drawn: (u32, u32)) {
+        self.retro().sizes = [window, drawn];
+    }
+    fn take_changed(&self) -> bool {
+        std::mem::take(&mut self.retro().changed)
+    }
+    fn set_redraw(&self, f: Option<Arc<dyn Fn() + Send + Sync>>) {
+        self.retro().redraw = f;
+    }
+    /// Asks for the picture to be drawn again.
+    fn changed(&self) {
+        let redraw = {
+            let mut r = self.retro();
+            r.changed = true;
+            r.redraw.clone()
+        };
+        if let Some(f) = redraw {
+            f();
+        }
+    }
+    /// mpv says where the picture is in what it drew: as parts of it, for
+    /// cutting the bars off under a preset; and back in the window's pixels.
+    fn told_margins(&self, margins: [i32; 4], drawn: [i32; 2]) -> ([i32; 4], [i32; 2]) {
+        let (window, moved) = {
+            let mut r = self.retro();
+            let [w, h] = drawn.map(|v| v.max(1) as f32);
+            let parts = [
+                margins[0] as f32 / w,
+                margins[1] as f32 / h,
+                margins[2] as f32 / w,
+                margins[3] as f32 / h,
+            ];
+            // (A pixel more or less of the small picture is only rounding:
+            // following it would never come to rest.)
+            let far = [w, h, w, h];
+            let moved = (0..4).any(|i| (parts[i] - r.margins[i]).abs() * far[i] > 1.5);
+            if moved || r.wanted.is_none() {
+                r.margins = parts;
+            }
+            let [(ww, wh), small] = r.sizes;
+            // (Only what was drawn small is put in the window's pixels.)
+            let ours =
+                r.wanted.is_some() && (small.0 as i32, small.1 as i32) == (drawn[0], drawn[1]);
+            (
+                ours.then_some([ww as i32, wh as i32]),
+                moved && r.wanted.is_some(),
+            )
+        };
+        if moved {
+            self.changed();
+        }
+        match window {
+            Some([w, h]) => {
+                let grow =
+                    |v: i32, to: i32, of: i32| (v as i64 * to as i64 / of.max(1) as i64) as i32;
+                let m = [
+                    grow(margins[0], w, drawn[0]),
+                    grow(margins[1], h, drawn[1]),
+                    grow(margins[2], w, drawn[0]),
+                    grow(margins[3], h, drawn[1]),
+                ];
+                (m, [w, h])
+            }
+            None => (margins, drawn),
+        }
+    }
+
+    fn preset_loaded(&self) {
+        self.retro().loaded = true;
+        // (The session is to look in.)
+        self.changed();
+    }
+
+    fn preset_failed(&self, why: String) {
+        log::warn!("the RetroArch preset: {why}");
+        {
+            let mut r = self.retro();
+            r.wanted = None;
+            r.failed = Some(why);
+        }
+        // (The session is to hear of it, and everything drawn plainly.)
+        self.changed();
+        unsafe { (self.api.wakeup)(self.handle) };
+    }
 }
 // libmpv's handle may be used from any thread.
 unsafe impl Send for Core {}
@@ -265,6 +386,17 @@ pub struct Player {
     no_dolby_vision: bool,
     #[cfg(target_os = "android")]
     surface: i64,
+    /// The same surface as the window it is, and its size.
+    #[cfg(target_os = "android")]
+    window: usize,
+    #[cfg(target_os = "android")]
+    surface_size: (u32, u32),
+    /// Draws the surface while a RetroArch preset is on.
+    #[cfg(target_os = "android")]
+    screen: Option<screen::Screen>,
+    /// The same off screen, for the tests.
+    #[cfg(all(unix, not(target_os = "android")))]
+    unseen: Option<screen::Screen>,
     /// Where the file's own clock starts (not 0 in a .ts).
     starts_at: f64,
     /// The container, as mpv calls it.
@@ -464,6 +596,7 @@ impl Player {
             handle,
             computes: AtomicBool::new(!cfg!(target_os = "android")),
             on_cpu: AtomicBool::new(false),
+            retro: Mutex::default(),
         });
         let mut options: Vec<(String, String)> = [
             ("config", "no"),
@@ -559,6 +692,14 @@ impl Player {
             no_dolby_vision: false,
             #[cfg(target_os = "android")]
             surface: 0,
+            #[cfg(target_os = "android")]
+            window: 0,
+            #[cfg(target_os = "android")]
+            surface_size: (0, 0),
+            #[cfg(target_os = "android")]
+            screen: None,
+            #[cfg(all(unix, not(target_os = "android")))]
+            unseen: None,
             starts_at: 0.0,
             format: String::new(),
             sought: None,
@@ -1081,6 +1222,36 @@ impl Player {
         self.own_failed = false;
     }
 
+    /// A RetroArch preset over the picture, which gets it `lines` tall; None
+    /// for none. It is loaded by whoever draws, and what is wrong with it
+    /// comes as an `Event::Preset`.
+    pub fn set_preset(&mut self, preset: Option<(PathBuf, u32)>) {
+        let wanted = preset.map(|(preset, lines)| retro::Wanted { preset, lines });
+        if self.core.wanted() == wanted {
+            return;
+        }
+        self.core.retro().wanted = wanted;
+        self.apply();
+        self.core.changed();
+    }
+
+    /// Draws off screen, `w`×`h`, as a phone's screen would be drawn.
+    #[cfg(all(unix, not(target_os = "android")))]
+    pub fn draw_unseen(&mut self, w: u32, h: u32) -> Result<()> {
+        let screen = screen::Screen::start(self.core.clone())?;
+        screen.size(w, h);
+        screen.place(Some(screen::Place::Unseen));
+        self.unseen = Some(screen);
+        Ok(())
+    }
+
+    /// What is drawn off screen, `w`×`h` large, four bytes a pixel, the top
+    /// line first.
+    #[cfg(all(unix, not(target_os = "android")))]
+    pub fn unseen_picture(&self, w: u32, h: u32) -> Result<Vec<u8>> {
+        anyhow::Context::context(self.unseen.as_ref(), "nothing is drawn")?.picture(w, h)
+    }
+
     pub fn set_caps(&mut self, caps: Caps) {
         self.caps = caps;
         self.apply();
@@ -1152,9 +1323,24 @@ impl Player {
             || self.join.is_some()
             || self.keep_frames
             || vf.contains(DOLBY_VISION);
+        // (The surface goes back to mpv before the decoder is told to draw on
+        // it again: without one the phone's decoder crashes.)
+        #[cfg(target_os = "android")]
+        if self.screen.is_some() && !self.wants_screen() {
+            self.apply_output();
+        }
         for (name, mut value) in props {
             if name == "hwdec" && !self.hardware {
                 value = "no".into();
+            }
+            // (What draws the surface itself can't take the phone's decoder's
+            // frames.)
+            if name == "hwdec"
+                && value == "auto"
+                && cfg!(target_os = "android")
+                && self.core.wanted().is_some()
+            {
+                value = "auto-copy".into();
             }
             // (Frames waiting in memory, not in the few the chip has.)
             if name == "hwdec" && value == "auto" && in_memory {
@@ -1394,6 +1580,18 @@ impl Player {
             self.moved = None;
             self.apply();
         }
+        // (Loading one takes a while, in which mpv gives up on the frames it
+        // offered: with nothing moving no other comes, and the screen would
+        // stay black. A seek to where it is gets the frame again.)
+        if std::mem::take(&mut self.core.retro().loaded) && (self.state.paused || self.state.ended)
+        {
+            self.command(&["seek", "0", "relative+exact"]);
+        }
+        let failed = self.core.retro().failed.take();
+        if let Some(why) = failed {
+            self.apply();
+            out.push(Event::Preset(why));
+        }
         loop {
             let e = unsafe { &*(self.core.api.wait_event)(self.core.handle, 0.0) };
             match e.id {
@@ -1591,8 +1789,9 @@ impl Player {
                 let v: serde_json::Value =
                     serde_json::from_str(value.unwrap_or("")).unwrap_or_default();
                 let number = |k: &str| v[k].as_i64().unwrap_or(0) as i32;
-                s.margins = ["ml", "mt", "mr", "mb"].map(number);
-                s.window = ["w", "h"].map(number);
+                let margins = ["ml", "mt", "mr", "mb"].map(number);
+                let window = ["w", "h"].map(number);
+                (s.margins, s.window) = self.core.told_margins(margins, window);
             }
             "video-params/gamma" => {
                 // (Not known of two videos that became one.)
@@ -1662,26 +1861,61 @@ impl Player {
 
     // ------------------------------------------------------------- Android
 
-    /// The surface to draw on: a global JNI reference, or 0 for none.
-    /// `configure` waits until the player has let go of the old one.
+    /// The surface to draw on: a global JNI reference and the window it is,
+    /// or 0 and null for none. The player lets go of the one before.
+    ///
+    /// # Safety
+    /// `window` is the `ANativeWindow` of `surface`, alive now.
     #[cfg(target_os = "android")]
-    pub fn set_surface(&mut self, surface: i64, vo: &str) {
-        let now = |name: &str, value: &str| {
-            let v = mpv::c(value);
-            let mut p = v.as_ptr();
-            unsafe {
-                (self.core.api.set_property)(
-                    self.core.handle,
-                    mpv::c(name).as_ptr(),
-                    mpv::FORMAT_STRING,
-                    &mut p as *mut _ as *mut c_void,
-                )
+    pub unsafe fn set_surface(&mut self, surface: i64, window: *mut c_void) {
+        self.surface = surface;
+        self.window = window as usize;
+        match &self.screen {
+            // (Viddy draws it: the new one takes the old one's place.)
+            Some(screen) if surface != 0 => {
+                screen.place(self.held_window());
+                self.set_now("vo", "libmpv");
             }
-        };
-        let mut wid = surface;
-        if surface == 0 {
-            now("vo", "null");
-            now("force-window", "no");
+            Some(screen) => {
+                self.set_now("vo", "null");
+                screen.place(None);
+                self.applied.insert("vo", "null".into());
+            }
+            None => {
+                self.give_surface();
+                self.apply_output();
+            }
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    fn set_now(&self, name: &str, value: &str) {
+        let v = mpv::c(value);
+        let mut p = v.as_ptr();
+        unsafe {
+            (self.core.api.set_property)(
+                self.core.handle,
+                mpv::c(name).as_ptr(),
+                mpv::FORMAT_STRING,
+                &mut p as *mut _ as *mut c_void,
+            );
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    fn held_window(&self) -> Option<screen::Place> {
+        (self.window != 0)
+            // SAFETY: as `set_surface` was promised.
+            .then(|| screen::Place::Window(unsafe { Window::hold(self.window as *mut c_void) }))
+    }
+
+    /// Gives mpv the surface to draw on itself, or takes it away.
+    #[cfg(target_os = "android")]
+    fn give_surface(&mut self) {
+        let mut wid = self.surface;
+        if wid == 0 {
+            self.set_now("vo", "null");
+            self.set_now("force-window", "no");
         }
         unsafe {
             (self.core.api.set_property)(
@@ -1691,20 +1925,49 @@ impl Player {
                 &mut wid as *mut _ as *mut c_void,
             );
         }
-        if surface != 0 {
-            now("force-window", "yes");
-            now("vo", vo);
+        if wid != 0 {
+            self.set_now("force-window", "yes");
+            self.set_now("vo", "gpu");
+            self.applied.insert("vo", "gpu".into());
         }
-        self.surface = surface;
-        self.applied.insert("vo", vo.into());
-        self.apply_output();
     }
 
-    /// Dolby Vision's own colours only mpv's newer output knows: it draws
-    /// as long as such a video is open.
+    /// Whether Viddy draws the surface, for a preset. (Not over Dolby
+    /// Vision's colours where they can't be converted.)
+    #[cfg(target_os = "android")]
+    fn wants_screen(&self) -> bool {
+        self.core.wanted().is_some() && !(self.own_colours() && !self.converts())
+    }
+
+    /// Who draws the surface: mpv itself, or for a preset Viddy. Dolby
+    /// Vision's own colours only mpv's newer output knows: it draws as long
+    /// as such a video is open.
     #[cfg(target_os = "android")]
     fn apply_output(&mut self) {
-        if self.surface != 0 {
+        let preset = self.wants_screen();
+        if preset && self.screen.is_none() && self.surface != 0 {
+            // (mpv lets go of the surface before another takes it.)
+            self.set_now("vo", "null");
+            match screen::Screen::start(self.core.clone()) {
+                Ok(screen) => {
+                    screen.size(self.surface_size.0, self.surface_size.1);
+                    screen.place(self.held_window());
+                    self.screen = Some(screen);
+                    self.set_now("force-window", "yes");
+                    self.set_now("vo", "libmpv");
+                    self.applied.insert("vo", "libmpv".into());
+                }
+                Err(e) => {
+                    self.core.preset_failed(format!("{e:#}"));
+                    self.give_surface();
+                }
+            }
+        } else if !preset && self.screen.is_some() {
+            self.set_now("vo", "null");
+            self.screen = None;
+            self.give_surface();
+        }
+        if self.screen.is_none() && self.surface != 0 {
             let vo = if self.own_colours() {
                 "gpu-next"
             } else {
@@ -1715,7 +1978,11 @@ impl Player {
     }
 
     #[cfg(target_os = "android")]
-    pub fn set_surface_size(&self, w: i32, h: i32) {
+    pub fn set_surface_size(&mut self, w: i32, h: i32) {
+        self.surface_size = (w.max(0) as u32, h.max(0) as u32);
+        if let Some(screen) = &self.screen {
+            screen.size(self.surface_size.0, self.surface_size.1);
+        }
         self.set("android-surface-size", &format!("{w}x{h}"));
     }
 
@@ -1727,6 +1994,9 @@ impl Player {
         // (mpv draws again when the picture moves: by nothing one sees.)
         let by = if turn % 2 == 0 { "0.000001" } else { "0" };
         self.set("video-pan-x", by);
+        if let Some(screen) = &self.screen {
+            screen.draw();
+        }
     }
 }
 

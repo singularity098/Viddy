@@ -34,6 +34,9 @@ export global Prefs {
     in property <bool> shader-folder-set;
     in property <string> shader-folder;
     callback clear-shader-folder;
+    in property <bool> preset-folder-set;
+    in property <string> preset-folder;
+    callback clear-preset-folder;
     // Its version, or what its update says.
     in property <string> ytdlp;
     in property <bool> ytdlp-busy;
@@ -302,6 +305,15 @@ export component SettingsPanel inherits Rectangle {
                                 spacing: 8px;
                                 if Prefs.shader-folder-set: BigButton { y: (parent.height - self.height) / 2; text: "None"; tip: "Stop listing the shaders in it"; clicked => { root.interacted(); Prefs.clear-shader-folder(); } }
                                 BigButton { y: (parent.height - self.height) / 2; text: "Choose…"; icon-line: Icons.folder-line; clicked => { root.interacted(); Prefs.choose-dir("shaders"); } }
+                            }
+                        }
+                        SettingRow {
+                            label: "RetroArch shaders";
+                            detail: Prefs.preset-folder;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                if Prefs.preset-folder-set: BigButton { y: (parent.height - self.height) / 2; text: "None"; tip: "Stop listing the presets in it"; clicked => { root.interacted(); Prefs.clear-preset-folder(); } }
+                                BigButton { y: (parent.height - self.height) / 2; text: "Choose…"; icon-line: Icons.folder-line; clicked => { root.interacted(); Prefs.choose-dir("presets"); } }
                             }
                         }
                     }

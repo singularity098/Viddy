@@ -246,6 +246,14 @@ fun SettingsScreen(
                     Text("Use no shader folder")
                 }
             }
+            item {
+                ButtonRow("RetroArch shaders", s.presetFolder ?: "RetroArch's slang shaders, not included", "Choose…") { onPickFolder("presets") }
+            }
+            if (s.presetFolder != null) item {
+                TextButton(onClick = { store.send { setPresetFolder(null) } }, Modifier.padding(horizontal = 8.dp)) {
+                    Text("Use no RetroArch folder")
+                }
+            }
 
             item { SectionTitle("File browser") }
             item {

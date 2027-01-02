@@ -88,6 +88,13 @@ export struct InfoSection {
     rows: [InfoRow],
 }
 
+// A folder or preset of RetroArch's.
+export struct PresetRow {
+    name: string,
+    folder: bool,
+    on: bool,
+}
+
 // One of your own shaders.
 export struct ShaderChoice {
     name: string,

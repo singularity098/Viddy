@@ -13,13 +13,14 @@ use viddy_core::camera::{self, Camera, Sphere};
 #[cfg(not(target_os = "android"))]
 use viddy_core::disc::{self, Disc, Part};
 use viddy_core::enhance::{
-    self, Caps, Deinterlace, Enhancements, Interpolation, Shader, Upscaler, VideoShape,
+    self, Caps, Deinterlace, Enhancements, Interpolation, Look, Shader, Upscaler, VideoShape,
     INTERPOLATION_HEIGHTS, UPSCALE_HEIGHTS,
 };
 use viddy_core::estimate;
 use viddy_core::export::{self, Container, Encode, Job, Source, VideoCodec};
 use viddy_core::online::{self, Cookies, Media, Save, Subtitle};
 use viddy_core::own_shaders::{self, OwnShader};
+use viddy_core::presets;
 use viddy_core::probe::{Probe, Stream};
 use viddy_core::process::Cancel;
 use viddy_core::settings::{ReplayGain, Settings};
@@ -223,6 +224,12 @@ pub struct Session {
     /// The shaders in your folder, and those of them that are on, in order.
     own_found: Vec<OwnShader>,
     own_on: Vec<PathBuf>,
+    /// RetroArch's presets in their folder, the folder of it being looked at,
+    /// what is searched for, and the one on.
+    presets_found: Vec<String>,
+    presets_at: String,
+    presets_search: String,
+    preset_on: Option<String>,
     address: Address,
     estimate: Estimate,
     jobs: Vec<JobInfo>,
@@ -303,6 +310,10 @@ impl Session {
             trying: false,
             own_found: Vec::new(),
             own_on: Vec::new(),
+            presets_found: Vec::new(),
+            presets_at: String::new(),
+            presets_search: String::new(),
+            preset_on: None,
             address: Address::default(),
             estimate: Estimate::default(),
             jobs: Vec::new(),
@@ -1166,6 +1177,9 @@ impl Session {
         if self.settings.enhancements.own == 0 {
             self.own_on.clear();
         }
+        if self.settings.enhancements.look != Look::RetroArch {
+            self.preset_on = None;
+        }
         self.tell_enhancements();
         self.changed();
     }
@@ -1315,6 +1329,100 @@ impl Session {
         e.own = self.own_on.len() as u32;
         self.player.set_own_shaders(self.own_shaders());
         self.player.set_enhancements(&e);
+        self.player
+            .set_preset(self.preset().map(|p| (p, e.look_lines)));
+    }
+
+    /// The RetroArch preset that is to be drawn with.
+    fn preset(&self) -> Option<PathBuf> {
+        let e = &self.settings.enhancements;
+        let folder = self.settings.preset_folder.as_ref()?;
+        (e.enabled && e.look == Look::RetroArch)
+            .then_some(self.preset_on.as_ref())
+            .flatten()
+            .map(|p| folder.join(p))
+    }
+
+    // ------------------------------------------------- RetroArch's presets
+
+    pub fn set_preset_folder(&mut self, dir: Option<PathBuf>) {
+        self.settings.preset_folder = dir;
+        self.preset_on = None;
+        self.presets_at.clear();
+        self.presets_search.clear();
+        self.rescan_presets();
+        self.changed();
+    }
+
+    /// Looks in the folder again.
+    pub fn rescan_presets(&mut self) {
+        self.presets_found = self
+            .settings
+            .preset_folder
+            .as_deref()
+            .map_or_else(Vec::new, presets::find);
+        if self.preset_rows().is_empty() {
+            self.presets_at.clear();
+        }
+        self.tell_enhancements();
+    }
+
+    /// The folders and presets listed now, and which of them is on.
+    pub fn preset_rows(&self) -> Vec<(presets::Row, bool)> {
+        presets::rows(&self.presets_found, &self.presets_at, &self.presets_search)
+            .into_iter()
+            .map(|r| {
+                let on = self.preset_on.as_ref() == Some(&r.path);
+                (r, on)
+            })
+            .collect()
+    }
+
+    /// The folder being looked at, "" at the top.
+    pub fn presets_at(&self) -> &str {
+        &self.presets_at
+    }
+
+    pub fn presets_up(&mut self) {
+        self.presets_at = presets::above(&self.presets_at);
+        self.changed();
+    }
+
+    pub fn search_presets(&mut self, words: &str) {
+        self.presets_search = words.to_string();
+        self.changed();
+    }
+
+    pub fn presets_search(&self) -> &str {
+        &self.presets_search
+    }
+
+    /// Opens the folder, or turns the preset on, or off again. Says what to
+    /// tell of it.
+    pub fn pick_preset(&mut self, i: usize) -> Option<&'static str> {
+        let (row, on) = self.preset_rows().into_iter().nth(i)?;
+        if row.folder {
+            self.presets_at = row.path;
+            self.changed();
+            return None;
+        }
+        self.preset_on = (!on).then_some(row.path);
+        let loading = (!on).then_some("Loading the preset: a large one takes a while");
+        self.enhance(|e| e.look = Look::RetroArch);
+        loading
+    }
+
+    /// What is to be said above them.
+    pub fn preset_note(&self) -> String {
+        match &self.settings.preset_folder {
+            None => "Choose the folder of RetroArch's slang shaders, here or in Settings.".into(),
+            Some(d) if self.presets_found.is_empty() => format!(
+                "No .slangp presets in {}. RetroArch's older .glslp ones can't be run.",
+                d.display()
+            ),
+            Some(_) if self.preset_rows().is_empty() => "Nothing found.".into(),
+            Some(_) => "For watching: exports are made without it.".into(),
+        }
     }
 
     // ----------------------------------------------------- your own shaders
@@ -1337,6 +1445,7 @@ impl Session {
         let found = &self.own_found;
         self.own_on.retain(|p| found.iter().any(|s| s.path == *p));
         self.tell_own();
+        self.rescan_presets();
     }
 
     fn tell_own(&mut self) {
@@ -2183,6 +2292,16 @@ impl Session {
                     ));
                 }
                 Event::Trouble(why) => out.push(Notice::Toast(why, true)),
+                Event::Preset(why) => {
+                    self.preset_on = None;
+                    self.tell_enhancements();
+                    self.changed();
+                    let why: String = why.chars().take(160).collect();
+                    out.push(Notice::Toast(
+                        format!("That preset can't be used: {why}"),
+                        true,
+                    ));
+                }
                 Event::ShaderFailed => {
                     self.own_on.clear();
                     self.tell_own();

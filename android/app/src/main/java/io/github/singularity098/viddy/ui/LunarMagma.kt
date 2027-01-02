@@ -78,7 +78,7 @@ fun AboutDialog(configPath: String, onDismiss: () -> Unit) {
                 Line("Free software by")
                 LunarMagmaLogo(Modifier.width(210.dp))
                 Line("Viddy's own code is under the MIT licence. The app as a whole is under the GPL 3, as FFmpeg and the player in it are.")
-                Line("Made with mpv, FFmpeg, libplacebo and libass (playing), yt-dlp, Python and QuickJS (online videos), NNEDI3, ArtCNN and AMD FidelityFX FSR 1 (upscaling), MVTools (motion interpolation), and the Jost typeface.")
+                Line("Made with mpv, FFmpeg, libplacebo and libass (playing), yt-dlp, Python and QuickJS (online videos), NNEDI3, ArtCNN and AMD FidelityFX FSR 1 (upscaling), MVTools (motion interpolation), librashader (RetroArch presets), and the Jost typeface.")
                 Line("Settings: $configPath")
             }
         },
