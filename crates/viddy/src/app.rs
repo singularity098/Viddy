@@ -397,7 +397,8 @@ impl App {
         on!(app, e, on_reset_effects, |a| a
             .enhance(|e| e.reset_effects()));
         on!(app, e, on_pick_look, |a, i: i32| a
-            .enhance(|e| e.look = enhance::Look::ALL[i.max(0) as usize]));
+            .session
+            .pick_look(enhance::Look::ALL[i.max(0) as usize]));
         on!(app, e, on_set_look_lines, |a, i: i32| a
             .enhance(|e| e.look_lines = LOOK_LINES[i.max(0) as usize]));
         on!(app, e, on_set_curved, |a, v: bool| a
@@ -1799,8 +1800,9 @@ impl App {
             g.set_interpolations(choices(interpolations));
         }
         let (family, version) = e.upscaler.place();
-        g.set_look(e.look as i32);
-        g.set_lined(e.look.lined());
+        g.set_looks_on(ModelRc::new(VecModel::from(self.session.looks_on())));
+        g.set_lined(e.lined());
+        g.set_crt(e.crt);
         let lines = LOOK_LINES.iter().position(|n| *n == e.look_lines);
         g.set_look_lines(lines.map_or(-1, |i| i as i32));
         g.set_curved(e.curved);
@@ -1817,8 +1819,6 @@ impl App {
         g.set_shaders(ModelRc::new(VecModel::from(shaders)));
         g.set_shader_note(ss(self.session.shader_note()));
         g.set_shader_folder_set(self.session.settings.shader_folder.is_some());
-        g.set_mpv_look(e.look == enhance::Look::Mpv);
-        g.set_preset_look(e.look == enhance::Look::RetroArch);
         let presets: Vec<PresetRow> = self
             .session
             .preset_rows()

@@ -5,6 +5,7 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -118,6 +120,29 @@ fun Choice(label: String, detail: String, selected: Boolean, enabled: Boolean = 
                 Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+    }
+}
+
+/** A look that can be on beside others; `open`: it has a list below, shown or not. */
+@Composable
+private fun LookLine(label: String, detail: String, on: Boolean, open: Boolean? = null, onClick: () -> Unit) {
+    val press = if (open == null) {
+        Modifier.toggleable(on, role = Role.Checkbox) { onClick() }
+    } else {
+        Modifier.clickable(role = Role.Button, onClick = onClick).semantics {
+            stateDescription = (if (on) "On, " else "") + if (open) "list shown" else "list hidden"
+        }
+    }
+    Row(
+        Modifier.fillMaxWidth().then(press).padding(horizontal = 12.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(on, onCheckedChange = null, Modifier.padding(12.dp))
+        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+            Text(label, style = MaterialTheme.typography.bodyLarge)
+            Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (open != null) Text(if (open) "▾" else "▸", Modifier.padding(end = 8.dp))
     }
 }
 
@@ -221,13 +246,16 @@ private fun PresetLine(name: String, mark: String, on: Boolean, onClick: () -> U
 // ------------------------------------------------------------ enhancements
 
 /** Which tab of the effects is open, and how far down: kept while they are away. */
-class EffectsPlace(tab: Int = 0, var at: Int = 0) {
+class EffectsPlace(tab: Int = 0, var at: Int = 0, mpvOpen: Boolean = false, presetsOpen: Boolean = false) {
     var tab by mutableStateOf(tab)
+    /** The lists of mpv's shaders and RetroArch's presets are shown. */
+    var mpvOpen by mutableStateOf(mpvOpen)
+    var presetsOpen by mutableStateOf(presetsOpen)
 
     companion object {
         val Saver = listSaver<EffectsPlace, Int>(
-            save = { listOf(it.tab, it.at) },
-            restore = { EffectsPlace(it[0], it[1]) },
+            save = { listOf(it.tab, it.at, if (it.mpvOpen) 1 else 0, if (it.presetsOpen) 1 else 0) },
+            restore = { EffectsPlace(it[0], it[1], it[2] == 1, it[3] == 1) },
         )
     }
 }
@@ -294,7 +322,15 @@ fun EnhanceSheet(
             when (tab) {
                 LOOKS -> {
                     e.looks.forEachIndexed { i, l ->
-                        Choice(l.label, l.detail, e.look.toInt() == i) { store.send { pickLook(i.toUInt()) } }
+                        val on = e.looksOn.getOrElse(i) { false }
+                        when (i) {
+                            OFF -> Choice(l.label, l.detail, on) { store.send { pickLook(i.toUInt()) } }
+                            MPV -> LookLine(l.label, l.detail, on, place.mpvOpen) { place.mpvOpen = !place.mpvOpen }
+                            RETROARCH -> LookLine(l.label, l.detail, on, place.presetsOpen) {
+                                place.presetsOpen = !place.presetsOpen
+                            }
+                            else -> LookLine(l.label, l.detail, on) { store.send { pickLook(i.toUInt()) } }
+                        }
                     }
                     if (e.lined) {
                         SectionTitle("Lines")
@@ -302,10 +338,10 @@ fun EnhanceSheet(
                             store.send { setLookLines(e.lineCounts[i]) }
                         }
                     }
-                    if (e.look.toInt() == CRT) {
+                    if (e.looksOn.getOrElse(CRT) { false }) {
                         SwitchLine("Curved screen", "The glass of an old tube", e.curved) { v -> store.send { setCurved(v) } }
                     }
-                    if (e.mpvLook) {
+                    if (place.mpvOpen) {
                         SectionTitle("mpv shaders")
                         // (The folder may have changed since.)
                         LaunchedEffect(Unit) { store.send { rescanShaders() } }
@@ -321,7 +357,7 @@ fun EnhanceSheet(
                             Text(if (e.shaderFolderSet) "Change folder…" else "Choose folder…")
                         }
                     }
-                    if (e.presetLook) Presets(store, e, onChoosePresets)
+                    if (place.presetsOpen) Presets(store, e, onChoosePresets)
                     Note("Shaders are for watching: exports on the phone are made without them.")
                 }
                 REPAIR -> {
@@ -545,7 +581,10 @@ private const val LOOKS = 1
 private const val REPAIR = 2
 private const val SHAPE = 3
 private const val HDR = 4
+private const val OFF = 0
 private const val CRT = 1
+private const val MPV = 4
+private const val RETROARCH = 5
 
 // --------------------------------------------------------------- 3D and VR
 

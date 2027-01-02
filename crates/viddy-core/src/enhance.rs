@@ -229,7 +229,9 @@ impl Deinterlace {
     }
 }
 
-/// A screen or a tape of the past, for the picture to look as if on it.
+/// The rows of the list of looks: screens and tapes of the past, for the
+/// picture to look as if on, and your own shaders. All but `Off`, which turns
+/// the others off, can be on together.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Look {
     #[default]
@@ -271,10 +273,6 @@ impl Look {
             Look::Mpv => "Shaders made for mpv, from your folder of them.",
             Look::RetroArch => "One of RetroArch's shader presets, from your folder of them.",
         }
-    }
-    /// It draws the picture in lines, and how many is a choice.
-    pub fn lined(self) -> bool {
-        matches!(self, Look::Crt | Look::Lcd | Look::RetroArch)
     }
 }
 
@@ -432,7 +430,12 @@ pub struct Enhancements {
     pub eq: [f32; 10],
     /// The equalizer is in use: off, its bands are kept but not heard.
     pub eq_on: bool,
-    pub look: Look,
+    pub crt: bool,
+    pub lcd: bool,
+    pub vhs: bool,
+    /// A RetroArch preset is on (the session knows which).
+    #[serde(skip)]
+    pub preset: bool,
     /// How many shaders of your own are on (the session knows which).
     #[serde(skip)]
     pub own: u32,
@@ -504,7 +507,10 @@ impl Default for Enhancements {
             dialogue: 0.0,
             eq: [0.0; 10],
             eq_on: false,
-            look: Look::Off,
+            crt: false,
+            lcd: false,
+            vhs: false,
+            preset: false,
             own: 0,
             look_lines: LOOK_LINES[0],
             curved: true,
@@ -711,9 +717,15 @@ impl Enhancements {
     /// The choices that are not as they were, in words.
     fn choices_on(&self) -> Vec<String> {
         let mut out = Vec::new();
-        // (mpv's shaders are told by how many are on.)
-        if !matches!(self.look, Look::Off | Look::Mpv) {
-            out.push(format!("{} look", self.look.label()));
+        for (on, look) in [
+            (self.crt, Look::Crt),
+            (self.lcd, Look::Lcd),
+            (self.vhs, Look::Vhs),
+            (self.preset, Look::RetroArch),
+        ] {
+            if on {
+                out.push(format!("{} look", look.label()));
+            }
         }
         match self.own {
             0 => {}
@@ -1025,35 +1037,45 @@ impl Enhancements {
                 code: fill(include_str!("../shaders/noise.glsl"), self.noise_strays()),
             });
         }
-        // Last: a screen shows all that came before.
-        out.extend(self.look_shader());
+        // Last: a tape, then the screens it is seen on, which show all that
+        // came before. (RetroArch's presets are run by the player, after
+        // all of these.)
+        out.extend(self.look_shaders());
         out
     }
 
-    fn look_shader(&self) -> Option<Shader> {
-        let code = match self.look {
-            // (mpv's are added from their files; RetroArch's presets are run
-            // by the player, not by mpv.)
-            Look::Off | Look::Mpv | Look::RetroArch => return None,
-            Look::Crt => include_str!("../shaders/crt.glsl"),
-            Look::Lcd => include_str!("../shaders/lcd.glsl"),
-            Look::Vhs => include_str!("../shaders/vhs.glsl"),
+    fn look_shaders(&self) -> Vec<Shader> {
+        let lines = self.look_lines.clamp(120, 1080);
+        let lined = |name: &str, code: &str| {
+            let code = code.replace("float(LINES)", &format!("{lines}.0"));
+            (format!("{name}-{lines}"), code)
         };
-        let (mut name, mut code) = (format!("look-{:?}", self.look), code.to_string());
-        if self.look.lined() {
-            let lines = self.look_lines.clamp(120, 1080);
-            name += &format!("-{lines}");
-            code = code.replace("float(LINES)", &format!("{lines}.0"));
+        let mut out = Vec::new();
+        let mut put = |(name, code): (String, String)| {
+            out.push(Shader {
+                name: name + ".glsl",
+                code,
+            })
+        };
+        if self.vhs {
+            let code = include_str!("../shaders/vhs.glsl");
+            put(("look-vhs".into(), code.into()));
         }
-        if self.look == Look::Crt {
+        if self.lcd {
+            put(lined("look-lcd", include_str!("../shaders/lcd.glsl")));
+        }
+        if self.crt {
+            let (name, code) = lined("look-crt", include_str!("../shaders/crt.glsl"));
             let curved = self.curved as u8;
-            name += &format!("-{curved}");
-            code = code.replace("#if CURVED", &format!("#if {curved}"));
+            let code = code.replace("#if CURVED", &format!("#if {curved}"));
+            put((format!("{name}-{curved}"), code));
         }
-        Some(Shader {
-            name: name + ".glsl",
-            code,
-        })
+        out
+    }
+
+    /// Something on draws the picture in lines, and how many is a choice.
+    pub fn lined(&self) -> bool {
+        self.crt || self.lcd || self.preset
     }
 
     /// How far the noise strays (its standard deviation), of black to white.
@@ -1511,12 +1533,20 @@ impl Enhancements {
         }
         // (libplacebo, by Vulkan.)
         let mut shaders = self.shaders(true);
-        shaders.extend_from_slice(own);
+        add_own(&mut shaders, own);
         shaders
             .into_iter()
             .map(|s| s.code + "\n")
             .collect::<String>()
     }
+}
+
+/// Puts your own shaders in their place: after all but the looks, which are
+/// the screens they are seen on.
+pub fn add_own(shaders: &mut Vec<Shader>, own: &[Shader]) {
+    let at = shaders.iter().position(|s| s.name.starts_with("look-"));
+    let at = at.unwrap_or(shaders.len());
+    shaders.splice(at..at, own.iter().cloned());
 }
 
 /// A slider's value as it reads: "40", "+12", "10 %".
@@ -2081,42 +2111,51 @@ mod tests {
     }
 
     #[test]
-    fn looks_come_last() {
+    fn looks_stack_and_come_last() {
         let mut e = Enhancements {
             noise: 10.0,
             upscaler: Upscaler::Fsr1,
+            crt: true,
+            lcd: true,
+            vhs: true,
             ..Default::default()
         };
-        for look in Look::ALL {
-            e.look = look;
-            let p = e.playback(&HD, FULL);
-            let own = !matches!(look, Look::Off | Look::Mpv | Look::RetroArch);
-            assert_eq!(p.shaders.len(), 2 + own as usize);
-            let last = p.shaders.last().unwrap();
-            assert_eq!(own, last.name.starts_with("look-"));
-            // Nothing is left to be filled in.
-            assert!(!last.code.contains("LINES)") && !last.code.contains("#if CURVED"));
-        }
+        let p = e.playback(&HD, FULL);
+        let names: Vec<&str> = p.shaders.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(
+            names[2..],
+            ["look-vhs.glsl", "look-lcd-240.glsl", "look-crt-240-1.glsl"]
+        );
+        // Nothing is left to be filled in.
+        assert!(p
+            .shaders
+            .iter()
+            .all(|s| !s.code.contains("LINES)") && !s.code.contains("#if CURVED")));
         // Each form of a look has a file of its own.
-        e.look = Look::Crt;
-        let name = |e: &Enhancements| e.playback(&HD, FULL).shaders[2].name.clone();
-        let bent = name(&e);
-        e.curved = false;
-        assert_ne!(name(&e), bent);
-        e.look_lines = 480;
-        assert!(e.playback(&HD, FULL).shaders[2].code.contains("480.0"));
-        assert!(e.effects_on() && e.effects() == ["Noise 10", "CRT look"]);
+        (e.curved, e.look_lines) = (false, 480);
+        let p = e.playback(&HD, FULL);
+        assert_eq!(p.shaders[4].name, "look-crt-480-0.glsl");
+        assert!(p.shaders[4].code.contains("480.0"));
+        (e.own, e.preset) = (1, true);
+        assert_eq!(
+            e.effects(),
+            [
+                "Noise 10",
+                "CRT look",
+                "LCD grid look",
+                "VHS look",
+                "RetroArch look",
+                "1 mpv shader"
+            ]
+        );
         let own = Shader {
             name: "own-1.glsl".into(),
             code: "// mine\n".into(),
         };
-        e.look = Look::Mpv;
-        e.own = 1;
-        assert_eq!(e.effects(), ["Noise 10", "1 mpv shader"]);
         let all = e.export_shader(std::slice::from_ref(&own));
-        assert!(all.ends_with("// mine\n\n"), "{all}");
+        assert!(all.find("// mine").unwrap() < all.find("Viddy VHS look").unwrap());
         e.reset_effects();
-        assert_eq!(e.look, Look::Off);
+        assert!(!e.crt && !e.lcd && !e.vhs && !e.preset);
     }
 
     #[test]

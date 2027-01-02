@@ -1174,15 +1174,44 @@ impl Session {
     pub fn enhance(&mut self, f: impl FnOnce(&mut Enhancements)) {
         f(&mut self.settings.enhancements);
         // (Reset, or forgotten.)
-        if self.settings.enhancements.own == 0 || self.settings.enhancements.look != Look::Mpv {
+        if self.settings.enhancements.own == 0 {
             self.own_on.clear();
-            self.settings.enhancements.own = 0;
         }
-        if self.settings.enhancements.look != Look::RetroArch {
+        if !self.settings.enhancements.preset {
             self.preset_on = None;
         }
         self.tell_enhancements();
         self.changed();
+    }
+
+    /// A row of the looks is picked: `Off` turns all of them off, a screen
+    /// or tape goes on or off. (The shaders and presets of your folders are
+    /// picked one by one.)
+    pub fn pick_look(&mut self, look: Look) {
+        self.enhance(|e| match look {
+            Look::Off => {
+                (e.crt, e.lcd, e.vhs, e.preset) = (false, false, false, false);
+                e.own = 0;
+            }
+            Look::Crt => e.crt = !e.crt,
+            Look::Lcd => e.lcd = !e.lcd,
+            Look::Vhs => e.vhs = !e.vhs,
+            Look::Mpv | Look::RetroArch => {}
+        });
+    }
+
+    /// Which rows of the looks are on, in the order of `Look::ALL`.
+    pub fn looks_on(&self) -> Vec<bool> {
+        let e = &self.settings.enhancements;
+        let of = |l| match l {
+            Look::Off => !(e.crt || e.lcd || e.vhs || e.preset || e.own > 0),
+            Look::Crt => e.crt,
+            Look::Lcd => e.lcd,
+            Look::Vhs => e.vhs,
+            Look::Mpv => e.own > 0,
+            Look::RetroArch => e.preset,
+        };
+        Look::ALL.map(of).to_vec()
     }
 
     pub fn deinterlace(&self) -> Deinterlace {
@@ -1328,6 +1357,8 @@ impl Session {
             e.upscaler = Upscaler::Off;
         }
         e.own = self.own_on.len() as u32;
+        e.preset = self.preset_on.is_some();
+        self.settings.enhancements.preset = e.preset;
         self.player.set_own_shaders(self.own_shaders());
         self.player.set_enhancements(&e);
         self.player
@@ -1338,7 +1369,7 @@ impl Session {
     fn preset(&self) -> Option<PathBuf> {
         let e = &self.settings.enhancements;
         let folder = self.settings.preset_folder.as_ref()?;
-        (e.enabled && e.look == Look::RetroArch)
+        e.enabled
             .then_some(self.preset_on.as_ref())
             .flatten()
             .map(|p| folder.join(p))
@@ -1409,7 +1440,8 @@ impl Session {
         }
         self.preset_on = (!on).then_some(row.path);
         let loading = (!on).then_some("Loading the preset: a large one takes a while");
-        self.enhance(|e| e.look = Look::RetroArch);
+        self.tell_enhancements();
+        self.changed();
         loading
     }
 
@@ -1489,8 +1521,6 @@ impl Session {
             None if self.shader_rows()[i].enabled => self.own_on.push(path),
             None => return,
         }
-        self.settings.enhancements.look = Look::Mpv;
-        self.preset_on = None;
         self.tell_own();
         self.changed();
     }

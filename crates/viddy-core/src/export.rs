@@ -1,7 +1,7 @@
 //! Exporting what is open: into another container as it is (a remux: quick,
 //! nothing lost), or re-encoded with the enhancements that are on.
 
-use crate::enhance::{Caps, Enhancements, Interpolation, Look, Shader, Upscaler, VideoShape};
+use crate::enhance::{Caps, Enhancements, Interpolation, Shader, Upscaler, VideoShape};
 use crate::probe::{Probe, Stream};
 use crate::process::{self, Cancel};
 use crate::tools;
@@ -740,7 +740,9 @@ impl Plan {
                 std::fs::write(&f.0, e.enhancements.export_shader(&e.own_shaders))?;
                 plan.shader = Some(f);
             } else if e.enhancements.enabled
-                && (!matches!(e.enhancements.look, Look::Off | Look::Mpv | Look::RetroArch)
+                && (e.enhancements.crt
+                    || e.enhancements.lcd
+                    || e.enhancements.vhs
                     || e.enhancements.own > 0)
             {
                 plan.note = Some(

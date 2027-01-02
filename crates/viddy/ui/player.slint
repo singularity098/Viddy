@@ -120,25 +120,29 @@ export global Enhance {
     callback set-eq-on(bool);
 
     in property <[Choice]> looks;
-    in property <int> look;
+    // Which of them are on: any number.
+    in property <[bool]> looks-on;
     callback pick-look(int);
-    // The one picked draws in lines, and how many there may be.
+    // The lists of mpv's shaders and RetroArch's presets are shown.
+    in-out property <bool> mpv-open;
+    in-out property <bool> presets-open;
+    // The CRT is on.
+    in property <bool> crt;
+    // One that is on draws in lines, and how many there may be.
     in property <bool> lined;
     in property <[string]> line-counts;
     in property <int> look-lines;
     callback set-look-lines(int);
     in property <bool> curved;
     callback set-curved(bool);
-    // mpv's shaders, from your folder, while they are picked.
-    in property <bool> mpv-look;
+    // mpv's shaders, from your folder.
     in property <[ShaderChoice]> shaders;
     in property <string> shader-note;
     in property <bool> shader-folder-set;
     callback toggle-shader(int);
     callback rescan-shaders;
     callback choose-shader-folder;
-    // RetroArch's presets, while that look is picked.
-    in property <bool> preset-look;
+    // RetroArch's presets.
     in property <[PresetRow]> presets;
     in property <string> preset-note;
     in property <string> presets-at;
@@ -665,6 +669,10 @@ component Equalizer inherits VerticalLayout {
 component ChoiceItem inherits Rectangle {
     in property <Choice> choice;
     in property <bool> selected;
+    // One of several that can be on: a square mark.
+    in property <bool> several;
+    // It opens a list below: 1 shut, 2 open.
+    in property <int> opens;
     callback clicked;
     height: max(46px, words.preferred-height + 12px);
     border-radius: 8px;
@@ -675,17 +683,24 @@ component ChoiceItem inherits Rectangle {
         y: (parent.height - self.height) / 2;
         width: 16px;
         height: 16px;
-        border-radius: 8px;
+        border-radius: root.several ? 4px : 8px;
         border-width: root.selected ? 5px : 1.5px;
         border-color: root.selected ? Theme.paint-b : Theme.text-dim;
     }
     words := VerticalLayout {
         x: 36px;
-        width: parent.width - 44px;
+        width: parent.width - (root.opens > 0 ? 68px : 44px);
         alignment: center;
         spacing: 2px;
         Text { text: root.choice.label; color: Theme.text; font-size: Theme.font-small + 1px; }
         Text { text: root.choice.detail; color: Theme.text-dim; font-size: Theme.font-small - 1px; wrap: word-wrap; }
+    }
+    if root.opens > 0: Text {
+        x: parent.width - 24px;
+        height: parent.height;
+        vertical-alignment: center;
+        text: root.opens == 2 ? "▾" : "▸";
+        color: Theme.text-dim;
     }
     touch := TouchArea {
         enabled: root.choice.enabled;
@@ -844,17 +859,33 @@ export component EnhancePanel inherits Panel {
             Sliders { tab: root.tab; }
             if root.tab == 1: VerticalLayout {
                 spacing: 4px;
-                for c[i] in Enhance.looks: ChoiceItem { choice: c; selected: i == Enhance.look; clicked => { Enhance.pick-look(i); } }
+                for c[i] in Enhance.looks: ChoiceItem {
+                    choice: c;
+                    selected: i < Enhance.looks-on.length && Enhance.looks-on[i];
+                    several: i > 0;
+                    // (The last two: mpv's shaders and RetroArch's presets.)
+                    opens: i == 4 ? (Enhance.mpv-open ? 2 : 1) : i == 5 ? (Enhance.presets-open ? 2 : 1) : 0;
+                    clicked => {
+                        if i == 4 {
+                            Enhance.mpv-open = !Enhance.mpv-open;
+                            Enhance.rescan-shaders();
+                        } else if i == 5 {
+                            Enhance.presets-open = !Enhance.presets-open;
+                        } else {
+                            Enhance.pick-look(i);
+                        }
+                    }
+                }
                 if Enhance.lined: Row {
                     height: 44px;
                     text: "Lines";
                     for name[i] in Enhance.line-counts: Chip { y: (parent.height - self.height) / 2; text: name; selected: i == Enhance.look-lines; clicked => { Enhance.set-look-lines(i); } }
                 }
-                if Enhance.look == 1: Row {
+                if Enhance.crt: Row {
                     text: "Curved screen";
                     Toggle { y: (parent.height - self.height) / 2; checked: Enhance.curved; toggled(v) => { Enhance.set-curved(v); } }
                 }
-                if Enhance.mpv-look: VerticalLayout {
+                if Enhance.mpv-open: VerticalLayout {
                     spacing: 4px;
                     Rectangle { height: 6px; }
                     SectionTitle { text: "MPV SHADERS"; }
@@ -876,7 +907,7 @@ export component EnhancePanel inherits Panel {
                         BigButton { text: Enhance.shader-folder-set ? "Change folder…" : "Choose folder…"; icon-line: Icons.folder-line; clicked => { Enhance.choose-shader-folder(); } }
                     }
                 }
-                if Enhance.preset-look: VerticalLayout {
+                if Enhance.presets-open: VerticalLayout {
                     spacing: 4px;
                     Rectangle { height: 6px; }
                     SectionTitle { text: "PRESETS"; }

@@ -95,22 +95,25 @@ mpv, FFmpeg and yt-dlp are inside the other two.
     gamma, sharpening and random noise.
   - *Shaders*: the picture as on a screen of the past: a CRT (scanlines, colour
     stripes, a curved glass if you like), a handheld's LCD grid, or a worn VHS
-    tape. CRT and LCD draw it in 240, 360, 480 or 576 lines. One at a time, and
-    over the picture only: subtitles and controls stay sharp.
-    The look before it is **mpv shaders**: your own, from a folder chosen there
-    or in Settings (and up to three folders deep in it): files made for mpv
-    (`.glsl` or `.hook`, with `//!HOOK` lines), such as Anime4K's. They are
-    listed once the look is picked. Several can be on, and run in the order you
-    turn them on; picking another look turns them off. RetroArch's and
-    ReShade's are of other kinds and are not listed here. One that can't be
-    compiled turns them all off, and Viddy says so; a heavy one makes playback
-    stutter. On phones those that need compute shaders can't be turned on.
-    The last look is **RetroArch**: its shader presets (`.slangp`), run by
+    tape. CRT and LCD draw it in 240, 360, 480 or 576 lines. All the choices
+    here stack: any of them can be on together, and "None" turns them all off.
+    They go over the picture only: subtitles and controls stay sharp.
+    **mpv shaders** are your own, from a folder chosen there or in Settings (and
+    up to three folders deep in it): files made for mpv (`.glsl` or `.hook`,
+    with `//!HOOK` lines), such as Anime4K's. Click the choice to show or hide
+    the list. Several can be on, and run in the order you turn them on, before
+    VHS, LCD and CRT. RetroArch's and ReShade's are of other kinds and are not
+    listed here. One that can't be compiled turns them all off, and Viddy says
+    so; a heavy one makes playback stutter. On phones those that need compute
+    shaders can't be turned on.
+    **RetroArch** is its shader presets (`.slangp`), run after all the others by
     [librashader](https://github.com/SnowflakePowered/librashader) from a folder
     of yours; none come with Viddy. Choose RetroArch's `shaders_slang` folder,
     or a copy of [slang-shaders](https://github.com/libretro/slang-shaders),
-    there or in Settings, then go through its folders or search them. One preset
-    at a time, over the picture in 240, 360, 480 or 576 lines. Unlike the other
+    there or in Settings, click the choice, then go through its folders or search
+    them. One preset
+    at a time, over the picture in 240, 360, 480 or 576 lines, so it redraws what the
+    others drew at that size and their finest detail is lost. Unlike the other
     looks it takes the subtitles with it, as they are drawn into the picture.
     A large preset (Mega Bezel) takes many seconds to load, and heavy ones
     stutter on a weak graphics chip. Not all can be run: most that expect an

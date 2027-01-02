@@ -174,8 +174,9 @@ pub struct EnhanceState {
     pub motion_on: bool,
     pub upscale_on: bool,
     pub looks: Vec<OptionRow>,
-    pub look: u32,
-    /// The look picked draws in lines, and how many there may be.
+    /// Which of the looks are on: any number of them.
+    pub looks_on: Vec<bool>,
+    /// A look that is on draws in lines, and how many there may be.
     pub lined: bool,
     pub line_counts: Vec<u32>,
     pub look_lines: u32,
@@ -183,10 +184,6 @@ pub struct EnhanceState {
     pub shaders: Vec<ShaderChoice>,
     pub shader_note: String,
     pub shader_folder_set: bool,
-    /// mpv shaders are picked: those in their folder are to be shown.
-    pub mpv_look: bool,
-    /// The RetroArch look is picked: its folders and presets are to be shown.
-    pub preset_look: bool,
     pub presets: Vec<PresetChoice>,
     pub preset_note: String,
     /// The folder looked at, "" at the top.
@@ -981,7 +978,7 @@ impl Engine {
     }
     pub fn pick_look(&self, i: u32) {
         if let Some(l) = Look::ALL.get(i as usize) {
-            self.with(|s| s.enhance(|e| e.look = *l));
+            self.with(|s| s.pick_look(*l));
         }
     }
     pub fn set_look_lines(&self, lines: u32) {
@@ -1604,8 +1601,8 @@ impl Inner {
                     versions: Vec::new(),
                 })
                 .to_vec(),
-            look: e.look as u32,
-            lined: e.look.lined(),
+            looks_on: s.looks_on(),
+            lined: e.lined(),
             line_counts: LOOK_LINES.to_vec(),
             look_lines: e.look_lines,
             curved: e.curved,
@@ -1620,8 +1617,6 @@ impl Inner {
                 .collect(),
             shader_note: s.shader_note(),
             shader_folder_set: s.settings.shader_folder.is_some(),
-            mpv_look: e.look == Look::Mpv,
-            preset_look: e.look == Look::RetroArch,
             presets: s
                 .preset_rows()
                 .into_iter()
