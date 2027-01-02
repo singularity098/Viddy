@@ -1184,14 +1184,15 @@ impl Session {
         self.changed();
     }
 
-    /// A row of the looks is picked: `Off` turns all of them off, a screen
-    /// or tape goes on or off. (The shaders and presets of your folders are
-    /// picked one by one.)
+    /// A row of the looks is picked: `Off` turns all of them and the
+    /// upscaling off, a screen or tape goes on or off. (The shaders and
+    /// presets of your folders are picked one by one.)
     pub fn pick_look(&mut self, look: Look) {
         self.enhance(|e| match look {
             Look::Off => {
                 (e.crt, e.lcd, e.vhs, e.preset) = (false, false, false, false);
                 e.own = 0;
+                e.upscaler = Upscaler::Off;
             }
             Look::Crt => e.crt = !e.crt,
             Look::Lcd => e.lcd = !e.lcd,

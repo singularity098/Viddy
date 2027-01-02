@@ -194,7 +194,6 @@ fun Note(text: String, side: Dp = 20.dp) {
 /** Their folders, gone through or searched. */
 @Composable
 private fun Presets(store: Store, e: EnhanceState, onChoose: () -> Unit) {
-    SectionTitle("Presets")
     if (e.presetFolderSet) {
         // (Its own, so that typing does not wait for the engine.)
         var words by rememberSaveable { mutableStateOf(e.presetsSearch) }
@@ -246,16 +245,27 @@ private fun PresetLine(name: String, mark: String, on: Boolean, onClick: () -> U
 // ------------------------------------------------------------ enhancements
 
 /** Which tab of the effects is open, and how far down: kept while they are away. */
-class EffectsPlace(tab: Int = 0, var at: Int = 0, mpvOpen: Boolean = false, presetsOpen: Boolean = false) {
+class EffectsPlace(tab: Int = 0, var at: Int = 0) {
     var tab by mutableStateOf(tab)
+
+    companion object {
+        val Saver = listSaver<EffectsPlace, Int>(
+            save = { listOf(it.tab, it.at) },
+            restore = { EffectsPlace(it[0], it[1]) },
+        )
+    }
+}
+
+/** How far down the shaders are, and which lists show: kept while they are away. */
+class ShadersPlace(var at: Int = 0, mpvOpen: Boolean = false, presetsOpen: Boolean = false) {
     /** The lists of mpv's shaders and RetroArch's presets are shown. */
     var mpvOpen by mutableStateOf(mpvOpen)
     var presetsOpen by mutableStateOf(presetsOpen)
 
     companion object {
-        val Saver = listSaver<EffectsPlace, Int>(
-            save = { listOf(it.tab, it.at, if (it.mpvOpen) 1 else 0, if (it.presetsOpen) 1 else 0) },
-            restore = { EffectsPlace(it[0], it[1], it[2] == 1, it[3] == 1) },
+        val Saver = listSaver<ShadersPlace, Int>(
+            save = { listOf(it.at, if (it.mpvOpen) 1 else 0, if (it.presetsOpen) 1 else 0) },
+            restore = { ShadersPlace(it[0], it[1] == 1, it[2] == 1) },
         )
     }
 }
@@ -266,8 +276,6 @@ fun EnhanceSheet(
     store: Store,
     now: NowState?,
     place: EffectsPlace,
-    onChooseShaders: () -> Unit,
-    onChoosePresets: () -> Unit,
     onClose: () -> Unit,
 ) {
     val state by store.enhance.collectAsStateWithLifecycle()
@@ -320,46 +328,6 @@ fun EnhanceSheet(
                 if (e.sliders.any { it.band && it.tab.toInt() == tab }) Equalizer(store, e)
             }
             when (tab) {
-                LOOKS -> {
-                    e.looks.forEachIndexed { i, l ->
-                        val on = e.looksOn.getOrElse(i) { false }
-                        when (i) {
-                            OFF -> Choice(l.label, l.detail, on) { store.send { pickLook(i.toUInt()) } }
-                            MPV -> LookLine(l.label, l.detail, on, place.mpvOpen) { place.mpvOpen = !place.mpvOpen }
-                            RETROARCH -> LookLine(l.label, l.detail, on, place.presetsOpen) {
-                                place.presetsOpen = !place.presetsOpen
-                            }
-                            else -> LookLine(l.label, l.detail, on) { store.send { pickLook(i.toUInt()) } }
-                        }
-                    }
-                    if (e.lined) {
-                        SectionTitle("Lines")
-                        Chips(e.lineCounts.map { "$it" }, e.lineCounts.indexOf(e.lookLines)) { i ->
-                            store.send { setLookLines(e.lineCounts[i]) }
-                        }
-                    }
-                    if (e.looksOn.getOrElse(CRT) { false }) {
-                        SwitchLine("Curved screen", "The glass of an old tube", e.curved) { v -> store.send { setCurved(v) } }
-                    }
-                    if (place.mpvOpen) {
-                        SectionTitle("mpv shaders")
-                        // (The folder may have changed since.)
-                        LaunchedEffect(Unit) { store.send { rescanShaders() } }
-                        e.shaders.forEachIndexed { i, s ->
-                            SwitchLine(
-                                if (s.order > 0u) "${s.order}. ${s.name}" else s.name,
-                                if (s.enabled) "" else "Needs compute shaders, which can't draw on phones",
-                                s.order > 0u,
-                            ) { if (s.enabled) store.send { toggleShader(i.toUInt()) } }
-                        }
-                        if (e.shaderNote.isNotEmpty()) Note(e.shaderNote)
-                        OutlinedButton(onClick = onChooseShaders, Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) {
-                            Text(if (e.shaderFolderSet) "Change folder…" else "Choose folder…")
-                        }
-                    }
-                    if (place.presetsOpen) Presets(store, e, onChoosePresets)
-                    Note("Shaders are for watching: exports on the phone are made without them.")
-                }
                 REPAIR -> {
                     sliders()
                     if (now?.hasVideo == true) {
@@ -545,14 +513,44 @@ fun MotionSheet(store: Store, onClose: () -> Unit) {
     }
 }
 
-/** The upscaling: its models. */
+/** The upscaling and the shaders, in the order they are applied in. */
 @Composable
-fun UpscaleSheet(store: Store, onClose: () -> Unit) {
+fun ShadersSheet(
+    store: Store,
+    place: ShadersPlace,
+    onChooseShaders: () -> Unit,
+    onChoosePresets: () -> Unit,
+    onClose: () -> Unit,
+) {
     val state by store.enhance.collectAsStateWithLifecycle()
     val e = state ?: return
-    LowSheet(onClose) {
-        Title("Upscaling")
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+    LowSheet(onClose, fixed = true) {
+        Title("Shaders & Upscaling") {
+            Switch(
+                e.enabled, { v -> store.send { setEnhanced(v) } },
+                Modifier.semantics { contentDescription = "All enhancements" },
+            )
+        }
+        val scroll = remember { ScrollState(place.at) }
+        LaunchedEffect(scroll) { snapshotFlow { scroll.value }.collect { place.at = it } }
+        Column(
+            Modifier
+                .weight(1f)
+                .scrollbar(scroll, MaterialTheme.colorScheme.onSurfaceVariant)
+                .verticalScroll(scroll)
+                .graphicsLayer(alpha = if (e.enabled) 1f else 0.5f)
+                .padding(vertical = 8.dp),
+        ) {
+            OutlinedButton(
+                onClick = { store.send { pickLook(OFF.toUInt()) } },
+                Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+            ) { Text("Turn all off") }
+            @Composable
+            fun look(i: Int, open: Boolean? = null, onClick: () -> Unit = { store.send { pickLook(i.toUInt()) } }) {
+                val l = e.looks.getOrNull(i) ?: return
+                LookLine(l.label, l.detail, e.looksOn.getOrElse(i) { false }, open, onClick)
+            }
+            SectionTitle("Upscaling")
             e.upscalers.forEachIndexed { i, m ->
                 val picked = e.upscaler.toInt() == i
                 Choice(m.label, m.detail, picked, m.enabled) { store.send { pickUpscaler(i.toUInt()) } }
@@ -570,20 +568,54 @@ fun UpscaleSheet(store: Store, onClose: () -> Unit) {
             }
             if (e.upscaleStatus.isNotEmpty()) Note(e.upscaleStatus)
             if (e.upscaleOn) Note(HARD_WORK)
+            look(MPV, place.mpvOpen) { place.mpvOpen = !place.mpvOpen }
+            if (place.mpvOpen) {
+                // (The folder may have changed since.)
+                LaunchedEffect(Unit) { store.send { rescanShaders() } }
+                e.shaders.forEachIndexed { j, s ->
+                    SwitchLine(
+                        if (s.order > 0u) "${s.order}. ${s.name}" else s.name,
+                        if (s.enabled) "" else "Needs compute shaders, which can't draw on phones",
+                        s.order > 0u,
+                    ) { if (s.enabled) store.send { toggleShader(j.toUInt()) } }
+                }
+                if (e.shaderNote.isNotEmpty()) Note(e.shaderNote)
+                OutlinedButton(onClick = onChooseShaders, Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) {
+                    Text(if (e.shaderFolderSet) "Change folder…" else "Choose folder…")
+                }
+            }
+            SectionTitle("Built-in")
+            look(VHS)
+            look(LCD)
+            look(CRT)
+            if (e.looksOn.getOrElse(CRT) { false }) {
+                SwitchLine("Curved screen", "The glass of an old tube", e.curved) { v -> store.send { setCurved(v) } }
+            }
+            // (Also while the presets are open, so that picking one moves nothing.)
+            if (e.lined || place.presetsOpen) {
+                SectionTitle("Lines")
+                Chips(e.lineCounts.map { "$it" }, e.lineCounts.indexOf(e.lookLines)) { n ->
+                    store.send { setLookLines(e.lineCounts[n]) }
+                }
+            }
+            look(RETROARCH, place.presetsOpen) { place.presetsOpen = !place.presetsOpen }
+            if (place.presetsOpen) Presets(store, e, onChoosePresets)
+            Note("Shaders are for watching: exports on the phone are made without them.")
         }
     }
 }
 
 private const val HARD_WORK = "This works the phone hard: it gets warm, and the battery empties faster."
 
-private val EffectTabs = listOf("Picture", "Shaders", "Repair", "Shape", "HDR", "Sound")
-private const val LOOKS = 1
-private const val REPAIR = 2
-private const val SHAPE = 3
-private const val HDR = 4
+private val EffectTabs = listOf("Picture", "Repair", "Shape", "HDR", "Sound")
+private const val REPAIR = 1
+private const val SHAPE = 2
+private const val HDR = 3
 private const val OFF = 0
-private const val CRT = 1
-private const val MPV = 4
+private const val MPV = 1
+private const val VHS = 2
+private const val LCD = 3
+private const val CRT = 4
 private const val RETROARCH = 5
 
 // --------------------------------------------------------------- 3D and VR

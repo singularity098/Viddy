@@ -12,8 +12,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use viddy_core::disc::{self, Part};
 use viddy_core::enhance::{
-    self, Aspect, Deinterlace, Interpolation, ToneCurve, Upscaler, INTERPOLATION_HEIGHTS,
-    LOOK_LINES, SLIDERS, UPSCALE_HEIGHTS,
+    self, Aspect, Deinterlace, Interpolation, ToneCurve, INTERPOLATION_HEIGHTS, LOOK_LINES,
+    SLIDERS, UPSCALE_HEIGHTS,
 };
 use viddy_core::export::{Container, VideoCodec, HEIGHTS, QUALITIES};
 use viddy_core::online::{Cookies, SAVE_AS};
@@ -1738,7 +1738,7 @@ impl App {
         g.set_eq_on(e.eq_on);
         g.set_effects_on(e.enabled && e.effects_on());
         g.set_motion_on(e.enabled && e.interpolation != Interpolation::Off);
-        g.set_upscale_on(e.enabled && e.upscaler != Upscaler::Off);
+        g.set_shaders_on(e.enabled && e.shaders_on());
         let rest = enhance::Enhancements::default();
         let effects: Vec<Effect> = SLIDERS
             .iter()

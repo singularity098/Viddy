@@ -229,18 +229,18 @@ impl Deinterlace {
     }
 }
 
-/// The rows of the list of looks: screens and tapes of the past, for the
-/// picture to look as if on, and your own shaders. All but `Off`, which turns
-/// the others off, can be on together.
+/// The looks: screens and tapes of the past, for the picture to look as if
+/// on, and your own shaders, in the order they are applied in. All but `Off`,
+/// which turns all of them and the upscaling off, can be on together.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Look {
     #[default]
     Off,
-    Crt,
-    Lcd,
-    Vhs,
     /// Shaders made for mpv, from a folder of yours.
     Mpv,
+    Vhs,
+    Lcd,
+    Crt,
     /// One of RetroArch's presets, from a folder of yours.
     RetroArch,
 }
@@ -248,29 +248,29 @@ pub enum Look {
 impl Look {
     pub const ALL: [Look; 6] = [
         Look::Off,
-        Look::Crt,
-        Look::Lcd,
-        Look::Vhs,
         Look::Mpv,
+        Look::Vhs,
+        Look::Lcd,
+        Look::Crt,
         Look::RetroArch,
     ];
     pub fn label(self) -> &'static str {
         match self {
             Look::Off => "None",
-            Look::Crt => "CRT",
-            Look::Lcd => "LCD grid",
-            Look::Vhs => "VHS",
             Look::Mpv => "mpv shaders",
+            Look::Vhs => "VHS",
+            Look::Lcd => "LCD grid",
+            Look::Crt => "CRT",
             Look::RetroArch => "RetroArch",
         }
     }
     pub fn detail(self) -> &'static str {
         match self {
             Look::Off => "The picture as it is.",
-            Look::Crt => "A picture tube: scanlines and stripes of colour.",
-            Look::Lcd => "A handheld's screen: square pixels with gaps between.",
-            Look::Vhs => "A worn video tape: smeared colour, noise, bad tracking.",
             Look::Mpv => "Shaders made for mpv, from your folder of them.",
+            Look::Vhs => "A worn video tape: smeared colour, noise, bad tracking.",
+            Look::Lcd => "A handheld's screen: square pixels with gaps between.",
+            Look::Crt => "A picture tube: scanlines and stripes of colour.",
             Look::RetroArch => "One of RetroArch's shader presets, from your folder of them.",
         }
     }
@@ -544,12 +544,11 @@ impl Default for Enhancements {
 
 /// The tabs the sliders and choices are sorted into.
 pub const PICTURE: u8 = 0;
-pub const LOOKS: u8 = 1;
-pub const REPAIR: u8 = 2;
-pub const SHAPE: u8 = 3;
-pub const HDR: u8 = 4;
-pub const SOUND: u8 = 5;
-pub const TABS: [&str; 6] = ["Picture", "Shaders", "Repair", "Shape", "HDR", "Sound"];
+pub const REPAIR: u8 = 1;
+pub const SHAPE: u8 = 2;
+pub const HDR: u8 = 3;
+pub const SOUND: u8 = 4;
+pub const TABS: [&str; 5] = ["Picture", "Repair", "Shape", "HDR", "Sound"];
 
 /// The equalizer's bands, in Hz.
 pub const EQ_BANDS: [u32; 10] = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
@@ -697,13 +696,21 @@ impl Enhancements {
         self.set(id, Enhancements::default().get(id));
     }
 
-    /// All sliders and choices back; the upscaling and the motion stay.
+    /// All sliders and choices of the effects back; the shaders, the
+    /// upscaling and the motion stay.
     pub fn reset_effects(&mut self) {
         *self = Enhancements {
             enabled: self.enabled,
             deinterlace: self.deinterlace,
             upscaler: self.upscaler,
             upscale_height: self.upscale_height,
+            crt: self.crt,
+            curved: self.curved,
+            lcd: self.lcd,
+            vhs: self.vhs,
+            look_lines: self.look_lines,
+            preset: self.preset,
+            own: self.own,
             interpolation: self.interpolation,
             factor: self.factor,
             rife_full: self.rife_full,
@@ -714,8 +721,8 @@ impl Enhancements {
         };
     }
 
-    /// The choices that are not as they were, in words.
-    fn choices_on(&self) -> Vec<String> {
+    /// The looks and shaders that are on, in words.
+    fn looks_words(&self) -> Vec<String> {
         let mut out = Vec::new();
         for (on, look) in [
             (self.crt, Look::Crt),
@@ -732,6 +739,12 @@ impl Enhancements {
             1 => out.push("1 mpv shader".into()),
             n => out.push(format!("{n} mpv shaders")),
         }
+        out
+    }
+
+    /// The other choices that are not as they were, in words.
+    fn choices_on(&self) -> Vec<String> {
+        let mut out = Vec::new();
         if self.rotate != 0 {
             out.push(format!("Rotated {}°", self.rotate));
         }
@@ -775,6 +788,7 @@ impl Enhancements {
                 format!("{of}{} {}", s.1, value_label(s.0, self.get(s.0)))
             })
             .collect();
+        out.extend(self.looks_words());
         out.extend(self.choices_on());
         out
     }
@@ -791,9 +805,14 @@ impl Enhancements {
         }
     }
 
-    /// Any of the standard effects is on.
+    /// Any of the standard effects is on (the looks are not among them).
     pub fn effects_on(&self) -> bool {
         SLIDERS.iter().any(|s| self.counts(s.0)) || !self.choices_on().is_empty()
+    }
+
+    /// Any of the shaders is on, or the upscaling.
+    pub fn shaders_on(&self) -> bool {
+        self.upscaler != Upscaler::Off || !self.looks_words().is_empty()
     }
 
     pub fn ai_on(&self) -> bool {
@@ -802,7 +821,7 @@ impl Enhancements {
 
     /// Anything changes the picture.
     pub fn active(&self) -> bool {
-        self.enabled && (self.effects_on() || self.ai_on())
+        self.enabled && (!self.effects().is_empty() || self.ai_on())
     }
 
     /// The sides cut, in words: "Left 5 % · Top 10 %"; "Off" for none.
@@ -2154,8 +2173,11 @@ mod tests {
         };
         let all = e.export_shader(std::slice::from_ref(&own));
         assert!(all.find("// mine").unwrap() < all.find("Viddy VHS look").unwrap());
+        // The looks are not the effects': they stay when those are reset.
+        assert!(e.shaders_on());
         e.reset_effects();
-        assert!(!e.crt && !e.lcd && !e.vhs && !e.preset);
+        assert!(e.crt && e.lcd && e.vhs && e.preset && e.own == 1);
+        assert!(e.shaders_on() && !e.effects_on() && e.noise == 0.0);
     }
 
     #[test]

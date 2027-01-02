@@ -17,7 +17,7 @@ import { Icon, Icons, IconArt } from "icons.slint";
 import { TooltipLayer } from "tooltip.slint";
 import { FileItem, Crumb, VideoDir, Suggestion, Effect, Choice, JobRow, ShaderChoice, PresetRow, PresetRow, InfoSection, InfoRow } from "types.slint";
 import { Browser, BrowserPanel } from "browser.slint";
-import { Now, Discs, Subs, Enhance, Look, Panels, Jobs, VideoArea, BottomBar, SubtitlesPanel, EnhancePanel, MotionPanel, UpscalePanel, AdjustPanel, ThreeDPanel, DiscPanel, JobCards } from "player.slint";
+import { Now, Discs, Subs, Enhance, Look, Panels, Jobs, VideoArea, BottomBar, SubtitlesPanel, EnhancePanel, MotionPanel, ShadersPanel, AdjustPanel, ThreeDPanel, DiscPanel, JobCards } from "player.slint";
 import { Prefs, SettingsPanel } from "settings.slint";
 import { About, AboutDialog } from "about.slint";
 import { Info, InfoPopup } from "info.slint";
@@ -499,7 +499,7 @@ export component MainWindow inherits Window {
                 MenuItem { height: 30px; text: "Subtitles & sound…"; clicked => { video-menu.close(); Panels.shown = 1; } }
                 MenuItem { height: 30px; text: "Effects…"; clicked => { video-menu.close(); Panels.shown = 2; } }
                 MenuItem { height: 30px; text: "Motion interpolation…"; clicked => { video-menu.close(); Panels.shown = 6; } }
-                MenuItem { height: 30px; text: "Upscaling…"; clicked => { video-menu.close(); Panels.shown = 7; } }
+                MenuItem { height: 30px; text: "Shaders & upscaling…"; clicked => { video-menu.close(); Panels.shown = 7; } }
                 MenuItem { height: 30px; text: "3D & VR…"; clicked => { video-menu.close(); Panels.shown = 4; } }
                 MenuItem { height: 30px; text: "Zoom in here"; clicked => { video-menu.close(); if Now.has-video { Look.nearer(2, root.menu-x - video.width / 2, root.menu-y - video.y - video.height / 2, video.width, video.height); } } }
                 MenuItem { height: 30px; text: "Speed & pitch…"; clicked => { video-menu.close(); Panels.shown = 3; } }
@@ -554,12 +554,13 @@ export component MainWindow inherits Window {
     if Panels.shown == 1: SubtitlesPanel { x: root.width - self.width - 12px; y: root.height - root.bottom-height - self.height - 10px; room: root.room; }
     if Panels.shown == 2: EnhancePanel { x: root.width - self.width - 12px; y: root.height - root.bottom-height - self.height - 10px; room: root.room; tab <=> root.effects-tab; place <=> root.effects-place; }
     if Panels.shown == 6: MotionPanel { x: root.width - self.width - 12px; y: root.height - root.bottom-height - self.height - 10px; room: root.room; }
-    if Panels.shown == 7: UpscalePanel { x: root.width - self.width - 12px; y: root.height - root.bottom-height - self.height - 10px; room: root.room; }
+    if Panels.shown == 7: ShadersPanel { x: root.width - self.width - 12px; y: root.height - root.bottom-height - self.height - 10px; room: root.room; place <=> root.shaders-place; }
     if Panels.shown == 3: AdjustPanel { x: root.width - self.width - 12px; y: root.height - root.bottom-height - self.height - 10px; room: root.room; }
     if Panels.shown == 4: ThreeDPanel { x: root.width - self.width - 12px; y: root.height - root.bottom-height - self.height - 10px; room: root.room; }
     if Panels.shown == 5 && Discs.open: DiscPanel { x: root.width - self.width - 12px; y: root.height - root.bottom-height - self.height - 10px; room: root.room; }
     in-out property <int> effects-tab;
     in-out property <length> effects-place;
+    in-out property <length> shaders-place;
     property <int> panel: Panels.shown;
     changed panel => { if self.panel > 0 { Panels.opened(); } }
 

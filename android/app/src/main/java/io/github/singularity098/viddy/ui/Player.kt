@@ -103,7 +103,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** Which sheet is up. */
-private enum class Sheet { Subtitles, Enhance, Motion, Upscale, ThreeD, Speed, More }
+private enum class Sheet { Subtitles, Enhance, Motion, Shaders, ThreeD, Speed, More }
 
 /** The buttons beside play, and play itself where there is little height. */
 private val SMALL = 42.dp
@@ -151,6 +151,7 @@ fun PlayerScreen(
     val watching = open && !music
     var sheet by rememberSaveable { mutableStateOf<Sheet?>(null) }
     val effects = rememberSaveable(saver = EffectsPlace.Saver) { EffectsPlace() }
+    val shaders = rememberSaveable(saver = ShadersPlace.Saver) { ShadersPlace() }
     // The information over the video.
     var info by rememberSaveable { mutableStateOf(false) }
     var surface by remember { mutableStateOf<SurfaceView?>(null) }
@@ -307,13 +308,13 @@ fun PlayerScreen(
 
     if (!small) when (sheet) {
         Sheet.Subtitles -> SubtitlesSheet(store, now, onFile = onSubtitleFile, onClose = { sheet = null })
-        Sheet.Enhance -> EnhanceSheet(
-            store, now, effects,
+        Sheet.Enhance -> EnhanceSheet(store, now, effects, onClose = { sheet = null })
+        Sheet.Motion -> MotionSheet(store, onClose = { sheet = null })
+        Sheet.Shaders -> ShadersSheet(
+            store, shaders,
             onChooseShaders = onChooseShaders, onChoosePresets = onChoosePresets,
             onClose = { sheet = null },
         )
-        Sheet.Motion -> MotionSheet(store, onClose = { sheet = null })
-        Sheet.Upscale -> UpscaleSheet(store, onClose = { sheet = null })
         Sheet.ThreeD -> ThreeDSheet(store, onClose = { sheet = null })
         Sheet.Speed -> SpeedSheet(store, now, onClose = { sheet = null })
         Sheet.More -> MoreSheet(
@@ -504,8 +505,8 @@ private fun Controls(
         val better = @Composable { size: Dp ->
             val motion = enhance?.motionOn == true
             Tool(ViddyIcons.Motion, "Motion interpolation", motion, dim, size, isSwitch = true) { onSheet(Sheet.Motion) }
-            val upscale = enhance?.upscaleOn == true
-            Tool(ViddyIcons.Upscale, "Upscaling", upscale, dim, size, isSwitch = true) { onSheet(Sheet.Upscale) }
+            val shaders = enhance?.shadersOn == true
+            Tool(ViddyIcons.Upscale, "Shaders and upscaling", shaders, dim, size, isSwitch = true) { onSheet(Sheet.Shaders) }
             Tool(ViddyIcons.Adjust, "Effects", enhance?.effectsOn == true, dim, size) { onSheet(Sheet.Enhance) }
             if (canTurn) {
                 Tool(ViddyIcons.Rotate, "Turn the screen", false, dim, size, onClick = onTurn)

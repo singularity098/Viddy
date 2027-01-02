@@ -77,15 +77,47 @@ mpv, FFmpeg and yt-dlp are inside the other two.
   or from a file you choose), with their size and delay; also the sound tracks.
   TTML (.ttml, .dfxp) is converted to SRT, without its colours and places.
 - **Enhancements**, changed while the video plays. Three buttons: the effects,
-  motion interpolation and upscaling. Each is lit while what it opens is on.
+  motion interpolation, and shaders and upscaling. Each is lit while what it
+  opens is on.
   - *Motion interpolation*: more frames a second, by RIFE, a neural network,
     or MVTools' motion estimation, which is much lighter and needs no graphics
     card.
-  - *Resolution upscaling*: AMD's FSR 1, which is no neural network but very
-    quick, or the networks NNEDI3, ArtCNN and Real-ESRGAN.
-  - Each of those lists starts with what asks the least of the computer. An
-    upscaler that comes in several versions is one entry, with the versions
-    below it once it is picked.
+  - *Shaders & Upscaling*: four groups, listed in the order they are applied
+    in. The effects' sharpening, colors and noise come in after the first.
+    "Turn all off" turns off all four.
+    - **Upscaling**: AMD's FSR 1, which is no neural network but very quick, or
+      the networks NNEDI3, ArtCNN and Real-ESRGAN. One at a time.
+    - **mpv shaders** are your own, from a folder chosen there or in Settings
+      (and up to three folders deep in it): files made for mpv (`.glsl` or
+      `.hook`, with `//!HOOK` lines), such as Anime4K's. Click the choice to
+      show or hide the list. Several can be on, and run in the order you turn
+      them on. RetroArch's and ReShade's are of other kinds and are not listed
+      here. One that can't be compiled turns them all off, and Viddy says so; a
+      heavy one makes playback stutter. On phones those that need compute
+      shaders can't be turned on.
+    - **Built-in**: the picture as on a screen of the past: a worn VHS tape, a
+      handheld's LCD grid, or a CRT (scanlines, colour stripes, a curved glass
+      if you like). CRT and LCD draw it in 240, 360, 480 or 576 lines. Any of
+      them can be on together. Like the mpv shaders they go over the picture
+      only: subtitles and controls stay sharp.
+    - **RetroArch** is its shader presets (`.slangp`), run by
+      [librashader](https://github.com/SnowflakePowered/librashader) from a
+      folder of yours; none come with Viddy. Choose RetroArch's `shaders_slang`
+      folder, or a copy of
+      [slang-shaders](https://github.com/libretro/slang-shaders), there or in
+      Settings, click the choice, then go through its folders or search them.
+      One preset at a time, over the picture in 240, 360, 480 or 576 lines, so
+      it redraws what the others drew at that size and their finest detail is
+      lost. Unlike the others it takes the subtitles with it, as they are drawn
+      into the picture. A large preset (Mega Bezel) takes many seconds to load,
+      and heavy ones stutter on a weak graphics chip. Not all can be run: most
+      that expect an HDR screen can't, nor the older `.glslp` and `.glsl` ones.
+      On a phone, copy the folder to its storage; while a preset is on, Viddy
+      draws the video itself with OpenGL ES, and Dolby Vision that it can't
+      convert is shown without the preset.
+  - The lists of upscalers and of motion interpolation start with what asks the
+    least of the computer. An upscaler that comes in several versions is one
+    entry, with the versions below it once it is picked.
   - What makes the picture larger or smoother is told beside its size and
     frame rate: "1920×1080 ArtCNN · 30→60 fps RIFE · H.264"; and below
     that, whether the graphics card or the processor does it: "Upscaling on the
@@ -93,34 +125,6 @@ mpv, FFmpeg and yt-dlp are inside the other two.
 - **Effects**, in tabs:
   - *Picture*: brightness, contrast, saturation, vibrance, color temperature,
     gamma, sharpening and random noise.
-  - *Shaders*: the picture as on a screen of the past: a CRT (scanlines, colour
-    stripes, a curved glass if you like), a handheld's LCD grid, or a worn VHS
-    tape. CRT and LCD draw it in 240, 360, 480 or 576 lines. All the choices
-    here stack: any of them can be on together, and "None" turns them all off.
-    They go over the picture only: subtitles and controls stay sharp.
-    **mpv shaders** are your own, from a folder chosen there or in Settings (and
-    up to three folders deep in it): files made for mpv (`.glsl` or `.hook`,
-    with `//!HOOK` lines), such as Anime4K's. Click the choice to show or hide
-    the list. Several can be on, and run in the order you turn them on, before
-    VHS, LCD and CRT. RetroArch's and ReShade's are of other kinds and are not
-    listed here. One that can't be compiled turns them all off, and Viddy says
-    so; a heavy one makes playback stutter. On phones those that need compute
-    shaders can't be turned on.
-    **RetroArch** is its shader presets (`.slangp`), run after all the others by
-    [librashader](https://github.com/SnowflakePowered/librashader) from a folder
-    of yours; none come with Viddy. Choose RetroArch's `shaders_slang` folder,
-    or a copy of [slang-shaders](https://github.com/libretro/slang-shaders),
-    there or in Settings, click the choice, then go through its folders or search
-    them. One preset
-    at a time, over the picture in 240, 360, 480 or 576 lines, so it redraws what the
-    others drew at that size and their finest detail is lost. Unlike the other
-    looks it takes the subtitles with it, as they are drawn into the picture.
-    A large preset (Mega Bezel) takes many seconds to load, and heavy ones
-    stutter on a weak graphics chip. Not all can be run: most that expect an
-    HDR screen can't, nor the older `.glslp` and `.glsl` ones. On a phone, copy
-    the folder to its storage; while a preset is on, Viddy draws the video
-    itself with OpenGL ES, and Dolby Vision that it can't convert is shown
-    without the preset.
   - *Repair*: removal of noise (hqdn3d), of the blocks of heavy compression
     and of color bands; stabilization of a shaky picture; deinterlacing; and
     inverse telecine, which gives film shown at 30 frames a second its 24 back.

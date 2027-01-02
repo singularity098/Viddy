@@ -173,6 +173,8 @@ pub struct EnhanceState {
     pub effects_on: bool,
     pub motion_on: bool,
     pub upscale_on: bool,
+    /// The upscaling or a shader is on.
+    pub shaders_on: bool,
     pub looks: Vec<OptionRow>,
     /// Which of the looks are on: any number of them.
     pub looks_on: Vec<bool>,
@@ -1593,6 +1595,7 @@ impl Inner {
             effects_on: e.enabled && e.effects_on(),
             motion_on: e.enabled && e.interpolation != Interpolation::Off,
             upscale_on: e.enabled && e.upscaler != Upscaler::Off,
+            shaders_on: e.enabled && e.shaders_on(),
             looks: Look::ALL
                 .map(|l| OptionRow {
                     label: l.label().into(),
