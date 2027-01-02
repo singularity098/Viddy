@@ -210,7 +210,10 @@ export component MainWindow inherits Window {
     in property <bool> window-maximized;
     // How much bigger than the system's size everything is drawn (from Rust).
     in property <float> zoom: 1;
-    in property <bool> hover-opens: true;
+    // Whether resting the mouse on the left, or the right, edge brings its
+    // panel in (set in the settings).
+    in property <bool> hover-left: true;
+    in property <bool> hover-right: true;
     in property <[string]> theme-names: Theme.names;
     in-out property <string> toast;
     in property <bool> toast-error;
@@ -273,7 +276,9 @@ export component MainWindow inherits Window {
     property <length> right-width: min(580px, root.width * 0.92);
     // (Below the title bar over a fullscreen window, while that stays.)
     property <length> side-top: root.top-pos > 0 && !root.top-by-hover ? root.top-bar-height : root.top-inset;
-    property <length> side-height: root.height - root.side-top - root.bottom-height;
+    // The sidebars reach to the bottom, over the bar: a small screen has no
+    // height to spare.
+    property <length> side-height: root.height - root.side-top;
 
     // In fullscreen the bar goes when the mouse has rested on a video that
     // plays.
@@ -575,7 +580,7 @@ export component MainWindow inherits Window {
         background: Colors.rgba(0, 0, 0, 0.55 * max(root.left-pos, root.right-pos));
         TouchArea {
             y: 0;
-            height: root.side-height;
+            height: root.side-height - root.bottom-height;
             pointer-event(e) => {
                 if e.kind == PointerEventKind.up {
                     root.close-left();
@@ -622,7 +627,7 @@ export component MainWindow inherits Window {
         }
         tap => { root.open-left(); }
         hover => {
-            if root.hover-opens && root.left-pos == 0 && root.right-pos == 0 {
+            if root.hover-left && root.left-pos == 0 && root.right-pos == 0 {
                 root.open-left();
                 root.left-by-hover = true;
             }
@@ -666,7 +671,7 @@ export component MainWindow inherits Window {
         }
         tap => { root.open-right(); }
         hover => {
-            if root.hover-opens && root.left-pos == 0 && root.right-pos == 0 {
+            if root.hover-right && root.left-pos == 0 && root.right-pos == 0 {
                 root.open-right();
                 root.right-by-hover = true;
             }
