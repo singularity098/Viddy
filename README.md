@@ -97,7 +97,15 @@ mpv, FFmpeg and yt-dlp are inside the other two.
     stripes, a curved glass if you like), a handheld's LCD grid, or a worn VHS
     tape. CRT and LCD draw it in 240, 360, 480 or 576 lines. One at a time, and
     over the picture only: subtitles and controls stay sharp.
-    The fourth look is **RetroArch**: its shader presets (`.slangp`), run by
+    The look before it is **mpv shaders**: your own, from a folder chosen there
+    or in Settings (and up to three folders deep in it): files made for mpv
+    (`.glsl` or `.hook`, with `//!HOOK` lines), such as Anime4K's. They are
+    listed once the look is picked. Several can be on, and run in the order you
+    turn them on; picking another look turns them off. RetroArch's and
+    ReShade's are of other kinds and are not listed here. One that can't be
+    compiled turns them all off, and Viddy says so; a heavy one makes playback
+    stutter. On phones those that need compute shaders can't be turned on.
+    The last look is **RetroArch**: its shader presets (`.slangp`), run by
     [librashader](https://github.com/SnowflakePowered/librashader) from a folder
     of yours; none come with Viddy. Choose RetroArch's `shaders_slang` folder,
     or a copy of [slang-shaders](https://github.com/libretro/slang-shaders),
@@ -110,13 +118,6 @@ mpv, FFmpeg and yt-dlp are inside the other two.
     the folder to its storage; while a preset is on, Viddy draws the video
     itself with OpenGL ES, and Dolby Vision that it can't convert is shown
     without the preset.
-    Below them are **your own shaders**, from a folder chosen there or in
-    Settings (and up to three folders deep in it): files made for mpv (`.glsl`
-    or `.hook`, with `//!HOOK` lines), such as Anime4K's. Several can be on, and
-    run in the order you turn them on. RetroArch's and ReShade's are of other
-    kinds and are not listed here. One that can't be compiled turns them all off, and
-    Viddy says so; a heavy one makes playback stutter. On phones those that
-    need compute shaders can't be turned on.
   - *Repair*: removal of noise (hqdn3d), of the blocks of heavy compression
     and of color bands; stabilization of a shaky picture; deinterlacing; and
     inverse telecine, which gives film shown at 30 frames a second its 24 back.
@@ -412,7 +413,7 @@ The desktop and Android versions do the same, except:
 | --- | --- | --- | --- |
 | RIFE | playing and exporting | no | the model is too slow for phones so far |
 | Upscaling in exports | yes | no | the FFmpeg there can't use the graphics chip for it |
-| Shaders (CRT, LCD, VHS, your own) in exports | with Vulkan | no | they are shaders, which only the graphics chip can run in an export |
+| Shaders (CRT, LCD, VHS, mpv shaders) in exports | with Vulkan | no | they are shaders, which only the graphics chip can run in an export |
 | RetroArch presets in exports | no | no | FFmpeg, which exports, can't run them |
 | Real-ESRGAN | playing and exporting | no | far too much work for phones |
 | ArtCNN | yes | no | it is made of compute shaders, which can't draw pictures in the OpenGL ES of phones, which leaves them FSR 1 and NNEDI3 |

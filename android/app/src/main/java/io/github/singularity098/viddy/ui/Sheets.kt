@@ -305,21 +305,23 @@ fun EnhanceSheet(
                     if (e.look.toInt() == CRT) {
                         SwitchLine("Curved screen", "The glass of an old tube", e.curved) { v -> store.send { setCurved(v) } }
                     }
+                    if (e.mpvLook) {
+                        SectionTitle("mpv shaders")
+                        // (The folder may have changed since.)
+                        LaunchedEffect(Unit) { store.send { rescanShaders() } }
+                        e.shaders.forEachIndexed { i, s ->
+                            SwitchLine(
+                                if (s.order > 0u) "${s.order}. ${s.name}" else s.name,
+                                if (s.enabled) "" else "Needs compute shaders, which can't draw on phones",
+                                s.order > 0u,
+                            ) { if (s.enabled) store.send { toggleShader(i.toUInt()) } }
+                        }
+                        if (e.shaderNote.isNotEmpty()) Note(e.shaderNote)
+                        OutlinedButton(onClick = onChooseShaders, Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) {
+                            Text(if (e.shaderFolderSet) "Change folder…" else "Choose folder…")
+                        }
+                    }
                     if (e.presetLook) Presets(store, e, onChoosePresets)
-                    SectionTitle("Your shaders")
-                    // (The folder may have changed since.)
-                    LaunchedEffect(Unit) { store.send { rescanShaders() } }
-                    e.shaders.forEachIndexed { i, s ->
-                        SwitchLine(
-                            if (s.order > 0u) "${s.order}. ${s.name}" else s.name,
-                            if (s.enabled) "" else "Needs compute shaders, which can't draw on phones",
-                            s.order > 0u,
-                        ) { if (s.enabled) store.send { toggleShader(i.toUInt()) } }
-                    }
-                    if (e.shaderNote.isNotEmpty()) Note(e.shaderNote)
-                    OutlinedButton(onClick = onChooseShaders, Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) {
-                        Text(if (e.shaderFolderSet) "Change folder…" else "Choose folder…")
-                    }
                     Note("Shaders are for watching: exports on the phone are made without them.")
                 }
                 REPAIR -> {

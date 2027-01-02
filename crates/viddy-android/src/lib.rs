@@ -183,6 +183,8 @@ pub struct EnhanceState {
     pub shaders: Vec<ShaderChoice>,
     pub shader_note: String,
     pub shader_folder_set: bool,
+    /// mpv shaders are picked: those in their folder are to be shown.
+    pub mpv_look: bool,
     /// The RetroArch look is picked: its folders and presets are to be shown.
     pub preset_look: bool,
     pub presets: Vec<PresetChoice>,
@@ -1618,6 +1620,7 @@ impl Inner {
                 .collect(),
             shader_note: s.shader_note(),
             shader_folder_set: s.settings.shader_folder.is_some(),
+            mpv_look: e.look == Look::Mpv,
             preset_look: e.look == Look::RetroArch,
             presets: s
                 .preset_rows()

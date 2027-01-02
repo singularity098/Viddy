@@ -239,11 +239,11 @@ fun SettingsScreen(
 
             item { SectionTitle("Shaders") }
             item {
-                ButtonRow("Shader folder", s.shaderFolder ?: "For your own shaders, made for mpv", "Choose…") { onPickFolder("shaders") }
+                ButtonRow("mpv shaders", s.shaderFolder ?: "Shaders made for mpv, not included", "Choose…") { onPickFolder("shaders") }
             }
             if (s.shaderFolder != null) item {
                 TextButton(onClick = { store.send { setShaderFolder(null) } }, Modifier.padding(horizontal = 8.dp)) {
-                    Text("Use no shader folder")
+                    Text("Use no mpv shaders folder")
                 }
             }
             item {

@@ -1174,8 +1174,9 @@ impl Session {
     pub fn enhance(&mut self, f: impl FnOnce(&mut Enhancements)) {
         f(&mut self.settings.enhancements);
         // (Reset, or forgotten.)
-        if self.settings.enhancements.own == 0 {
+        if self.settings.enhancements.own == 0 || self.settings.enhancements.look != Look::Mpv {
             self.own_on.clear();
+            self.settings.enhancements.own = 0;
         }
         if self.settings.enhancements.look != Look::RetroArch {
             self.preset_on = None;
@@ -1425,7 +1426,7 @@ impl Session {
         }
     }
 
-    // ----------------------------------------------------- your own shaders
+    // ------------------------------------------------------------ mpv's shaders
 
     /// The folder looked in (none: not chosen).
     pub fn set_shader_folder(&mut self, dir: Option<PathBuf>) {
@@ -1488,7 +1489,10 @@ impl Session {
             None if self.shader_rows()[i].enabled => self.own_on.push(path),
             None => return,
         }
+        self.settings.enhancements.look = Look::Mpv;
+        self.preset_on = None;
         self.tell_own();
+        self.changed();
     }
 
     /// What is to be said below them.
@@ -2306,7 +2310,7 @@ impl Session {
                     self.own_on.clear();
                     self.tell_own();
                     out.push(Notice::Toast(
-                        "Your shaders are off: one of them doesn't work here".into(),
+                        "The mpv shaders are off: one of them doesn't work here".into(),
                         true,
                     ));
                 }

@@ -1403,7 +1403,7 @@ impl Player {
         // own file.
         let mut shaders = shaders;
         if self.enhancements.enabled {
-            enhance::add_own(&mut shaders, &self.own_shaders);
+            shaders.extend_from_slice(&self.own_shaders);
         }
         if in_view {
             // After the upscaling, before what is done at the screen's size.

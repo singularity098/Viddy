@@ -237,18 +237,28 @@ pub enum Look {
     Crt,
     Lcd,
     Vhs,
+    /// Shaders made for mpv, from a folder of yours.
+    Mpv,
     /// One of RetroArch's presets, from a folder of yours.
     RetroArch,
 }
 
 impl Look {
-    pub const ALL: [Look; 5] = [Look::Off, Look::Crt, Look::Lcd, Look::Vhs, Look::RetroArch];
+    pub const ALL: [Look; 6] = [
+        Look::Off,
+        Look::Crt,
+        Look::Lcd,
+        Look::Vhs,
+        Look::Mpv,
+        Look::RetroArch,
+    ];
     pub fn label(self) -> &'static str {
         match self {
             Look::Off => "None",
             Look::Crt => "CRT",
             Look::Lcd => "LCD grid",
             Look::Vhs => "VHS",
+            Look::Mpv => "mpv shaders",
             Look::RetroArch => "RetroArch",
         }
     }
@@ -258,6 +268,7 @@ impl Look {
             Look::Crt => "A picture tube: scanlines and stripes of colour.",
             Look::Lcd => "A handheld's screen: square pixels with gaps between.",
             Look::Vhs => "A worn video tape: smeared colour, noise, bad tracking.",
+            Look::Mpv => "Shaders made for mpv, from your folder of them.",
             Look::RetroArch => "One of RetroArch's shader presets, from your folder of them.",
         }
     }
@@ -700,13 +711,14 @@ impl Enhancements {
     /// The choices that are not as they were, in words.
     fn choices_on(&self) -> Vec<String> {
         let mut out = Vec::new();
-        if self.look != Look::Off {
+        // (mpv's shaders are told by how many are on.)
+        if !matches!(self.look, Look::Off | Look::Mpv) {
             out.push(format!("{} look", self.look.label()));
         }
         match self.own {
             0 => {}
-            1 => out.push("1 shader of yours".into()),
-            n => out.push(format!("{n} shaders of yours")),
+            1 => out.push("1 mpv shader".into()),
+            n => out.push(format!("{n} mpv shaders")),
         }
         if self.rotate != 0 {
             out.push(format!("Rotated {}°", self.rotate));
@@ -1020,8 +1032,9 @@ impl Enhancements {
 
     fn look_shader(&self) -> Option<Shader> {
         let code = match self.look {
-            // (Its presets are run by the player, not by mpv.)
-            Look::Off | Look::RetroArch => return None,
+            // (mpv's are added from their files; RetroArch's presets are run
+            // by the player, not by mpv.)
+            Look::Off | Look::Mpv | Look::RetroArch => return None,
             Look::Crt => include_str!("../shaders/crt.glsl"),
             Look::Lcd => include_str!("../shaders/lcd.glsl"),
             Look::Vhs => include_str!("../shaders/vhs.glsl"),
@@ -1491,27 +1504,19 @@ impl Enhancements {
         out
     }
 
-    /// The shaders of an export, as one file; `own` are yours.
+    /// The shaders of an export, as one file; `own` are those from your folder.
     pub fn export_shader(&self, own: &[Shader]) -> String {
         if !self.enabled {
             return String::new();
         }
         // (libplacebo, by Vulkan.)
         let mut shaders = self.shaders(true);
-        add_own(&mut shaders, own);
+        shaders.extend_from_slice(own);
         shaders
             .into_iter()
             .map(|s| s.code + "\n")
             .collect::<String>()
     }
-}
-
-/// Puts your own shaders in their place: after all but the look, which is
-/// the screen they are seen on.
-pub fn add_own(shaders: &mut Vec<Shader>, own: &[Shader]) {
-    let at = shaders.iter().position(|s| s.name.starts_with("look-"));
-    let at = at.unwrap_or(shaders.len());
-    shaders.splice(at..at, own.iter().cloned());
 }
 
 /// A slider's value as it reads: "40", "+12", "10 %".
@@ -2085,7 +2090,7 @@ mod tests {
         for look in Look::ALL {
             e.look = look;
             let p = e.playback(&HD, FULL);
-            let own = !matches!(look, Look::Off | Look::RetroArch);
+            let own = !matches!(look, Look::Off | Look::Mpv | Look::RetroArch);
             assert_eq!(p.shaders.len(), 2 + own as usize);
             let last = p.shaders.last().unwrap();
             assert_eq!(own, last.name.starts_with("look-"));
@@ -2105,8 +2110,11 @@ mod tests {
             name: "own-1.glsl".into(),
             code: "// mine\n".into(),
         };
+        e.look = Look::Mpv;
+        e.own = 1;
+        assert_eq!(e.effects(), ["Noise 10", "1 mpv shader"]);
         let all = e.export_shader(std::slice::from_ref(&own));
-        assert!(all.find("// mine").unwrap() < all.find("Viddy CRT look").unwrap());
+        assert!(all.ends_with("// mine\n\n"), "{all}");
         e.reset_effects();
         assert_eq!(e.look, Look::Off);
     }

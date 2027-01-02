@@ -1337,7 +1337,7 @@ impl App {
         p.set_shader_folder(ss(s
             .shader_folder
             .as_deref()
-            .map_or_else(|| "For your own shaders, made for mpv".into(), tilde)));
+            .map_or_else(|| "Shaders made for mpv, not included".into(), tilde)));
         p.set_preset_folder_set(s.preset_folder.is_some());
         p.set_preset_folder(ss(s
             .preset_folder
@@ -1817,6 +1817,7 @@ impl App {
         g.set_shaders(ModelRc::new(VecModel::from(shaders)));
         g.set_shader_note(ss(self.session.shader_note()));
         g.set_shader_folder_set(self.session.settings.shader_folder.is_some());
+        g.set_mpv_look(e.look == enhance::Look::Mpv);
         g.set_preset_look(e.look == enhance::Look::RetroArch);
         let presets: Vec<PresetRow> = self
             .session

@@ -129,7 +129,8 @@ export global Enhance {
     callback set-look-lines(int);
     in property <bool> curved;
     callback set-curved(bool);
-    // Your own, from your folder.
+    // mpv's shaders, from your folder, while they are picked.
+    in property <bool> mpv-look;
     in property <[ShaderChoice]> shaders;
     in property <string> shader-note;
     in property <bool> shader-folder-set;
@@ -853,6 +854,28 @@ export component EnhancePanel inherits Panel {
                     text: "Curved screen";
                     Toggle { y: (parent.height - self.height) / 2; checked: Enhance.curved; toggled(v) => { Enhance.set-curved(v); } }
                 }
+                if Enhance.mpv-look: VerticalLayout {
+                    spacing: 4px;
+                    Rectangle { height: 6px; }
+                    SectionTitle { text: "MPV SHADERS"; }
+                    for s[i] in Enhance.shaders: Row {
+                        height: 44px;
+                        text: s.name;
+                        detail: !s.enabled ? "Needs compute shaders, which can't draw here" : "";
+                        if s.order > 0: Text { text: s.order; color: Theme.text-dim; vertical-alignment: center; }
+                        Toggle {
+                            y: (parent.height - self.height) / 2;
+                            enabled: s.enabled;
+                            checked: s.order > 0;
+                            toggled => { Enhance.toggle-shader(i); }
+                        }
+                    }
+                    if Enhance.shader-note != "": Status { text: Enhance.shader-note; }
+                    HorizontalLayout {
+                        alignment: start;
+                        BigButton { text: Enhance.shader-folder-set ? "Change folder…" : "Choose folder…"; icon-line: Icons.folder-line; clicked => { Enhance.choose-shader-folder(); } }
+                    }
+                }
                 if Enhance.preset-look: VerticalLayout {
                     spacing: 4px;
                     Rectangle { height: 6px; }
@@ -879,25 +902,6 @@ export component EnhancePanel inherits Panel {
                         alignment: start;
                         BigButton { text: Enhance.preset-folder-set ? "Change folder…" : "Choose folder…"; icon-line: Icons.folder-line; clicked => { Enhance.choose-preset-folder(); } }
                     }
-                }
-                Rectangle { height: 6px; }
-                SectionTitle { text: "YOUR SHADERS"; }
-                for s[i] in Enhance.shaders: Row {
-                    height: 44px;
-                    text: s.name;
-                    detail: !s.enabled ? "Needs compute shaders, which can't draw here" : "";
-                    if s.order > 0: Text { text: s.order; color: Theme.text-dim; vertical-alignment: center; }
-                    Toggle {
-                        y: (parent.height - self.height) / 2;
-                        enabled: s.enabled;
-                        checked: s.order > 0;
-                        toggled => { Enhance.toggle-shader(i); }
-                    }
-                }
-                if Enhance.shader-note != "": Status { text: Enhance.shader-note; }
-                HorizontalLayout {
-                    alignment: start;
-                    BigButton { text: Enhance.shader-folder-set ? "Change folder…" : "Choose folder…"; icon-line: Icons.folder-line; clicked => { Enhance.choose-shader-folder(); } }
                 }
             }
             if root.tab == 4: VerticalLayout {

@@ -740,7 +740,7 @@ impl Plan {
                 std::fs::write(&f.0, e.enhancements.export_shader(&e.own_shaders))?;
                 plan.shader = Some(f);
             } else if e.enhancements.enabled
-                && (!matches!(e.enhancements.look, Look::Off | Look::RetroArch)
+                && (!matches!(e.enhancements.look, Look::Off | Look::Mpv | Look::RetroArch)
                     || e.enhancements.own > 0)
             {
                 plan.note = Some(
