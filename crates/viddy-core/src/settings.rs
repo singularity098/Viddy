@@ -54,6 +54,9 @@ pub struct Settings {
     pub single_click: bool,
     /// The browser comes in when the mouse rests on the left edge.
     pub hover_opens_browser: bool,
+    /// The same for the settings and the right edge. None (as saved before
+    /// the two were told apart): as the browser's.
+    pub hover_opens_settings: Option<bool>,
     pub browser_width: f32,
     /// 0..1.
     pub volume: f32,
@@ -116,6 +119,7 @@ impl Default for Settings {
             show_all_files: false,
             single_click: true,
             hover_opens_browser: true,
+            hover_opens_settings: None,
             browser_width: 480.0,
             volume: 0.8,
             full_volume_at_start: false,

@@ -1246,7 +1246,12 @@ impl App {
         match id {
             "show-all" => s.show_all_files = v,
             "single-click" => s.single_click = v,
-            "hover-opens" => s.hover_opens_browser = v,
+            "hover-browser" => {
+                // (The settings' side stays as it was.)
+                s.hover_opens_settings.get_or_insert(s.hover_opens_browser);
+                s.hover_opens_browser = v;
+            }
+            "hover-settings" => s.hover_opens_settings = Some(v),
             "full-volume" => s.full_volume_at_start = v,
             "close-at-end" => s.close_at_end = v,
             "close-only-outside" => s.close_only_outside = v,
@@ -1274,8 +1279,10 @@ impl App {
         ui.global::<Browser>().set_show_all(s.show_all_files);
         p.set_single_click(s.single_click);
         ui.global::<Browser>().set_single_click(s.single_click);
-        p.set_hover_opens(s.hover_opens_browser);
-        ui.set_hover_opens(s.hover_opens_browser);
+        p.set_hover_browser(s.hover_opens_browser);
+        p.set_hover_settings(s.hover_opens_settings.unwrap_or(s.hover_opens_browser));
+        ui.set_hover_left(s.hover_opens_browser);
+        ui.set_hover_right(s.hover_opens_settings.unwrap_or(s.hover_opens_browser));
         p.set_full_volume(s.full_volume_at_start);
         p.set_close_at_end(s.close_at_end);
         ui.global::<Now>().set_close_at_end(s.close_at_end);

@@ -62,7 +62,11 @@ mpv, FFmpeg and yt-dlp are inside the other two.
   eye that shows every file; your folders; the path; and one box that searches
   or filters: its two icons say which, and take what is typed along. An empty
   box searches again once you leave it. The button that opens the browser
-  closes it too, as the gear does the settings.
+  closes it too, as the gear does the settings. The browser and the settings
+  reach over the controls at the bottom while they are out. On the desktop,
+  resting the mouse on an edge brings its panel in; a switch under the edge's
+  tab, and beside the open panel, turns that on or off for each side (also in
+  Settings).
   A tap on a folder in the path goes there, and one beside them turns the path
   into text to edit, with suggestions to finish it (on the desktop Tab takes
   one, and the arrows pick another). The search looks through the whole video folder you are
@@ -422,6 +426,7 @@ The desktop and Android versions do the same, except:
 | Screen refresh matched to the video | left to the system's adaptive sync (VRR) | yes: with the controls hidden (a switch in Settings) | changing a desktop screen's mode blanks it, and Wayland lets no app do it |
 | A button to turn the screen | – | yes, where fullscreen is on the desktop | a phone's app fills the screen already; a desktop's screen stays put |
 | Fullscreen, windows (also on top), single instance, Wayland, zoom, keys and their list, hovering | yes | – | no windows there |
+| Panels brought in by resting the mouse on an edge, and the switches for it | yes | – | nothing hovers on a touch screen; swipe or the buttons |
 | Playing on in the background, sharing files, addresses shared from other apps | – | yes | the desktop does these by itself |
 
 On both, what is exported is the whole picture as the file has it: zoom and the
